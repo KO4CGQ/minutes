@@ -43,8 +43,10 @@ from .club import (
     INVITE_WORDS,
     VOTE_PASSES,
     Club,
+    answer_choices,
     must_answer,
     show_date,
+    shown,
     valid_email,
 )
 from .membership import split_name
@@ -207,9 +209,23 @@ def _text(form, key: str, label: str, size: int, need: bool = True) -> str:
     return v
 
 
+def conditions(questions: list[dict]) -> dict[int, list[tuple[int, int]]]:
+    """For the form: each dependent question's place -> its chain of (question place, answer place) that must all be
+    ticked for it to show, its own condition last (so a question under a hidden one stays hidden too)."""
+    place, out = {q["id"]: i for i, q in enumerate(questions)}, {}
+    for i, q in enumerate(questions):
+        if c := q.get("show_if"):
+            p = place[c["q"]]
+            out[i] = [*out.get(p, []), (p, answer_choices(questions[p]).index(c["is"]))]
+    return out
+
+
 def _answers(club: Club, form) -> list[dict]:
-    out = []
+    """The answers to the questions asked: one whose show_if isn't met is skipped (not required, its answer dropped)."""
+    out, asked = [], {}
     for i, q in enumerate(club.membership["questions"]):
+        if not shown(q, asked):
+            continue
         got, must = form.getlist(f"q{i}"), must_answer(q)
         if q["type"] in ("yesno", "one"):
             value = got[0] if got else ""
@@ -231,6 +247,7 @@ def _answers(club: Club, form) -> list[dict]:
                 raise ValueError(f"{q['label']} is too long.")
         if must and not (any(value["rows"].values()) if q["type"] == "grid" else value):
             raise ValueError(f"Please answer: {q['label']}")
+        asked[q["id"]] = value
         out.append({"label": q["label"], "type": q["type"], "value": value})
     return out
 
@@ -627,11 +644,14 @@ def sample(club: Club, m: dict, now: float | None = None) -> dict:
     if club.ham:
         f |= {"callsign": ask("callsign", "N0CALL"), "first_licensed": ask("first_licensed", "2019"),
               "license_class": ask("license_class", club.license_classes[0]), "expires": ask("expires", "2029-06-30")}
-    answers = []
+    answers, asked = [], {}
     for q in m["questions"]:
+        if not shown(q, asked):
+            continue
         value = {"yesno": "Yes", "one": (q.get("options") or [""])[0], "several": q.get("options", [])[:2], "short": "A short sample answer",
                  "long": "A longer sample answer.\nIt can run over several lines.",
                  "grid": {"cols": q.get("cols", []), "rows": {r: q.get("cols", [])[:1] for r in q.get("rows", [])}}}[q["type"]]
+        asked[q["id"]] = value
         answers.append({"label": q["label"], "type": q["type"], "value": value})
     now = int(now or time.time())
     return {"form": f, "answers": answers, "statement": m["statement"], "signed": {"name": "Jane Doe", "at": now},

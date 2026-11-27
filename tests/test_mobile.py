@@ -857,7 +857,8 @@ def test_site_membership_adds_a_question_and_the_application_form_opens(tmp_path
             page.keyboard.type("Fixed"); page.keyboard.press("Enter"); page.keyboard.type("Mobile")
         with page.expect_navigation():
             page.click("main form.sitemembership button.btn >> text=Save")
-        assert club.membership["questions"] == [{"label": "Bands", "type": "grid", "rows": ["20 m", "2 m"], "cols": ["Fixed", "Mobile"]}]
+        assert [{k: v for k, v in q.items() if k != "id"} for q in club.membership["questions"]] == [
+            {"label": "Bands", "type": "grid", "rows": ["20 m", "2 m"], "cols": ["Fixed", "Mobile"]}]
         with page.expect_popup() as pop:
             page.click("text=Preview the form")
         pop.value.wait_for_load_state()
@@ -874,6 +875,18 @@ def test_site_membership_adds_a_question_and_the_application_form_opens(tmp_path
         with page.expect_navigation():
             page.click("main form.sitemembership button.btn >> text=Save")
         assert [q["label"] for q in club.membership["questions"]] == ["Bands"]
+        kept = club.membership["questions"]
+        club.save_site_settings({("membership", "questions"): [{"id": "heard0", "label": "Heard?", "type": "one", "options": ["Friend", "Other"]},
+                                                            {"label": "How?", "type": "short", "required": True, "show_if": {"q": "heard0", "is": "Other"}}]})
+        page.goto("http://testserver/admin/site/membership/preview")  # a dependent question: hidden until its answer is ticked
+        assert not page.is_visible("input[name=q1]")
+        page.check("input[name=q0][value=Other]")
+        assert page.is_visible("input[name=q1]")
+        page.check("input[name=q0][value=Friend]")
+        assert not page.is_visible("input[name=q1]")
+        page.goto("http://testserver/admin/site/membership")
+        assert page.is_visible("text=only when “Heard?” is Other")
+        club.save_site_settings({("membership", "questions"): kept})
         page.goto("http://testserver/admin/site/agenda")
         first = page.locator(".agrow").first.locator("[data-move='1']")
         name = page.locator(".agrow").first.locator("[name^=name]").input_value()

@@ -35,20 +35,34 @@
   {% if fields.occupation != 'hidden' %}<label>Occupation{{ star(fields.occupation == 'required') }} <input name="occupation" value="{{ got('occupation') }}"{{ req('occupation') }} maxlength="100">{{ hint('occupation') }}</label>{% endif %}
 
   {% for q in questions %}{% set i = loop.index0 %}{% set must = q.required if q.required is defined else q.type in ('yesno', 'one') %}
-{% set have = form.getlist('q' ~ i) if form.getlist is defined else [] %}
-  {% if q.type == 'yesno' %}<fieldset><legend>{{ q.label }}{{ star(must) }}</legend>
-    <label class="check"><input type="radio" name="q{{ i }}" value="Yes"{{ ' required' if must }}{{ ' checked' if 'Yes' in have }}> <span>Yes</span></label>
-    <label class="check"><input type="radio" name="q{{ i }}" value="No"{{ ' checked' if 'No' in have }}> <span>No</span></label></fieldset>
-  {% elif q.type == 'one' %}<fieldset><legend>{{ q.label }}{{ star(must) }}</legend>
-    {% for o in q.options %}<label class="check"><input type="radio" name="q{{ i }}" value="{{ o }}"{{ ' required' if must and loop.first }}{{ ' checked' if o in have }}> <span>{{ o }}</span></label>{% endfor %}</fieldset>
-  {% elif q.type == 'several' %}<fieldset><legend>{{ q.label }}{{ star(must) }}{% if must %} <span class="muted">(tick at least one)</span>{% endif %}</legend>
-    {% for o in q.options %}<label class="check"><input type="checkbox" name="q{{ i }}" value="{{ o }}"{{ ' checked' if o in have }}> <span>{{ o }}</span></label>{% endfor %}</fieldset>
-  {% elif q.type == 'grid' %}<fieldset><legend>{{ q.label }}{{ star(must) }}{% if must %} <span class="muted">(tick at least one)</span>{% endif %}</legend>
+{% set have = form.getlist('q' ~ i) if form.getlist is defined else [] %}{% set ask = must and not q.show_if %}{# a dependent question: required by the server only when shown #}
+{% set qa %} data-q="{{ q.id }}"{% if i in conds %} class="qif" data-c="{% for p, o in conds[i] %}{{ p }}.{{ o }}{{ ' ' if not loop.last }}{% endfor %}"{% endif %}{% endset %}
+  {% if q.type == 'yesno' %}<fieldset{{ qa }}><legend>{{ q.label }}{{ star(must) }}</legend>
+    <label class="check"><input type="radio" name="q{{ i }}" value="Yes" data-o="0"{{ ' required' if ask }}{{ ' checked' if 'Yes' in have }}> <span>Yes</span></label>
+    <label class="check"><input type="radio" name="q{{ i }}" value="No" data-o="1"{{ ' checked' if 'No' in have }}> <span>No</span></label></fieldset>
+  {% elif q.type == 'one' %}<fieldset{{ qa }}><legend>{{ q.label }}{{ star(must) }}</legend>
+    {% for o in q.options %}<label class="check"><input type="radio" name="q{{ i }}" value="{{ o }}" data-o="{{ loop.index0 }}"{{ ' required' if ask and loop.first }}{{ ' checked' if o in have }}> <span>{{ o }}</span></label>{% endfor %}</fieldset>
+  {% elif q.type == 'several' %}<fieldset{{ qa }}><legend>{{ q.label }}{{ star(must) }}{% if must %} <span class="muted">(tick at least one)</span>{% endif %}</legend>
+    {% for o in q.options %}<label class="check"><input type="checkbox" name="q{{ i }}" value="{{ o }}" data-o="{{ loop.index0 }}"{{ ' checked' if o in have }}> <span>{{ o }}</span></label>{% endfor %}</fieldset>
+  {% elif q.type == 'grid' %}<fieldset{{ qa }}><legend>{{ q.label }}{{ star(must) }}{% if must %} <span class="muted">(tick at least one)</span>{% endif %}</legend>
     <table class="list ticks"><thead><tr><th></th>{% for c in q.cols %}<th>{{ c }}</th>{% endfor %}</tr></thead><tbody>
     {% for r in q.rows %}{% set ri = loop.index0 %}<tr><th scope="row">{{ r }}</th>{% for c in q.cols %}<td><input type="checkbox" name="q{{ i }}" value="{{ ri }}.{{ loop.index0 }}" aria-label="{{ r }}: {{ c }}"{{ ' checked' if (ri ~ '.' ~ loop.index0) in have }}></td>{% endfor %}</tr>{% endfor %}</tbody></table></fieldset>
-  {% elif q.type == 'long' %}<label>{{ q.label }}{{ star(must) }} <textarea name="q{{ i }}" rows="4" maxlength="3000"{{ ' required' if must }}>{{ have[0] if have }}</textarea><span class="hint">Only what you're happy for the club's officers to read.</span></label>
-  {% else %}<label>{{ q.label }}{{ star(must) }} <input name="q{{ i }}" value="{{ have[0] if have }}" maxlength="200"{{ ' required' if must }}></label>{% endif %}
+  {% elif q.type == 'long' %}<label{{ qa }}>{{ q.label }}{{ star(must) }} <textarea name="q{{ i }}" rows="4" maxlength="3000"{{ ' required' if ask }}>{{ have[0] if have }}</textarea><span class="hint">Only what you're happy for the club's officers to read.</span></label>
+  {% else %}<label{{ qa }}>{{ q.label }}{{ star(must) }} <input name="q{{ i }}" value="{{ have[0] if have }}" maxlength="200"{{ ' required' if ask }}></label>{% endif %}
   {% endfor %}
+  {% if conds %}{# a question that depends on an answer: shown by CSS where :has() works (script or not), else by the script below; neither: every question shows #}
+  <style>@supports selector(:has(*)) { form .qif[data-c] { display: none; }
+  {% for i, c in conds.items() %}form{% for p, o in c %}:has(input[name="q{{ p }}"][data-o="{{ o }}"]:checked){% endfor %} [data-q="{{ questions[i].id }}"] { display: block; }
+  {% endfor %}}</style>
+  <script nonce="{{ csp_nonce }}">
+  if (!CSS.supports("selector(:has(*))")) {
+    const f = document.querySelector(".qif").closest("form");
+    const run = () => f.querySelectorAll(".qif").forEach((el) => {
+      el.style.display = el.dataset.c.split(" ").every((pc) => { const [p, o] = pc.split("."); return f.querySelector(`input[name="q${p}"][data-o="${o}"]`)?.checked; }) ? "" : "none";
+    });
+    f.addEventListener("change", run); run();
+  }
+  </script>{% endif %}
 
   {% if fields.sponsor != 'hidden' %}<label>Your sponsor{{ star(fields.sponsor == 'required') }} <input name="sponsor" value="{{ got('sponsor') }}"{{ req('sponsor') }} maxlength="100" autocomplete="off">{{ hint('sponsor') }}</label>{% endif %}
 

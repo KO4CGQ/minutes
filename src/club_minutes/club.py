@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import datetime as dt
 import fcntl
+import hashlib
 import json
 import logging
 import os
@@ -287,9 +288,24 @@ def must_answer(q: dict) -> bool:
     return bool(q.get("required", q["type"] in ("yesno", "one")))
 
 
+def answer_choices(q: dict) -> list[str]:
+    """What a question another may depend on can be answered: Yes and No, or its choices; [] for any other type."""
+    return ["Yes", "No"] if q["type"] == "yesno" else q.get("options", []) if q["type"] in ("one", "several") else []
+
+
+def shown(q: dict, asked: dict) -> bool:
+    """Whether a question is asked, given the answers so far to those asked (asked: id -> value): its show_if met."""
+    c = q.get("show_if")
+    if not c:
+        return True
+    got = asked.get(c["q"])
+    return got == c["is"] or (isinstance(got, list) and c["is"] in got)
+
+
 def clean_questions(raw) -> list[dict]:
-    """The club's own application questions, checked: each {label, type} plus options (one, several) or rows and cols (grid),
-    lists of distinct non-empty lines. Raises ValueError saying which is wrong."""
+    """The club's own application questions, checked: each {id, label, type} plus options (one, several) or rows and cols
+    (grid), lists of distinct non-empty lines, and optionally show_if {q: an earlier question's id, is: one of its answers}.
+    The id is kept (the editor carries it), else made from the label, the same in every process. Raises ValueError."""
     if not isinstance(raw, list) or len(raw) > 40:
         raise ValueError("The questions are a list of at most 40.")
     out = []
@@ -299,7 +315,10 @@ def clean_questions(raw) -> list[dict]:
         label = " ".join(str(q.get("label") or "").split())[:200]
         if not label:
             raise ValueError("Every question needs its words.")
-        item = {"label": label, "type": q["type"]}
+        qid = str(q.get("id") or "")
+        if not re.fullmatch(r"[a-z0-9]{6}", qid) or any(x["id"] == qid for x in out):
+            qid = hashlib.sha256(f"{label}\n{len(out)}".encode()).hexdigest()[:6]
+        item = {"id": qid, "label": label, "type": q["type"]}
         if "required" in q and bool(q["required"]) != must_answer(item):
             item["required"] = bool(q["required"])  # kept only when it differs from the type's default
         for key, need in (("options", ("one", "several")), ("rows", ("grid",)), ("cols", ("grid",))):
@@ -308,6 +327,11 @@ def clean_questions(raw) -> list[dict]:
                 if not lines or len(lines) > 40:
                     raise ValueError(f"{label}: give {key} (one to 40).")
                 item[key] = lines
+        if c := q.get("show_if"):
+            parent = next((x for x in out if isinstance(c, dict) and x["id"] == c.get("q")), None)
+            if not parent or c.get("is") not in answer_choices(parent):
+                raise ValueError(f"{label}: \"Show only when\" needs a yes or no, pick one or pick several question before it, and one of its answers.")
+            item["show_if"] = {"q": parent["id"], "is": c["is"]}
         out.append(item)
     return out
 

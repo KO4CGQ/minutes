@@ -237,8 +237,9 @@ def test_membership_settings_defaults_save_and_back_to_club_yaml(env, monkeypatc
             "reapply_months": "24", "keep_days": "90", "statement": club.membership["statement"], "invite": club.membership["invite"],
             "label0": "Bands", "type0": "grid", "qrows0": "20 m\n2 m", "qcols0": "Fixed\nMobile", "place0": "2",
             "label1": "Licensed?", "type1": "yesno", "place1": "1", "required1": "1"}  # yes or no starts ticked
-    assert "Saved" in admin.post("/admin/site/membership", data=form).text and club.site_settings["membership"] == {
-        "questions": [{"label": "Licensed?", "type": "yesno"}, {"label": "Bands", "type": "grid", "rows": ["20 m", "2 m"], "cols": ["Fixed", "Mobile"]}]}
+    assert "Saved" in admin.post("/admin/site/membership", data=form).text and list(club.site_settings["membership"]) == ["questions"]
+    assert [{k: v for k, v in q.items() if k != "id"} for q in club.site_settings["membership"]["questions"]] == [
+        {"label": "Licensed?", "type": "yesno"}, {"label": "Bands", "type": "grid", "rows": ["20 m", "2 m"], "cols": ["Fixed", "Mobile"]}]
     assert "invite_after_visits" not in club.site_settings.get("club", {})  # unchanged values aren't kept
     assert "Saved" in admin.post("/admin/site/membership", data=form | {"invite_after_visits": "5", "link_days": "7", "vote": "", "vote_passes": "two_thirds",
                                                                          "statement": "", "remove1": "1"}).text
@@ -250,7 +251,7 @@ def test_membership_settings_defaults_save_and_back_to_club_yaml(env, monkeypatc
                      (form | {"invite": "Hello {guest}"}, "needs {link}"), (form | {"invite": "{link} {name}"}, "not {name}")):
         assert why in admin.post("/admin/site/membership", data=bad).text and club.site_settings == before, why
     preview = admin.post("/admin/site/membership/preview", data=form | {"label2": "Favorite band?", "type2": "one", "options2": "20 m\n40 m", "required2": "1", "rows": "3", "welcome": "**Hi** there"})
-    assert 'type="radio" name="q2" value="20 m" required' in preview.text and 'type="radio" name="q2" value="40 m">' in preview.text  # Pick one: round buttons
+    assert 'type="radio" name="q2" value="20 m" data-o="0" required' in preview.text and 'type="radio" name="q2" value="40 m" data-o="1">' in preview.text  # Pick one: round buttons
     assert "Favorite band?" in preview.text and "<strong>Hi</strong>" in preview.text and "Preview:" in preview.text and " disabled>Send my application" in preview.text
     assert club.site_settings == before  # nothing saved
     assert "from 1 to 365" in admin.post("/admin/site/membership/preview", data=form | {"link_days": "0"}).text
@@ -451,8 +452,9 @@ def test_hints_and_the_accept_box_are_the_clubs_own(env, monkeypatch):
 
 def test_must_be_answered_per_question(env):
     club, as_, sent, _ = env
-    assert clubmod.clean_questions([{"label": "A", "type": "yesno", "required": True}, {"label": "B", "type": "short", "required": False},
-                                    {"label": "C", "type": "yesno", "required": False}, {"label": "D", "type": "grid", "rows": ["r"], "cols": ["c"], "required": True}]) == [
+    assert [{k: v for k, v in q.items() if k != "id"} for q in clubmod.clean_questions([
+        {"label": "A", "type": "yesno", "required": True}, {"label": "B", "type": "short", "required": False},
+        {"label": "C", "type": "yesno", "required": False}, {"label": "D", "type": "grid", "rows": ["r"], "cols": ["c"], "required": True}])] == [
         {"label": "A", "type": "yesno"}, {"label": "B", "type": "short"},  # the type's default isn't stored
         {"label": "C", "type": "yesno", "required": False}, {"label": "D", "type": "grid", "rows": ["r"], "cols": ["c"], "required": True}]
     qs = [dict(q) for q in QUESTIONS]
@@ -463,7 +465,7 @@ def test_must_be_answered_per_question(env):
     _, token = send_link(as_, sent)
     anon = as_(None)
     form = as_("n0aaaa").get(f"/apply/{token}").text
-    assert 'value="Yes" required' not in form and "(tick at least one)" in form and "(optional)" not in form
+    assert 'value="Yes" data-o="0" required' not in form and "(tick at least one)" in form and "(optional)" not in form
     assert f'{qs[0]["label"]}</legend>' in form and f'{qs[1]["label"]}<span class="req" aria-hidden="true">*</span>' in form  # * on required only
     for over, label in (({"q1": []}, "Which modes?"), ({"q2": ""}, "Why join?"), ({"q3": " "}, "Tell us more"), ({"q4": []}, "Bands")):
         r = anon.post(f"/apply/{token}", data=good(club, token, **over))
@@ -555,3 +557,29 @@ def test_license_classes_are_set_on_the_club_tab(env, monkeypatch):
     assert "license_classes" not in club.site_settings.get("club", {})  # the default again: nothing kept
     admin.post("/admin/site/club", data={k: v for k, v in same.items() if k != "ham"})  # not a ham club: no boxes, the list kept
     assert club.license_classes == ["Technician", "General", "Amateur Extra"]
+
+
+def test_a_question_shown_only_when_an_earlier_one_has_an_answer(env, monkeypatch):
+    club, as_, sent, _ = env
+    qs = clubmod.clean_questions([{"id": "heard0", "label": "How did you hear?", "type": "several", "options": ["Friend", "Other"]},
+                                  {"label": "If other, how?", "type": "short", "required": True, "show_if": {"q": "heard0", "is": "Other"}},
+                                  {"label": "Anything else?", "type": "short"}])
+    assert qs[0]["id"] == "heard0" and qs[1]["show_if"] == {"q": "heard0", "is": "Other"} and qs == clubmod.clean_questions(qs)  # ids kept
+    for bad in ([qs[1], qs[0]], [qs[0], {**qs[1], "show_if": {"q": "heard0", "is": "Nope"}}]):  # after its question, with one of its answers
+        with pytest.raises(ValueError, match="Show only when"):
+            clubmod.clean_questions(bad)
+    club.save_site_settings({("membership", "questions"): qs})
+    _, token = send_link(as_, sent)
+    form = as_(None).get(f"/apply/{token}").text
+    assert 'class="qif" data-c="0.1"' in form and ':has(input[name="q0"][data-o="1"]:checked) [data-q="' in form
+    assert 'name="q1" value="" maxlength="200" required' not in form  # a hidden box can't block sending; the server checks it
+    base = {k: v for k, v in good(club, token).items() if not k.startswith("q") or k == "qh"}
+    r = as_(None).post(f"/apply/{token}", data=base | {"q0": ["Other"], "q1": ""})
+    assert r.status_code == 400 and "Please answer: If other, how?" in r.text  # shown, so required
+    as_(None).post(f"/apply/{token}", data=base | {"q0": ["Friend"], "q1": "typed, then hidden", "q2": "No"})
+    a = applications.find(token)
+    assert [x["label"] for x in a["answers"]] == ["How did you hear?", "Anything else?"]  # not asked: left out, its answer dropped
+    monkeypatch.setattr(web, "admin_mode", lambda request: True)
+    club.save_app_admins({"n0bbbb"})
+    page = as_("n0bbbb").get("/admin/site/membership").text
+    assert '<option value="heard0:Other" selected>' in page and "only when “How did you hear?” is Other" in page

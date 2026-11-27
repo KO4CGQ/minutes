@@ -3328,7 +3328,9 @@ def _membership_form(form, club) -> dict:
                 place = float(form.get(f"place{i}") or 999)
             except ValueError:
                 raise ValueError(f"The place for {label} isn't a number.") from None
-            qs.append((place, i, {"label": label, "type": form.get(f"type{i}"), "options": _lines(form, f"options{i}"),
+            qid, _, val = (form.get(f"if{i}") or "").partition(":")  # "Show only when": an earlier question's id and one of its answers
+            qs.append((place, i, {"id": form.get(f"qid{i}"), "show_if": {"q": qid, "is": val} if qid else None,
+                                  "label": label, "type": form.get(f"type{i}"), "options": _lines(form, f"options{i}"),
                                   "rows": _lines(form, f"qrows{i}"), "cols": _lines(form, f"qcols{i}"),
                                   "required": bool(form.get(f"required{i}"))}))
     v["questions"] = clean_questions([q for *_, q in sorted(qs, key=lambda t: t[:2])])
@@ -3385,7 +3387,7 @@ async def site_membership_preview(request: Request):
         return page(request, "apply.html", a=None, preview=True, error=str(e).removeprefix("club.yaml membership: "), form={})
     return page(request, "apply.html", a={"guest": ""}, preview=True, form={}, error="", token="", classes=[*archive.club.license_classes, applications.NO_LICENSE],
                 qh="", statement=richtext.render(v["statement"]), welcome=richtext.render(v["welcome"]), has_bylaws=(DATA / "bylaws.md").exists(),
-                fields=v["fields"], hints=_form_hints(v), accept=v["accept"], questions=v["questions"], today=dt.date.today())
+                fields=v["fields"], hints=_form_hints(v), accept=v["accept"], questions=v["questions"], conds=applications.conditions(v["questions"]), today=dt.date.today())
 
 
 def _roles_stamp() -> str:
@@ -4131,7 +4133,7 @@ def _apply_page(request: Request, token: str, a: dict | None, form=None, error: 
     r = page(request, "apply.html", a=a, form=form or {}, error=error, token=token, classes=[*archive.club.license_classes, applications.NO_LICENSE],
              qh=applications.qhash(archive.club), statement=richtext.render(archive.club.membership["statement"]),  # no names: a public page
              welcome=richtext.render(archive.club.membership["welcome"]), has_bylaws=(DATA / "bylaws.md").exists(), fields=archive.club.membership["fields"],
-             hints=_form_hints(archive.club.membership), accept=archive.club.membership["accept"], questions=archive.club.membership["questions"], today=dt.date.today())
+             hints=_form_hints(archive.club.membership), accept=archive.club.membership["accept"], questions=archive.club.membership["questions"], conds=applications.conditions(archive.club.membership["questions"]), today=dt.date.today())
     r.status_code = status
     r.headers["Cache-Control"] = "no-store"
     return r
