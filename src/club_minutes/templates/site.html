@@ -168,7 +168,9 @@
 {% else %}<span id="m-f-{{ k }}">{{ label }}</span><span class="muted">Always required</span>{% endif %}
 <input name="hint_{{ k }}" value="{{ m.hints[k] }}" maxlength="300" placeholder="Hint (optional)" aria-label="{{ label }}: hint">
 {% endfor %}
-</div></div>
+</div>
+{% if club.ham %}<label for="m-classes">License classes, one a line {{ origin('membership.license_classes') }}</label><textarea id="m-classes" name="license_classes" rows="4" maxlength="700" required>{{ m.license_classes|join('\n') }}</textarea>
+<p class="hint">The choices for License class, on the form and on the roster; the form adds "None yet" unless License class is required. A member keeps a class taken off the list.</p>{% endif %}</div>
 <div class="card sitesec"><h2>The club's own questions {{ origin('membership.questions') }}</h2>
 <p class="hint">Asked after the core details (name, address, phone, email, occupation{% if club.ham %}, callsign and license{% endif %}). ▲ and ▼ set the order; ✕ removes one (on Save).</p>
 {% macro q_row(i, q, new=False) %}
@@ -186,6 +188,12 @@
 <template id="t-question">{{ q_row('__i__', {'label': '', 'type': 'short'}, True) }}</template>
 <p><button type="button" class="btn small" data-add="t-question" data-into="qlist" data-focus="label" data-next="{{ m.questions|length }}" hidden>+ Add a question</button></p>
 </div>
+<div class="card sitesec"><h2>What the sponsor confirms {{ origin('membership.sponsor_confirms') }}</h2>
+<label class="sr" for="m-sponsor">What the sponsor confirms</label><textarea data-format id="m-sponsor" name="sponsor_confirms" rows="4" maxlength="3000">{{ m.sponsor_confirms }}</textarea>
+<p class="hint">Shown to the sponsor above "I sponsor …", and printed under Sponsor on the PDF as they confirmed it. Bold, lists and links are allowed. Empty: "{{ default_sponsor }}"</p></div>
+<div class="card sitesec"><h2>The PDF's lines for the club {{ origin('membership.club_lines') }}</h2>
+<label for="m-lines">More lines, one a line</label><textarea id="m-lines" name="club_lines" rows="3" maxlength="900">{{ m.club_lines|join('\n') }}</textarea>
+<p class="hint">The PDF ends with "For the club": the date voted on, the initiation date and the initiation fee{% if club.certificate %} and {{ club.certificate.name }}{% endif %} paid, filled in by the app. Each line here is added as a blank line to sign or fill in, e.g. "Secretary signature" and "Date".</p></div>
 <p class="row"><button class="btn">Save</button> <button class="btn ghost" formaction="/admin/site/membership/preview" formtarget="_blank" formnovalidate>Preview the form</button> <button class="btn ghost" formaction="/admin/site/membership/pdf" formtarget="_blank" formnovalidate>Preview the PDF</button> <button type="button" class="btn ghost" data-discard hidden>Discard changes</button></p>
 </form>
 {% if membership_here %}<form method="post" action="/admin/site/membership" data-confirm="Go back to club.yaml's membership settings?"><input type="hidden" name="back" value="1"><button class="btn small ghost">Back to club.yaml</button></form>{% endif %}

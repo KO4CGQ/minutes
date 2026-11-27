@@ -47,7 +47,7 @@ from .club import (
     show_date,
     valid_email,
 )
-from .membership import CLASSES, split_name
+from .membership import split_name
 
 log = logging.getLogger("club_minutes.applications")
 NO_LICENSE = "None yet"
@@ -258,8 +258,8 @@ def check(club: Club, form) -> tuple[dict, list[dict], str]:
         if f["callsign"] and not re.fullmatch(r"[A-Z0-9]{3,7}", f["callsign"]):
             raise ValueError(f"{f['callsign']} doesn't look like a callsign.")
         f["first_licensed"] = _year(field("first_licensed", "First licensed", 4))
-        f["license_class"] = field("license_class", "License class", 20)
-        if f["license_class"] not in ("", NO_LICENSE, *CLASSES):
+        f["license_class"] = field("license_class", "License class", 30)
+        if f["license_class"] not in ("", NO_LICENSE, *club.membership["license_classes"]):
             raise ValueError("Pick a license class from the list.")
         if f["license_class"] == NO_LICENSE and modes["license_class"] == "required":
             raise ValueError("The club asks for a license: pick your license class.")
@@ -411,6 +411,8 @@ def sponsor_answer(club: Club, aid: str, mid: str, yes: bool, now: float | None 
                 return json.loads(json.dumps(a))
             a["sponsor"].update(id=mid, asked=now)
         a["sponsor"].update(answer="yes" if yes else "no", at=now)
+        if yes:
+            a["sponsor"]["confirmed"] = club.membership["sponsor_confirms"]  # what they confirmed, as worded then, for the PDF
         a.update(state="candidate" if yes else "declined", updated=now)
         return json.loads(json.dumps(a))
 
@@ -611,7 +613,7 @@ def prefill(a: dict) -> dict:
     f = a["form"]
     first, last = split_name(f["name"])
     return {"first": first, "last": last, "callsign": f.get("callsign", ""), "email": f["email"], "phone": f["phone"],
-            "license_class": f.get("license_class") if f.get("license_class") in CLASSES else "",
+            "license_class": "" if f.get("license_class") == NO_LICENSE else f.get("license_class", ""),
             "address": "\n".join(x for x in (f["street"], ", ".join(y for y in (f["city"], f"{f['state']} {f['zip']}".strip()) if y)) if x)}  # empty parts left out (paper, details not asked)
 
 
@@ -624,7 +626,7 @@ def sample(club: Club, m: dict, now: float | None = None) -> dict:
          "state": ask("state", "OH"), "zip": ask("zip", "45000"), "phone": ask("phone", "555-0100"), "occupation": ask("occupation", "Nurse")}
     if club.ham:
         f |= {"callsign": ask("callsign", "N0CALL"), "first_licensed": ask("first_licensed", "2019"),
-              "license_class": ask("license_class", "General"), "expires": ask("expires", "2029-06-30")}
+              "license_class": ask("license_class", m["license_classes"][0]), "expires": ask("expires", "2029-06-30")}
     answers = []
     for q in m["questions"]:
         value = {"yesno": "Yes", "one": (q.get("options") or [""])[0], "several": q.get("options", [])[:2], "short": "A short sample answer",
@@ -633,4 +635,5 @@ def sample(club: Club, m: dict, now: float | None = None) -> dict:
         answers.append({"label": q["label"], "type": q["type"], "value": value})
     now = int(now or time.time())
     return {"form": f, "answers": answers, "statement": m["statement"], "signed": {"name": "Jane Doe", "at": now},
-            "sponsor": {"typed": "", "id": None, "asked": None, "answer": None, "at": None}, "club": dict.fromkeys(("voted", "initiated", "fee_paid", "bond_paid"), "")}
+            "sponsor": {"typed": "", "id": None, "asked": None, "answer": None, "at": None, "confirmed": m["sponsor_confirms"]},
+            "club": dict.fromkeys(("voted", "initiated", "fee_paid", "bond_paid"), ""), "club_lines": m["club_lines"]}

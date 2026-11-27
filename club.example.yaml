@@ -40,6 +40,9 @@ club:
 #   hints:                 # the small text under a detail ("" shows none): name, callsign, first_licensed, license_class, expires, street, city, state, zip, phone, email, occupation, sponsor
 #     phone: "A mobile number is best."   # defaults: a hint under callsign and sponsor only
 #   accept: "I accept these conditions."   # the sentence beside the box the guest must tick
+#   license_classes: [Technician, General, Amateur Extra]   # the License class choices, on the form and the roster (the default: the US ones)
+#   sponsor_confirms: "To your knowledge, the applicant is of good character."   # shown to the sponsor and kept on the PDF; empty: a built-in sentence
+#   club_lines: [Secretary signature, Date]   # blank lines added to the PDF's "For the club"
 #   questions:             # the club's own, in order; type: yesno, several (options), short, long or grid (rows and cols)
 #     - {label: "Have you been to a meeting before?", type: yesno}
 #     - {label: "Which bands do you use?", type: grid, rows: [20 m, 2 m], cols: [Fixed, Portable, Mobile]}

@@ -516,3 +516,25 @@ def test_paper_keeps_a_declined_online_application_and_needs_a_sponsor_to_ask(en
     monkeypatch.setattr(club.members["n0bbbb"], "email", "")
     assert "no%20email" in as_("n0aaaa").post("/applications/paper", data={"guest": "Pat Visitor", "sponsor": "n0bbbb"}, follow_redirects=False).headers["location"]
     assert "a%20candidate" in as_("n0aaaa").post("/applications/paper", data={"guest": "Pat Visitor", "sponsor": "n0bbbb", "signed": "1"}, follow_redirects=False).headers["location"]
+
+
+def test_license_classes_sponsor_words_and_the_clubs_lines_are_the_clubs_own(env):
+    from club_minutes import pdf as pdfmod
+    club, as_, sent, _ = env
+    club.save_site_settings({("membership", "license_classes"): ["Foundation", "Intermediate", "Full"], ("membership", "club_lines"): ["Secretary signature"],
+                             ("membership", "sponsor_confirms"): "They will be **mentored**."})
+    with pytest.raises(ValueError, match="License classes"):
+        clubmod.clean_lines([" ", ""], "License classes", 20, 30, 1)
+    _, token = send_link(as_, sent)
+    form = as_(None).get(f"/apply/{token}").text
+    assert "<option>Full</option>" in form and "<option>General</option>" not in form and "<option>None yet</option>" in form
+    r = as_(None).post(f"/apply/{token}", data=good(club, token))  # General isn't this club's
+    assert r.status_code == 400 and "Pick a license class from the list." in r.text
+    as_(None).post(f"/apply/{token}", data=good(club, token, license_class="Full"))
+    aid = applications.find(token)["id"]
+    assert "<strong>mentored</strong>" in as_("n0cccc").get(f"/applications/{aid}/sponsor").text
+    as_("n0cccc").post(f"/applications/{aid}/sponsor", data={"answer": "yes"})
+    a = applications.find(token)
+    assert a["sponsor"]["confirmed"] == "They will be **mentored**." and a["form"]["license_class"] == "Full"
+    text = "".join(p.extract_text() for p in pypdf.PdfReader(io.BytesIO(pdfmod.application(club, a))).pages)
+    assert "mentored" in text and "Secretary signature" in text and "Indebtedness) paid" in text  # this club.yaml names a certificate

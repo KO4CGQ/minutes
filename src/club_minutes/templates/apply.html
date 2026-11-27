@@ -44,7 +44,7 @@
   {% elif q.type == 'several' %}<fieldset><legend>{{ q.label }}{{ star(must) }}{% if must %} <span class="muted">(tick at least one)</span>{% endif %}</legend>
     {% for o in q.options %}<label class="check"><input type="checkbox" name="q{{ i }}" value="{{ o }}"{{ ' checked' if o in have }}> <span>{{ o }}</span></label>{% endfor %}</fieldset>
   {% elif q.type == 'grid' %}<fieldset><legend>{{ q.label }}{{ star(must) }}{% if must %} <span class="muted">(tick at least one)</span>{% endif %}</legend>
-    <table class="list"><thead><tr><th></th>{% for c in q.cols %}<th>{{ c }}</th>{% endfor %}</tr></thead><tbody>
+    <table class="list ticks"><thead><tr><th></th>{% for c in q.cols %}<th>{{ c }}</th>{% endfor %}</tr></thead><tbody>
     {% for r in q.rows %}{% set ri = loop.index0 %}<tr><th scope="row">{{ r }}</th>{% for c in q.cols %}<td><input type="checkbox" name="q{{ i }}" value="{{ ri }}.{{ loop.index0 }}" aria-label="{{ r }}: {{ c }}"{{ ' checked' if (ri ~ '.' ~ loop.index0) in have }}></td>{% endfor %}</tr>{% endfor %}</tbody></table></fieldset>
   {% elif q.type == 'long' %}<label>{{ q.label }}{{ star(must) }} <textarea name="q{{ i }}" rows="4" maxlength="3000"{{ ' required' if must }}>{{ have[0] if have }}</textarea><span class="hint">Only what you're happy for the club's officers to read.</span></label>
   {% else %}<label>{{ q.label }}{{ star(must) }} <input name="q{{ i }}" value="{{ have[0] if have }}" maxlength="200"{{ ' required' if must }}></label>{% endif %}

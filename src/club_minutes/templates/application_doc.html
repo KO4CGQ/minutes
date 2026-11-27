@@ -10,7 +10,8 @@ h1 { font-size: 17pt; margin: 0; } h2 { font-size: 12pt; margin: 16pt 0 4pt; bor
 table { border-collapse: collapse; width: 100%; }
 th, td { text-align: left; vertical-align: top; padding: 2pt 6pt 2pt 0; }
 th { width: 32%; font-weight: 600; }
-table.grid th, table.grid td { border: 0.5pt solid #999; padding: 2pt 5pt; text-align: center; width: auto; }
+table.grid { width: auto; font-size: 9pt; line-height: 1.15; margin-top: 2pt; }
+table.grid th, table.grid td { border: 0.5pt solid #999; padding: 1pt 8pt; text-align: center; width: auto; }
 table.grid th:first-child { text-align: left; }
 .q { margin: 6pt 0 0; font-weight: 600; } .a { margin: 0; white-space: pre-wrap; }
 .blank { border-bottom: 0.5pt solid #666; height: 13pt; }
@@ -40,12 +41,14 @@ table.grid th:first-child { text-align: left; }
 
 <h2>Sponsor</h2>
 <p>{% if a.sponsor.id %}{{ sponsor }}{% else %}No sponsor named{% endif %}{% if a.sponsor.get('typed') %} (typed by the applicant: {{ a.sponsor.typed }}){% endif %}{% if a.sponsor.id %}: {% if a.sponsor.get('on_paper') %}signed the paper form (as recorded by {{ club.name(a.paper_by) }}){% elif a.sponsor.answer == 'yes' %}confirmed on {{ when(a.sponsor.at) }}{% elif a.sponsor.answer == 'no' %}declined on {{ when(a.sponsor.at) }}{% else %}hasn't answered yet{% endif %}{% endif %}.</p>
+{% if confirmed %}<p class="q">What the sponsor confirms</p><div class="statement">{{ confirmed }}</div>{% endif %}
 
 <h2>For the club</h2>
 <table>
 <tr><th>Date voted on</th><td><div class="blank">{{ a.club.voted }}</div></td></tr>
 <tr><th>Initiation date</th><td><div class="blank">{{ a.club.initiated }}</div></td></tr>
 <tr><th>Initiation fee paid</th><td><div class="blank">{{ fees[0] }}</div></td></tr>
-<tr><th>{{ club.certificate.name if club.certificate else 'Bond or certificate' }} paid</th><td><div class="blank">{{ fees[1] }}</div></td></tr>
+{% if club.certificate %}<tr><th>{{ club.certificate.name }} paid</th><td><div class="blank">{{ fees[1] }}</div></td></tr>{% endif %}
+{% for line in club_lines %}<tr><th>{{ line }}</th><td><div class="blank"></div></td></tr>{% endfor %}
 </table>
 </body></html>

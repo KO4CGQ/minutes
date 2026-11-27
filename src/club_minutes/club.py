@@ -263,6 +263,8 @@ HINT_FIELDS = ("name", "callsign", "first_licensed", "license_class", "expires",
 DEFAULT_HINTS = {**dict.fromkeys(HINT_FIELDS, ""), "callsign": "Leave empty if you aren't licensed yet.",
                  "sponsor": "Type the name of a member who knows you; they get an email asking them to confirm. If you don't know "
                             "a member yet, leave it empty: the club will find you a sponsor."}
+DEFAULT_SPONSOR = "To your knowledge, the applicant is of good character, and you will help them learn the club's ways."
+DEFAULT_CLASSES = ["Technician", "General", "Amateur Extra"]  # US; a club elsewhere lists its own
 DEFAULT_INVITE = ("Hello {guest},\n\nThank you for visiting {club}. Here is your membership application:\n\n{link}\n\n"
                   "It's yours alone, so please don't share it. It works for {days} and until you send it in.")
 INVITE_WORDS = {"guest": "the guest's name", "first_name": "the guest's first name", "club": "the club's name",
@@ -273,7 +275,7 @@ INVITE_WORDS = {"guest": "the guest's name", "first_name": "the guest's first na
 MEMBERSHIP_DEFAULTS = {"link_days": 30, "listed_days": 0, "vote": True, "vote_passes": "unanimous", "reapply_months": 24,
                        "keep_days": 90, "statement": DEFAULT_STATEMENT, "questions": [], "welcome": "", "fields": FIELD_DEFAULTS,
                        "hints": DEFAULT_HINTS, "accept": DEFAULT_ACCEPT,
-                       "invite": DEFAULT_INVITE}
+                       "invite": DEFAULT_INVITE, "license_classes": DEFAULT_CLASSES, "sponsor_confirms": DEFAULT_SPONSOR, "club_lines": []}
 FIELD_MODES = {"required": "Required", "optional": "Optional", "hidden": "Not asked"}  # name, email and the signature are always required
 VOTE_PASSES = {"unanimous": "Unanimous", "two_thirds": "Two thirds", "majority": "A majority"}
 QUESTION_TYPES = {"yesno": "Yes or no", "one": "Pick one", "several": "Pick several", "short": "Short text", "long": "Long text", "grid": "Grid of ticks"}
@@ -310,6 +312,14 @@ def clean_questions(raw) -> list[dict]:
     return out
 
 
+def clean_lines(raw, what: str, most: int, longest: int, at_least: int = 0) -> list[str]:
+    """A list of distinct one-line texts (license classes, the PDF's lines for the club), checked."""
+    lines = list(dict.fromkeys(" ".join(str(x).split()) for x in raw if str(x).strip())) if isinstance(raw, list) else None
+    if lines is None or not at_least <= len(lines) <= most or any(len(x) > longest for x in lines):
+        raise ValueError(f"{what}: {at_least} to {most} lines of at most {longest} characters.")
+    return lines
+
+
 def _membership(raw) -> dict:
     """The membership: settings with defaults filled in. Raises ValueError for a wrong one (as for the other settings)."""
     raw = raw or {}
@@ -337,6 +347,11 @@ def _membership(raw) -> dict:
         raise ValueError("club.yaml membership: accept is text of 1 to 300 characters")
     check_invite(out["invite"])
     out["questions"] = clean_questions(out["questions"])
+    out["license_classes"] = clean_lines(out["license_classes"], "License classes", 20, 30, 1)
+    out["club_lines"] = clean_lines(out["club_lines"], "Lines for the club", 10, 80)
+    if not isinstance(out["sponsor_confirms"], str) or len(out["sponsor_confirms"]) > 3000:
+        raise ValueError("club.yaml membership: sponsor_confirms is text of at most 3000 characters")
+    out["sponsor_confirms"] = out["sponsor_confirms"].strip() or DEFAULT_SPONSOR
     return out
 
 

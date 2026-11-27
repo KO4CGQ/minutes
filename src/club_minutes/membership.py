@@ -16,6 +16,7 @@ import string
 from . import auth, branding, chow, prefs, profile
 from .club import (
     CALLSIGN,
+    DEFAULT_CLASSES,
     ROSTER_CACHE,
     Club,
     one_line,
@@ -26,7 +27,6 @@ from .club import (
 from .roster import Sheet, SheetError
 
 log = logging.getLogger("club_minutes.membership")
-CLASSES = ("Technician", "General", "Amateur Extra")
 LOG_TAB = "Membership Log"
 
 
@@ -40,7 +40,7 @@ def split_name(name: str) -> tuple[str, str]:
     return (first, last) if first else (last, "")
 
 
-def clean(form: dict, ham: bool = True) -> dict:
+def clean(form: dict, ham: bool = True, classes: list[str] | None = None) -> dict:
     """The form checked. Callsign and license class are optional; not asked for at all (dropped) when the club isn't an
     amateur radio club."""
     f = {k: (form.get(k) or "").strip() for k in ("first", "last", "callsign", "email", "phone", "address",
@@ -55,8 +55,9 @@ def clean(form: dict, ham: bool = True) -> dict:
         raise ValueError(f"{f['callsign']} doesn't look like a callsign.")
     if f["email"] and not valid_email(f["email"]):
         raise ValueError(f"{f['email']} doesn't look like an email address.")
-    if f["license_class"] and f["license_class"] not in CLASSES:
-        raise ValueError(f"Unknown license class: use one of {', '.join(CLASSES)}.")
+    classes = classes or DEFAULT_CLASSES
+    if f["license_class"] and f["license_class"] not in classes:
+        raise ValueError(f"Unknown license class: use one of {', '.join(classes)}.")
     try:
         f["joined"] = dt.date.fromisoformat(f["joined"]).isoformat() if f["joined"] else dt.date.today().isoformat()
     except ValueError:
@@ -76,7 +77,7 @@ def new_id(club: Club) -> str:
 def add_member(club: Club, form: dict, by: str, sheet: Sheet | None = None, url: str = "", admin_ok: bool = False) -> str:
     """Add a member to the roster sheet and the app. Returns their id. Raises ValueError or SheetError. A callsign on the
     admins lists (which would make them an admin) only with admin_ok: an admin in admin mode, or the server's own commands."""
-    f = clean(form, club.ham)
+    f = clean(form, club.ham, club.membership["license_classes"])
     name = f"{f['first']} {f['last']}"
     for m in club.members.values():
         if f["callsign"] and m.callsign == f["callsign"]:
