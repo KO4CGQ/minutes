@@ -40,7 +40,9 @@ from zoneinfo import ZoneInfo
 from . import auth, branding, meetings, richtext
 from .club import (
     DATA,
+    DETAIL_LABELS,
     INVITE_WORDS,
+    NO_LICENSE,
     VOTE_PASSES,
     Club,
     answer_choices,
@@ -52,7 +54,6 @@ from .club import (
 from .membership import split_name
 
 log = logging.getLogger("club_minutes.applications")
-NO_LICENSE = "None yet"
 SHOWN = {"sent": "Application sent", "submitted": "Waiting for the sponsor", "declined": "Sponsor declined",
          "candidate": "Candidate", "turned_down": "Turned down", "withdrawn": "Withdrawn", "member": "Became a member"}
 MONTH = 30.4375 * 86400
@@ -209,20 +210,28 @@ def _text(form, key: str, label: str, size: int, need: bool = True) -> str:
     return v
 
 
-def conditions(questions: list[dict]) -> dict[int, list[tuple[int, int]]]:
-    """For the form: each dependent question's place -> its chain of (question place, answer place) that must all be
-    ticked for it to show, its own condition last (so a question under a hidden one stays hidden too)."""
+def conditions(questions: list[dict], details: dict) -> dict[int, list[list[tuple]]]:
+    """For the form: each dependent question's place -> the ways it shows, any one enough; each way a list of
+    (a question's place or a built-in field, the answer's place) that must all be picked: a question under a hidden one
+    stays hidden too, as its question's own ways come first."""
     place, out = {q["id"]: i for i, q in enumerate(questions)}, {}
     for i, q in enumerate(questions):
-        if c := q.get("show_if"):
-            p = place[c["q"]]
-            out[i] = [*out.get(p, []), (p, answer_choices(questions[p]).index(c["is"]))]
+        ways = []
+        for c in q.get("show_if") or []:
+            if c["q"] in details:
+                ways.append([(c["q"], details[c["q"]].index(c["is"]))])
+            else:
+                p = place[c["q"]]
+                ways += [[*w, (p, answer_choices(questions[p]).index(c["is"]))] for w in out.get(p, [[]])]
+        if ways:
+            out[i] = ways
     return out
 
 
-def _answers(club: Club, form) -> list[dict]:
-    """The answers to the questions asked: one whose show_if isn't met is skipped (not required, its answer dropped)."""
-    out, asked = [], {}
+def _answers(club: Club, form, f: dict) -> list[dict]:
+    """The answers to the questions asked: one whose show_if isn't met is skipped (not required, its answer dropped).
+    f: the built-in details as checked, which a question may depend on."""
+    out, asked = [], {k: f.get(k, "") for k in DETAIL_LABELS}
     for i, q in enumerate(club.membership["questions"]):
         if not shown(q, asked):
             continue
@@ -285,7 +294,7 @@ def check(club: Club, form) -> tuple[dict, list[dict], str]:
             f["expires"] = dt.date.fromisoformat(f["expires"]).isoformat() if f["expires"] else ""
         except ValueError:
             raise ValueError("License expiry isn't a date.") from None
-    answers = _answers(club, form)
+    answers = _answers(club, form, f)
     if not form.get("accept"):
         raise ValueError("Tick that you accept the conditions.")
     if not _same(_text(form, "signature", "Your signature", 100), f["name"]):
@@ -644,7 +653,7 @@ def sample(club: Club, m: dict, now: float | None = None) -> dict:
     if club.ham:
         f |= {"callsign": ask("callsign", "N0CALL"), "first_licensed": ask("first_licensed", "2019"),
               "license_class": ask("license_class", club.license_classes[0]), "expires": ask("expires", "2029-06-30")}
-    answers, asked = [], {}
+    answers, asked = [], {k: f.get(k, "") for k in DETAIL_LABELS}
     for q in m["questions"]:
         if not shown(q, asked):
             continue

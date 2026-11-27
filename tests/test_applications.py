@@ -439,9 +439,9 @@ def test_hints_and_the_accept_box_are_the_clubs_own(env, monkeypatch):
     form = as_(None).get(f"/apply/{token}").text
     assert "Mobile is best &lt;b&gt;" in form and "find you a sponsor" not in form and "I agree." in form
     assert "Leave empty if you aren" not in form and 'Callsign<span class="req"' in form  # the built-in hint would contradict a required callsign
-    assert "<option>None yet</option>" in form
+    assert "None yet</option>" in form
     assert "Saved" in admin.post("/admin/site/membership", data=data | {"field_license_class": "required"}).text
-    assert "<option>None yet</option>" not in as_(None).get(f"/apply/{token}").text  # a club that asks for a license doesn't offer it
+    assert "None yet</option>" not in as_(None).get(f"/apply/{token}").text  # a club that asks for a license doesn't offer it
     assert "Saved" in admin.post("/admin/site/membership", data=data | {"field_sponsor": "hidden"}).text
     assert 'name="sponsor"' not in as_(None).get(f"/apply/{token}").text and 'id="m-f-sponsor" name="field_sponsor"' in admin.get("/admin/site/membership").text
     before = club.site_settings
@@ -529,7 +529,7 @@ def test_license_classes_sponsor_words_and_the_clubs_lines_are_the_clubs_own(env
         clubmod.clean_lines([" ", ""], "License classes", 20, 30, 1)
     _, token = send_link(as_, sent)
     form = as_(None).get(f"/apply/{token}").text
-    assert "<option>Full</option>" in form and "<option>General</option>" not in form and "<option>None yet</option>" in form
+    assert "Full</option>" in form and "General</option>" not in form and "None yet</option>" in form
     r = as_(None).post(f"/apply/{token}", data=good(club, token))  # General isn't this club's
     assert r.status_code == 400 and "Pick a license class from the list." in r.text
     as_(None).post(f"/apply/{token}", data=good(club, token, license_class="Full"))
@@ -564,7 +564,7 @@ def test_a_question_shown_only_when_an_earlier_one_has_an_answer(env, monkeypatc
     qs = clubmod.clean_questions([{"id": "heard0", "label": "How did you hear?", "type": "several", "options": ["Friend", "Other"]},
                                   {"label": "If other, how?", "type": "short", "required": True, "show_if": {"q": "heard0", "is": "Other"}},
                                   {"label": "Anything else?", "type": "short"}])
-    assert qs[0]["id"] == "heard0" and qs[1]["show_if"] == {"q": "heard0", "is": "Other"} and qs == clubmod.clean_questions(qs)  # ids kept
+    assert qs[0]["id"] == "heard0" and qs[1]["show_if"] == [{"q": "heard0", "is": "Other"}] and qs == clubmod.clean_questions(qs)  # ids kept
     for bad in ([qs[1], qs[0]], [qs[0], {**qs[1], "show_if": {"q": "heard0", "is": "Nope"}}]):  # after its question, with one of its answers
         with pytest.raises(ValueError, match="Show only when"):
             clubmod.clean_questions(bad)
@@ -582,7 +582,8 @@ def test_a_question_shown_only_when_an_earlier_one_has_an_answer(env, monkeypatc
     monkeypatch.setattr(web, "admin_mode", lambda request: True)
     club.save_app_admins({"n0bbbb"})
     page = as_("n0bbbb").get("/admin/site/membership").text
-    assert '<option value="heard0:Other" selected>' in page and "only when “How did you hear?” is Other" in page
+    assert 'value="heard0:Other" data-label="How did you hear?: Other" checked' in page and "only when “How did you hear?” is Other" in page
+    assert "<h2>Built-in fields" in page and 'value="license_class:General"' in page  # License class can be picked too
 
 
 def test_the_pdf_is_compact_with_the_clubs_details_and_the_amounts_in_its_box(env, monkeypatch):
@@ -603,3 +604,19 @@ def test_the_pdf_is_compact_with_the_clubs_details_and_the_amounts_in_its_box(en
     assert "Initiation fee ($25.00) paid" in text and "($100.00) paid" in text and "Secretary signature" in text
     if out := os.environ.get("APPLICATION_PDF"):  # to look at it
         Path(out).write_bytes(pdf)
+
+
+def test_a_question_shown_for_any_of_several_answers_or_a_license_class(env):
+    club, as_, sent, _ = env
+    club.save_site_settings({("membership", "fields"): {**club.membership["fields"], "license_class": "optional"}, ("membership", "questions"): [
+        {"id": "radio0", "label": "Have a radio?", "type": "yesno"},
+        {"label": "Willing to be a VE?", "type": "yesno", "show_if": [{"q": "license_class", "is": "General"}, {"q": "license_class", "is": "Amateur Extra"}]},
+        {"label": "Which radio?", "type": "short", "show_if": [{"q": "radio0", "is": "Yes"}]}]})
+    with pytest.raises(ValueError, match="Show only when"):  # a class the club doesn't list
+        clubmod.clean_questions([{"label": "X", "type": "short", "show_if": [{"q": "license_class", "is": "Novice"}]}], {"license_class": ["General"]})
+    _, token = send_link(as_, sent)
+    form = as_(None).get(f"/apply/{token}").text
+    assert 'data-c="license_class.1|license_class.2"' in form and ':has(select[name="license_class"] option[data-o="2"]:checked) [data-q="' in form
+    base = {k: v for k, v in good(club, token).items() if not k.startswith("q") or k == "qh"}
+    as_(None).post(f"/apply/{token}", data=base | {"license_class": "Technician", "q0": "No", "q1": "Yes", "q2": "A rig"})
+    assert [x["label"] for x in applications.find(token)["answers"]] == ["Have a radio?"]  # neither condition met: both left out

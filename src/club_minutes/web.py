@@ -87,6 +87,7 @@ from .club import (
     DEFAULT_CLASSES,
     DEFAULT_HINTS,
     DEFAULT_SPONSOR,
+    DETAIL_LABELS,
     FIELD_DEFAULTS,
     FIELD_MODES,
     HINT_FIELDS,
@@ -107,6 +108,7 @@ from .club import (
     num,
     office_list,
     one_line,
+    question_details,
     show_date,
     valid_email,
 )
@@ -3028,7 +3030,8 @@ def site_page(request: Request, tab: str = "look", error: str = "", note: str = 
     fmts = {k: v for k, v in DATES.items() if k in ("list", "document", "short", "long")}
     sample = dt.date.today()  # the examples and the live preview show today
     return page(request, "site.html", tab=tab, error=error, note=note,
-                question_types=QUESTION_TYPES, vote_passes=VOTE_PASSES, field_modes=FIELD_MODES, default_accept=DEFAULT_ACCEPT, default_sponsor=DEFAULT_SPONSOR, invite_words=INVITE_WORDS, membership_here=any(k == "club.invite_after_visits" or k.startswith("membership.") for k in [f"{sec}.{k}" for sec, keys in club.site_settings.items() for k in keys]),
+                question_types=QUESTION_TYPES, vote_passes=VOTE_PASSES, field_modes=FIELD_MODES, default_accept=DEFAULT_ACCEPT, default_sponsor=DEFAULT_SPONSOR, detail_labels=DETAIL_LABELS,
+                q_details=question_details(club.membership["fields"], club.license_classes if club.ham else None), invite_words=INVITE_WORDS, membership_here=any(k == "club.invite_after_visits" or k.startswith("membership.") for k in [f"{sec}.{k}" for sec, keys in club.site_settings.items() for k in keys]),
                 presets=DATE_PRESETS, fmts=fmts, preset=next((k for k, (_, v) in DATE_PRESETS.items() if v == fmts), "custom"),
                 dates_here="date_formats" in club.site_settings.get("club", {}), sample=sample,
                 # every code's text for the sample date, made by Python itself, for the page's live preview of own formats
@@ -3328,12 +3331,12 @@ def _membership_form(form, club) -> dict:
                 place = float(form.get(f"place{i}") or 999)
             except ValueError:
                 raise ValueError(f"The place for {label} isn't a number.") from None
-            qid, _, val = (form.get(f"if{i}") or "").partition(":")  # "Show only when": an earlier question's id and one of its answers
-            qs.append((place, i, {"id": form.get(f"qid{i}"), "show_if": {"q": qid, "is": val} if qid else None,
+            ifs = [dict(zip(("q", "is"), x.partition(":")[::2], strict=True)) for x in form.getlist(f"if{i}") if ":" in x]  # "Show only when": each "id:answer" ticked
+            qs.append((place, i, {"id": form.get(f"qid{i}"), "show_if": ifs,
                                   "label": label, "type": form.get(f"type{i}"), "options": _lines(form, f"options{i}"),
                                   "rows": _lines(form, f"qrows{i}"), "cols": _lines(form, f"qcols{i}"),
                                   "required": bool(form.get(f"required{i}"))}))
-    v["questions"] = clean_questions([q for *_, q in sorted(qs, key=lambda t: t[:2])])
+    v["questions"] = clean_questions([q for *_, q in sorted(qs, key=lambda t: t[:2])], question_details(v["fields"], club.license_classes if club.ham else None))
     v["club_lines"] = clean_lines(_lines(form, "club_lines"), "Lines for the club", 10, 80)
     v["sponsor_confirms"] = "\n".join(x.rstrip() for x in str(form.get("sponsor_confirms") or "").splitlines()).strip() or DEFAULT_SPONSOR
     if len(v["sponsor_confirms"]) > 3000:
@@ -3352,7 +3355,7 @@ async def site_membership(request: Request):
             values = dict.fromkeys(keys)
         else:
             v = _membership_form(form, club)
-            base, yc = _membership(club.yaml.get("membership")), club.yaml.get("club") or {}
+            base, yc = _membership(club.yaml.get("membership"), club.license_classes if club.ham else None), club.yaml.get("club") or {}
             inv = v.pop("invite_after_visits")
             values = {("club", "invite_after_visits"): None if inv == int(yc.get("invite_after_visits") or 3) else inv,
                       **{("membership", k): None if x == base[k] else x for k, x in v.items()}}
@@ -3387,7 +3390,7 @@ async def site_membership_preview(request: Request):
         return page(request, "apply.html", a=None, preview=True, error=str(e).removeprefix("club.yaml membership: "), form={})
     return page(request, "apply.html", a={"guest": ""}, preview=True, form={}, error="", token="", classes=[*archive.club.license_classes, applications.NO_LICENSE],
                 qh="", statement=richtext.render(v["statement"]), welcome=richtext.render(v["welcome"]), has_bylaws=(DATA / "bylaws.md").exists(),
-                fields=v["fields"], hints=_form_hints(v), accept=v["accept"], questions=v["questions"], conds=applications.conditions(v["questions"]), today=dt.date.today())
+                fields=v["fields"], hints=_form_hints(v), accept=v["accept"], questions=v["questions"], conds=applications.conditions(v["questions"], question_details(v["fields"], archive.club.license_classes if archive.club.ham else None)), today=dt.date.today())
 
 
 def _roles_stamp() -> str:
@@ -4134,7 +4137,7 @@ def _apply_page(request: Request, token: str, a: dict | None, form=None, error: 
     r = page(request, "apply.html", a=a, form=form or {}, error=error, token=token, classes=[*archive.club.license_classes, applications.NO_LICENSE],
              qh=applications.qhash(archive.club), statement=richtext.render(archive.club.membership["statement"]),  # no names: a public page
              welcome=richtext.render(archive.club.membership["welcome"]), has_bylaws=(DATA / "bylaws.md").exists(), fields=archive.club.membership["fields"],
-             hints=_form_hints(archive.club.membership), accept=archive.club.membership["accept"], questions=archive.club.membership["questions"], conds=applications.conditions(archive.club.membership["questions"]), today=dt.date.today())
+             hints=_form_hints(archive.club.membership), accept=archive.club.membership["accept"], questions=archive.club.membership["questions"], conds=applications.conditions(archive.club.membership["questions"], question_details(archive.club.membership["fields"], archive.club.license_classes if archive.club.ham else None)), today=dt.date.today())
     r.status_code = status
     r.headers["Cache-Control"] = "no-store"
     return r

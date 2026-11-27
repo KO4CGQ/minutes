@@ -293,19 +293,25 @@ def answer_choices(q: dict) -> list[str]:
     return ["Yes", "No"] if q["type"] == "yesno" else q.get("options", []) if q["type"] in ("one", "several") else []
 
 
+NO_LICENSE = "None yet"  # the form's License class for someone not licensed yet
+DETAIL_LABELS = {"license_class": "License class"}  # built-in fields a question may depend on: those with a list to pick from
+
+
 def shown(q: dict, asked: dict) -> bool:
-    """Whether a question is asked, given the answers so far to those asked (asked: id -> value): its show_if met."""
-    c = q.get("show_if")
-    if not c:
-        return True
-    got = asked.get(c["q"])
-    return got == c["is"] or (isinstance(got, list) and c["is"] in got)
+    """Whether a question is asked, given the answers so far (asked: a question's id or a built-in field -> its value):
+    no show_if, or any one of its {q, is} met."""
+    def met(c):
+        got = asked.get(c["q"])
+        return got == c["is"] or (isinstance(got, list) and c["is"] in got)
+    return not q.get("show_if") or any(met(c) for c in q["show_if"])
 
 
-def clean_questions(raw) -> list[dict]:
+def clean_questions(raw, details: dict | None = None) -> list[dict]:
     """The club's own application questions, checked: each {id, label, type} plus options (one, several) or rows and cols
-    (grid), lists of distinct non-empty lines, and optionally show_if {q: an earlier question's id, is: one of its answers}.
-    The id is kept (the editor carries it), else made from the label, the same in every process. Raises ValueError."""
+    (grid), lists of distinct non-empty lines, and optionally show_if: [{q, is}, ...], shown when any is met; q is an
+    earlier question's id or a built-in field in details (field -> its choices), is one of its answers. The id is kept
+    (the editor carries it), else made from the label, the same in every process. Raises ValueError."""
+    details = details or {}
     if not isinstance(raw, list) or len(raw) > 40:
         raise ValueError("The questions are a list of at most 40.")
     out = []
@@ -327,11 +333,21 @@ def clean_questions(raw) -> list[dict]:
                 if not lines or len(lines) > 40:
                     raise ValueError(f"{label}: give {key} (one to 40).")
                 item[key] = lines
-        if c := q.get("show_if"):
-            parent = next((x for x in out if isinstance(c, dict) and x["id"] == c.get("q")), None)
-            if not parent or c.get("is") not in answer_choices(parent):
-                raise ValueError(f"{label}: \"Show only when\" needs a yes or no, pick one or pick several question before it, and one of its answers.")
-            item["show_if"] = {"q": parent["id"], "is": c["is"]}
+        conds = q.get("show_if") or []
+        conds = [conds] if isinstance(conds, dict) else conds  # one, as written by hand
+        if not isinstance(conds, list) or len(conds) > 40:
+            raise ValueError(f"{label}: \"Show only when\" is a list of answers.")
+        keep = []
+        for c in conds:
+            pq = isinstance(c, dict) and c.get("q")
+            choices = details.get(pq) if pq in details else next((answer_choices(x) for x in out if x["id"] == pq), [])
+            if not choices or c.get("is") not in choices:
+                raise ValueError(f"{label}: \"Show only when\" needs answers of a yes or no, pick one or pick several question "
+                                 "before it (or of a built-in field with a list), and each of them one of its answers.")
+            if (k := {"q": pq, "is": c["is"]}) not in keep:
+                keep.append(k)
+        if keep:
+            item["show_if"] = keep
         out.append(item)
     return out
 
@@ -344,7 +360,12 @@ def clean_lines(raw, what: str, most: int, longest: int, at_least: int = 0) -> l
     return lines
 
 
-def _membership(raw) -> dict:
+def question_details(fields: dict, classes: list[str] | None) -> dict:
+    """The built-in fields a question may depend on, with their choices: License class, in a ham club that asks it."""
+    return {"license_class": [*classes, NO_LICENSE]} if classes and fields.get("license_class") != "hidden" else {}
+
+
+def _membership(raw, classes: list[str] | None = None) -> dict:
     """The membership: settings with defaults filled in. Raises ValueError for a wrong one (as for the other settings)."""
     raw = raw or {}
     if not isinstance(raw, dict) or set(raw) - set(MEMBERSHIP_DEFAULTS):
@@ -370,7 +391,7 @@ def _membership(raw) -> dict:
     if not isinstance(out["accept"], str) or not out["accept"].strip() or len(out["accept"]) > 300:
         raise ValueError("club.yaml membership: accept is text of 1 to 300 characters")
     check_invite(out["invite"])
-    out["questions"] = clean_questions(out["questions"])
+    out["questions"] = clean_questions(out["questions"], question_details(out["fields"], classes))
     out["club_lines"] = clean_lines(out["club_lines"], "Lines for the club", 10, 80)
     if not isinstance(out["sponsor_confirms"], str) or len(out["sponsor_confirms"]) > 3000:
         raise ValueError("club.yaml membership: sponsor_confirms is text of at most 3000 characters")
@@ -480,8 +501,8 @@ class Club:
     def _configure(self, cfg: dict) -> None:
         """The settings, from club.yaml with the Site page's on top. Raises ValueError for a wrong one."""
         self.info = cfg.get("club", {})
-        self.membership = _membership(cfg.get("membership"))
         self.license_classes = clean_lines(self.info.get("license_classes", DEFAULT_CLASSES), "club.yaml club: license_classes", 20, 30, 1)
+        self.membership = _membership(cfg.get("membership"), self.license_classes if self.ham else None)
         for k, lo, hi in (("invite_after_visits", 1, 50), ("remind_days_before", 0, 60)):  # read later, so checked now
             v = self.info.get(k)
             if v is not None and (isinstance(v, bool) or not isinstance(v, int) or not lo <= v <= hi):

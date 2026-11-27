@@ -172,7 +172,7 @@
 <div class="card sitesec"><h2>The form's welcome text {{ origin('membership.welcome') }}</h2>
 <label class="sr" for="m-welcome">The form's welcome text</label><textarea data-format id="m-welcome" name="welcome" rows="4" maxlength="5000">{{ m.welcome }}</textarea>
 <p class="hint">Under the form's heading. Bold, lists and links are allowed. Empty: a short thank-you is shown.</p></div>
-<div class="card sitesec"><h2>Details the form asks for {{ origin('membership.fields') }}</h2>
+<div class="card sitesec"><h2>Built-in fields {{ origin('membership.fields') }}</h2>
 <p class="hint">Name, email and the signature are always required; the form marks each required one with *. A hint is the small text under a detail (empty: none).</p>
 <div class="fmtgrid">
 {% for k, label in (('name', 'Full name'), ('callsign', 'Callsign'), ('first_licensed', 'First licensed'), ('license_class', 'License class'), ('expires', 'License expires'), ('street', 'Street address'), ('city', 'City'), ('state', 'State'), ('zip', 'ZIP code'), ('phone', 'Phone'), ('email', 'Email'), ('occupation', 'Occupation'), ('sponsor', 'Sponsor')) if club.ham or k not in ('callsign', 'first_licensed', 'license_class', 'expires') %}
@@ -184,16 +184,21 @@
 </div>
 <div class="card sitesec"><h2>The club's own questions {{ origin('membership.questions') }}</h2>
 <p class="hint">Asked after the core details (name, address, phone, email, occupation{% if club.ham %}, callsign and license{% endif %}). ▲ and ▼ set the order; the pencil opens one to change it; the trash can removes it (on Save). "Show only when" asks a question only after an earlier one is answered a certain way (a new question can be picked there once saved).</p>
+{% macro cond_label(c) %}“{{ detail_labels[c.q] if c.q in detail_labels else ((m.questions|selectattr('id', 'equalto', c.q)|first) or {}).label|truncate(40) }}” is {{ c.is }}{% endmacro %}
+{% macro cond_box(i, q, k, label, o) %}<label class="check"><input type="checkbox" name="if{{ i }}" value="{{ k }}:{{ o }}" data-label="{{ label|truncate(40) }}: {{ o }}"{{ ' checked' if {'q': k, 'is': o} in (q.show_if or []) }}> {{ label|truncate(60) }}: {{ o }}</label>{% endmacro %}
 {% macro q_row(i, q, new=False) %}
 <div class="qrow" data-row><span class="moves"><button type="button" class="btn small ghost" data-move="-1" aria-label="Move {{ q.label or 'the new question' }} up" hidden>▲</button><button type="button" class="btn small ghost" data-move="1" aria-label="Move {{ q.label or 'the new question' }} down" hidden>▼</button><button type="button" class="btn small ghost" data-open aria-label="Edit {{ q.label or 'the new question' }}" title="Edit" hidden>{{ icon('pencil') }}</button><button type="button" class="btn small ghost" data-drop aria-label="Remove {{ q.label or 'the new question' }}" title="Remove (on Save)" hidden>{{ icon('trash') }}</button></span><input type="hidden" name="place{{ i }}" value="{{ '' if new else i + 1 }}" data-place>
-<details class="role"{{ ' open' if new }}><summary><span class="sr">Question: </span><b>{{ q.label or 'A new question' }}</b><br><span class="muted small">{{ question_types[q.type] }}{% if q.show_if %}{% set pq = m.questions|selectattr('id', 'equalto', q.show_if.q)|first %} · only when “{{ pq.label|truncate(40) }}” is {{ q.show_if.is }}{% endif %}</span></summary>
+<details class="role"{{ ' open' if new }}><summary><span class="sr">Question: </span><b>{{ q.label or 'A new question' }}</b><br><span class="muted small">{{ question_types[q.type] }}{% if q.show_if %} · only when {% for c in q.show_if %}{{ cond_label(c) }}{{ ' or ' if not loop.last }}{% endfor %}{% endif %}</span></summary>
   <label class="small">Type <select name="type{{ i }}">{% for k, label in question_types.items() %}<option value="{{ k }}"{{ ' selected' if q.type == k }}>{{ label }}</option>{% endfor %}</select></label>
   <label class="small">The question <input name="label{{ i }}" value="{{ q.label }}" maxlength="200"></label>
   <label class="check small"><input type="checkbox" name="required{{ i }}" value="1"{{ ' checked' if (q.required if q.required is defined else q.type in ('yesno', 'one')) }}> Must be answered{% if q.show_if %} <span class="muted">(when shown)</span>{% endif %}</label>
   <input type="hidden" name="qid{{ i }}" value="{{ q.id }}">
-  <label class="small">Show only when <select name="if{{ i }}"><option value="">Always shown</option>
-    {% for p in m.questions if p.id != q.id and p.type in ('yesno', 'one', 'several') %}<optgroup label="{{ p.label }}">{% for o in (['Yes', 'No'] if p.type == 'yesno' else p.options) %}<option value="{{ p.id }}:{{ o }}"{{ ' selected' if q.show_if and q.show_if.q == p.id and q.show_if.is == o }}>{{ p.label|truncate(40) }}: {{ o }}</option>{% endfor %}</optgroup>{% endfor %}
-  </select></label>
+  <div class="small"><span id="qi{{ i }}">Show only when</span> <span class="muted">(any one ticked; empty: always)</span>
+  <details class="multi" aria-labelledby="qi{{ i }}"><summary data-none="Always shown">{% for c in q.show_if or [] %}<span class="chip">{{ (detail_labels[c.q] if c.q in detail_labels else ((m.questions|selectattr('id', 'equalto', c.q)|first) or {}).label)|truncate(40) }}: {{ c.is }}</span>{% else %}Always shown{% endfor %}</summary><div class="multi-list">
+    <input type="search" class="multi-filter" placeholder="Filter…" aria-label="Filter the answers" hidden>
+    <div class="multi-opts">{% for k, choices in q_details.items() %}{% for o in choices %}{{ cond_box(i, q, k, detail_labels[k], o) }}{% endfor %}{% endfor %}
+    {% for p in m.questions if p.id != q.id and p.type in ('yesno', 'one', 'several') %}{% for o in (['Yes', 'No'] if p.type == 'yesno' else p.options) %}{{ cond_box(i, q, p.id, p.label, o) }}{% endfor %}{% endfor %}</div>
+  </div></details></div>
   <div class="small" data-for="one several"><span id="qo{{ i }}">Choices</span>{{ lines('options' ~ i, q.options or [], 'Choice', 'Add a choice', 100, 'qo' ~ i) }}</div>
   <div class="pair" data-for="grid"><div class="small"><span id="qr{{ i }}">Rows</span>{{ lines('qrows' ~ i, q.rows or [], 'Row', 'Add a row', 100, 'qr' ~ i) }}</div>
   <div class="small"><span id="qc{{ i }}">Columns <span class="muted">(each cell is a tick)</span></span>{{ lines('qcols' ~ i, q.cols or [], 'Column', 'Add a column', 100, 'qc' ~ i) }}</div></div>
@@ -211,6 +216,7 @@
 <p class="hint">The PDF ends with "For the club": the date voted on, the initiation date and the initiation fee{% if club.certificate %} and {{ club.certificate.name }}{% endif %} paid, filled in by the app. Each one here is added as a blank line to sign or fill in, e.g. "Secretary signature" and "Date".</p></div>
 <p class="row"><button class="btn">Save</button> <button class="btn ghost" formaction="/admin/site/membership/preview" formtarget="_blank" formnovalidate>Preview the form</button> <button class="btn ghost" formaction="/admin/site/membership/pdf" formtarget="_blank" formnovalidate>Preview the PDF</button> <button type="button" class="btn ghost" data-discard hidden>Discard changes</button></p>
 </form>
+{% include "_multi.html" %}
 {% if membership_here %}<form method="post" action="/admin/site/membership" data-confirm="Go back to club.yaml's membership settings?"><input type="hidden" name="back" value="1"><button class="btn small ghost">Back to club.yaml</button></form>{% endif %}
 {% elif tab == 'features' %}
 <p class="muted">Parts of the app the club uses. Each change is in the admin log; changes here win over club.yaml on the server. Turning a part off keeps its data.</p>

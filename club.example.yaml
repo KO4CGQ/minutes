@@ -50,7 +50,7 @@ club:
 #     - {label: "Have you been to a meeting before?", type: yesno}
 #     - {label: "Which bands do you use?", type: grid, rows: [20 m, 2 m], cols: [Fixed, Portable, Mobile]}
 #     - {id: heard1, label: "How did you hear about us?", type: one, options: [A friend, Online, Other]}   # id: six letters or digits, for show_if
-#     - {label: "If other, how?", type: short, show_if: {q: heard1, is: Other}}   # asked only when that answer is picked
+#     - {label: "If other, how?", type: short, show_if: [{q: heard1, is: Other}]}   # asked only when one of these is picked (q: a question's id, or license_class)
 
 auth:
   rp_id: minutes.example-tailnet.ts.net   # passkeys only work on this exact HTTPS hostname
