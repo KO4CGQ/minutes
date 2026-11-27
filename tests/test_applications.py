@@ -583,3 +583,23 @@ def test_a_question_shown_only_when_an_earlier_one_has_an_answer(env, monkeypatc
     club.save_app_admins({"n0bbbb"})
     page = as_("n0bbbb").get("/admin/site/membership").text
     assert '<option value="heard0:Other" selected>' in page and "only when “How did you hear?” is Other" in page
+
+
+def test_the_pdf_is_compact_with_the_clubs_details_and_the_amounts_in_its_box(env, monkeypatch):
+    import os
+
+    from club_minutes import pdf as pdfmod
+    from club_minutes import treasurer
+    club, *_ = env
+    club.save_site_settings({("club", "address"): "123 Main St, Anytown", ("club", "website"): "example.org",
+                             ("membership", "club_lines"): ["Secretary signature", "Date"]})
+    pdf = pdfmod.application(club, applications.sample(club, club.membership))
+    text = "".join(p.extract_text() for p in pypdf.PdfReader(io.BytesIO(pdf)).pages)
+    assert "123 Main St, Anytown · example.org" in text and "Initiation fee paid" in text and "($" not in text  # no amounts: the Treasurer pages are off
+    assert len(pypdf.PdfReader(io.BytesIO(pdf)).pages) <= 2
+    monkeypatch.setattr(treasurer, "load", lambda: {"settings": {"mode": "on", "start": "2020-01-01"}, "entries": []})
+    pdf = pdfmod.application(club, applications.sample(club, club.membership))
+    text = " ".join("".join(p.extract_text() for p in pypdf.PdfReader(io.BytesIO(pdf)).pages).split())
+    assert "Initiation fee ($25.00) paid" in text and "($100.00) paid" in text and "Secretary signature" in text
+    if out := os.environ.get("APPLICATION_PDF"):  # to look at it
+        Path(out).write_bytes(pdf)

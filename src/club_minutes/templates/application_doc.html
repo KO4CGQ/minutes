@@ -1,32 +1,43 @@
 <!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><title>Membership application</title>
 <style>
-@page { size: Letter; margin: 0.8in; }
-body { font: 11pt/1.4 sans-serif; color: #111; }
-header { display: flex; align-items: center; gap: 14pt; border-bottom: 2pt solid #333; padding-bottom: 8pt; }
-header img { height: 48pt; }
-h1 { font-size: 17pt; margin: 0; } h2 { font-size: 12pt; margin: 16pt 0 4pt; border-bottom: 0.5pt solid #999; }
-.club { font-size: 11pt; color: #444; }
-table { border-collapse: collapse; width: 100%; }
-th, td { text-align: left; vertical-align: top; padding: 2pt 6pt 2pt 0; }
-th { width: 32%; font-weight: 600; }
-table.grid { width: auto; font-size: 9pt; line-height: 1.15; margin-top: 2pt; }
-table.grid th, table.grid td { border: 0.5pt solid #999; padding: 1pt 8pt; text-align: center; width: auto; }
+@page { size: Letter; margin: 0.6in 0.7in; }
+body { font: 10pt/1.35 sans-serif; color: #111; }
+header { display: flex; align-items: center; gap: 12pt; border-bottom: 1.5pt solid #333; padding-bottom: 6pt; }
+header img { height: 44pt; }
+h1 { font-size: 15pt; margin: 0; } h2 { font-size: 11pt; margin: 10pt 0 3pt; border-bottom: 0.5pt solid #999; }
+.club { font-size: 10.5pt; color: #333; } .contact { font-size: 8.5pt; color: #555; }
+/* the applicant's details: a few to a line, each a small label over its value, like a paper form */
+.fields { display: grid; grid-template-columns: repeat(4, 1fr); column-gap: 10pt; row-gap: 4pt; }
+.f { border-bottom: 0.5pt solid #999; padding-bottom: 1pt; } .f.w2 { grid-column: span 2; } .f.w3 { grid-column: span 3; } .f.w4 { grid-column: span 4; }
+.f small { display: block; font-size: 7.5pt; color: #555; text-transform: uppercase; letter-spacing: .03em; }
+.f span { white-space: pre-wrap; }
+.q { margin: 4pt 0 0; font-weight: 600; break-after: avoid; } .a { margin: 0 0 0 8pt; white-space: pre-wrap; }
+table.grid { border-collapse: collapse; font-size: 8.5pt; line-height: 1.1; margin: 2pt 0 0 8pt; }
+table.grid th, table.grid td { border: 0.5pt solid #999; padding: 1pt 7pt; text-align: center; }
 table.grid th:first-child { text-align: left; }
-.q { margin: 6pt 0 0; font-weight: 600; } .a { margin: 0; white-space: pre-wrap; }
-.blank { border-bottom: 0.5pt solid #666; height: 13pt; }
+.statement { font-size: 9pt; } .statement p { margin: 0 0 4pt; }
+/* "For the club": a box of label-and-line pairs, two to a line, tall enough to sign or write in */
+.office { border: 1pt solid #333; padding: 6pt 10pt 8pt; margin-top: 10pt; break-inside: avoid; }
+.office h2 { margin-top: 0; border: 0; }
+.lines { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); column-gap: 20pt; row-gap: 8pt; }
+.line span { display: block; border-bottom: 0.5pt solid #333; min-height: 20pt; padding: 0 3pt; line-height: 26pt; }  /* room to write or sign */
+.line b { display: block; font-size: 8pt; font-weight: 600; color: #333; padding-top: 1pt; }
 </style></head>
 <body>
 <header><img src="{{ brand("logo", True) }}" alt="">
-<div><div class="club">{{ club.info.get('name') or club.label }}</div><h1>Membership application</h1></div></header>
+<div><div class="club">{{ club.info.get('name') or club.label }}</div><h1>Membership application</h1>
+{% set contact = [club.info.get('address'), club.info.get('phone'), club.info.get('website')]|select|list %}{% if contact %}<div class="contact">{{ contact|join(' · ') }}</div>{% endif %}</div></header>
 
 <h2>Applicant</h2>
-<table>
-{% for label, value in (("Name", a.form.name), ("Callsign", a.form.callsign if club.ham), ("First licensed", a.form.first_licensed if club.ham),
-  ("License class", a.form.license_class if club.ham), ("License expires", a.form.expires if club.ham), ("Address", [a.form.street, [a.form.city, (a.form.state ~ " " ~ a.form.zip)|trim]|select|join(", ")]|select|join("\n")),
-  ("Phone", a.form.phone), ("Email", a.form.email), ("Occupation", a.form.occupation)) if value %}
-<tr><th>{{ label }}</th><td style="white-space: pre-wrap">{{ value }}</td></tr>{% endfor %}
-</table>
+{% set f = a.form %}
+<div class="fields">
+{% macro cell(label, value, w=1) %}{% if value %}<div class="f{{ ' w' ~ w if w > 1 }}"><small>{{ label }}</small><span>{{ value }}</span></div>{% endif %}{% endmacro %}
+{{ cell("Name", f.name, 2) }}{% if club.ham %}{{ cell("Callsign", f.callsign) }}{{ cell("First licensed", f.first_licensed) }}{% endif %}
+{{ cell("Address", f.street, 2) }}{{ cell("City", f.city) }}{{ cell("State and ZIP", (f.state ~ " " ~ f.zip)|trim) }}
+{{ cell("Phone", f.phone) }}{% if club.ham %}{{ cell("License class", f.license_class) }}{{ cell("License expires", f.expires) }}{% endif %}{{ cell("Occupation", f.occupation) }}
+{{ cell("Email", f.email, 2) }}
+</div>
 
 {% if a.answers %}<h2>Questions</h2>
 {% for q in a.answers %}<p class="q">{{ q.label }}</p>
@@ -41,14 +52,14 @@ table.grid th:first-child { text-align: left; }
 
 <h2>Sponsor</h2>
 <p>{% if a.sponsor.id %}{{ sponsor }}{% else %}No sponsor named{% endif %}{% if a.sponsor.get('typed') %} (typed by the applicant: {{ a.sponsor.typed }}){% endif %}{% if a.sponsor.id %}: {% if a.sponsor.get('on_paper') %}signed the paper form (as recorded by {{ club.name(a.paper_by) }}){% elif a.sponsor.answer == 'yes' %}confirmed on {{ when(a.sponsor.at) }}{% elif a.sponsor.answer == 'no' %}declined on {{ when(a.sponsor.at) }}{% else %}hasn't answered yet{% endif %}{% endif %}.</p>
-{% if confirmed %}<p class="q">What the sponsor confirms</p><div class="statement">{{ confirmed }}</div>{% endif %}
+{% if confirmed %}<div class="statement"><b>What the sponsor confirms:</b> {{ confirmed }}</div>{% endif %}
 
-<h2>For the club</h2>
-<table>
-<tr><th>Date voted on</th><td><div class="blank">{{ a.club.voted }}</div></td></tr>
-<tr><th>Initiation date</th><td><div class="blank">{{ a.club.initiated }}</div></td></tr>
-<tr><th>Initiation fee paid</th><td><div class="blank">{{ fees[0] }}</div></td></tr>
-{% if club.certificate %}<tr><th>{{ club.certificate.name }} paid</th><td><div class="blank">{{ fees[1] }}</div></td></tr>{% endif %}
-{% for line in club_lines %}<tr><th>{{ line }}</th><td><div class="blank"></div></td></tr>{% endfor %}
-</table>
+<div class="office"><h2>For the club</h2>
+<div class="lines">
+<div class="line"><span>{{ a.club.voted }}</span><b>Date voted on</b></div>
+<div class="line"><span>{{ a.club.initiated }}</span><b>Initiation date</b></div>
+<div class="line"><span>{{ fees[0] }}</span><b>Initiation fee{{ ' (' ~ amounts.initiation ~ ')' if amounts }} paid</b></div>
+{% if club.certificate %}<div class="line"><span>{{ fees[1] }}</span><b>{{ club.certificate.name }}{{ ' (' ~ amounts.certificate ~ ')' if amounts }} paid</b></div>{% endif %}
+{% for line in club_lines %}<div class="line"><span></span><b>{{ line }}</b></div>{% endfor %}
+</div></div>
 </body></html>

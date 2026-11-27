@@ -391,7 +391,7 @@ def check_invite(text) -> None:
 # Settings an admin may change on Admin → Site (saved in site-settings.json, over club.yaml's): (section, key).
 # Never sign-in, admins or email test mode: a mistake there locks people out or needs the server anyway.
 SITE_KEYS = {("club", k) for k in ("date_formats", "name", "callsign", "meeting_day", "meeting_time", "timezone",
-                                    "invite_after_visits", "remind_days_before", "public_calendars", "supports_app", "pictures_per_day", "names", "ham", "license_classes")} | {
+                                    "invite_after_visits", "remind_days_before", "public_calendars", "supports_app", "pictures_per_day", "names", "ham", "license_classes", "address", "phone", "website")} | {
     ("meeting", "sections"), ("meeting", "quorum"), ("modules", "chow"), ("calendar", "holidays"), ("calendar", "extra_holidays"), ("calendar", "elections"),
     ("bylaws", "refs"), ("bylaws", "arrears_note"), ("treasurer", "certificate"), ("privacy", "never_record"),
     ("", "offices"), ("", "roster_keepers"), ("webhooks", "url"), ("webhooks", "kinds")} | {("membership", k) for k in MEMBERSHIP_DEFAULTS}  # "": a top-level club.yaml setting

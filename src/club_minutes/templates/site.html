@@ -19,10 +19,14 @@
 <label for="c-ham">Amateur radio club</label><label class="check"><input id="c-ham" type="checkbox" name="ham" value="1"{{ ' checked' if club.ham }} data-confirm-off="Hide callsigns and license classes everywhere? {{ ham_count }} member{{ ' has' if ham_count == 1 else 's have' }} one; they're kept and come back if you tick this again."> <span>Members have callsigns and license classes</span></label>{{ origin('ham') }}
 {% if club.ham %}<span id="c-classes">License classes</span>{{ lines('license_classes', club.license_classes, 'License class', 'Add a class', 30, 'c-classes') }}{{ origin('license_classes') }}{% endif %}
 {% if club.ham %}<label for="c-call">Callsign</label><input id="c-call" name="callsign" value="{{ club.info.callsign or '' }}" maxlength="12" pattern="[A-Za-z0-9\/]{3,12}" autocapitalize="characters" spellcheck="false">{{ origin('callsign') }}{% endif %}
+<label for="c-addr">Address</label><input id="c-addr" name="address" value="{{ club.info.address or '' }}" maxlength="150" autocomplete="off" placeholder="Optional">{{ origin('address') }}
+<label for="c-phone">Phone</label><input id="c-phone" name="phone" value="{{ club.info.phone or '' }}" maxlength="40" autocomplete="off" placeholder="Optional">{{ origin('phone') }}
+<label for="c-web">Website</label><input id="c-web" name="website" value="{{ club.info.website or '' }}" maxlength="100" autocomplete="off" placeholder="Optional, e.g. example.org">{{ origin('website') }}
 <label for="c-tz">Time zone</label><input id="c-tz" name="timezone" list="zones" value="{{ club.timezone }}" required autocomplete="off" spellcheck="false">{{ origin('timezone') }}
 <label for="c-app">App name</label><input id="c-app" name="app_name" value="{{ app_name() if app_name() != default_name else '' }}" maxlength="60" placeholder="{{ default_name }}">{% if app_name() != default_name %}<span class="muted small">Changed here</span>{% else %}<span></span>{% endif %}
 </div>
 <p class="hint">Unticked, callsigns and license classes aren't shown or asked for anywhere (they stay in the roster), and the club's name stands in for its callsign. {% if club.ham %}The club's callsign is optional.{% else %}Tick this and save to see the club's callsign again.{% endif %}</p>
+<p class="hint">The club's address, phone and website are printed under its name at the top of the membership application's PDF; each may be empty.</p>
 <p class="hint">The app name is in the top bar, page titles, the sign-in page, emails ("{{ club.sign_off }} {{ app_name() }}") and the name a phone shows for a passkey. Empty: "{{ default_name }}".</p></div>
 <div class="card sitesec"><h2>Names {{ origin('names') }}</h2>
 {% set full = club.info.get('names') == 'full' %}

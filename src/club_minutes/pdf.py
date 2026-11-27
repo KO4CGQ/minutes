@@ -48,13 +48,24 @@ def application(club, rec: dict, rp_id: str | None = None) -> bytes:
     confirmation, and a block for the club's own part (applications.py)."""
     from weasyprint import HTML
 
-    from . import applications
+    from . import applications, treasurer
     def when(t):
         return dt.datetime.fromtimestamp(t).strftime(DATES["list"] + ", %-I:%M %p") if t else ""
     html = _env(club, rp_id).get_template("application_doc.html").render(
         a=rec, statement=richtext.render(rec.get("statement") or "", True), sponsor=club.name((rec.get("sponsor") or {}).get("id")), when=when, fees=applications.fees(rec),
-        confirmed=richtext.render((rec.get("sponsor") or {}).get("confirmed") or "", True), club_lines=rec.get("club_lines", club.membership["club_lines"]))
+        confirmed=richtext.render((rec.get("sponsor") or {}).get("confirmed") or "", True), club_lines=rec.get("club_lines", club.membership["club_lines"]),
+        amounts=_amounts(treasurer, rec))
     return HTML(string=html, base_url=str(HERE)).write_pdf()
+
+
+def _amounts(treasurer, rec: dict) -> dict:
+    """The initiation fee and certificate amounts in effect when the application was signed, for "For the club": only
+    when the club keeps its accounts in the app (the Treasurer pages on); else {} and the lines carry no amount."""
+    s = treasurer.load()
+    if not treasurer.on(s):
+        return {}
+    c, day = treasurer.config(s), dt.date.fromtimestamp((rec.get("signed") or {}).get("at") or 0).isoformat()
+    return {k: treasurer.money(treasurer.rate(c, k, day)) for k in ("initiation", "certificate")}
 
 
 def kept(archive, m, rp_id: str | None) -> tuple[str, bytes]:

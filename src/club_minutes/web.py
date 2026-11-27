@@ -3012,7 +3012,7 @@ FEATURE_KEYS = (("modules", "chow"), ("club", "supports_app"),
                 ("club", "pictures_per_day"))
 CALENDAR_KEYS = (("club", "public_calendars"), ("calendar", "holidays"), ("calendar", "extra_holidays"), ("calendar", "elections"))
 BYLAWS_KEYS = (("bylaws", "refs"), ("bylaws", "arrears_note"), ("treasurer", "certificate"))
-CLUB_KEYS = ("name", "callsign", "timezone", "names", "ham", "license_classes")
+CLUB_KEYS = ("name", "callsign", "timezone", "names", "ham", "license_classes", "address", "phone", "website")
 DATE_PRESETS = {"us": ("US: month first", {"list": "%b %-d, %Y", "document": "%B %-d, %Y", "short": "%b %-d", "long": "%B %-d"}),
                 "dayfirst": ("Day first", {"list": "%-d %b %Y", "document": "%-d %B %Y", "short": "%-d %b", "long": "%-d %B"})}
 
@@ -3538,7 +3538,8 @@ async def site_club(request: Request):
             classes = clean_lines(_lines(form, "license_classes"), "License classes", 20, 30, 1) if "license_classes" in form else club.license_classes  # no boxes: not a ham club
         except ValueError as e:
             return RedirectResponse("/admin/site/club?error=" + quote(str(e)), status_code=303)
-        typed = {"name": name, "callsign": call, "names": names, "timezone": (form.get("timezone") or "").strip()}
+        typed = {"name": name, "callsign": call, "names": names, "timezone": (form.get("timezone") or "").strip(),
+                 **{k: " ".join((form.get(k) or "").split())[:n] for k, n in (("address", 150), ("phone", 40), ("website", 100))}}  # shown on papers such as the application
         yc = club.yaml.get("club") or {}
         base = {k: str(yc.get(k) or "").strip() for k in CLUB_KEYS} | {"timezone": str(yc.get("timezone") or "").strip() or _server_timezone(),
                                                                     "names": str(yc.get("names") or "short")}
