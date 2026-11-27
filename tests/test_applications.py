@@ -648,3 +648,18 @@ def test_the_statement_and_the_email_fill_in_the_amounts_once_saved(env, monkeyp
     assert "The fee is <strong>$25.00</strong>; the $100.00 certificate within two years; dues are $150.00 a year, due July 1. Welcome to Test Club." in form
     as_(None).post(f"/apply/{token}", data=good(club, token))
     assert applications.find(token)["statement"].startswith("The fee is **$25.00**")  # kept filled in, as on that day
+
+
+def test_the_pdfs_credit_shows_until_the_club_supports_the_app(env):
+    import os
+
+    from club_minutes import pdf as pdfmod
+    club, *_ = env
+    reader = pypdf.PdfReader(io.BytesIO(pdf := pdfmod.application(club, applications.sample(club, club.membership))))
+    links = [a.get_object()["/A"]["/URI"] for p in reader.pages for a in p.get("/Annots", []) if "/A" in a.get_object()]
+    assert all("Made with Club Minutes" in p.extract_text() for p in reader.pages) and links.count(pdfmod.PROJECT_URL) >= len(reader.pages)
+    if out := os.environ.get("APPLICATION_PDF"):  # to look at it
+        Path(out).write_bytes(pdf)
+    club.save_site_settings({("club", "supports_app"): True})
+    reader = pypdf.PdfReader(io.BytesIO(pdfmod.application(club, applications.sample(club, club.membership))))
+    assert not any("Made with Club Minutes" in p.extract_text() for p in reader.pages)

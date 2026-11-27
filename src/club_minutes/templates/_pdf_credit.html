@@ -1,0 +1,11 @@
+{# The PDFs' credit, bottom right of every page, while the club hasn't said it supports the app (Site → Features):
+   "Made with Club Minutes" and a small QR code, both a link to the project's page. A running element, so the link
+   still works in a PDF viewer (a margin box's own content can't be a link). credit: off for minutes of meetings before
+   the update that brought it (pdf.credit_from). #}
+{% if credit and not club.info.get('supports_app') %}<style>
+#credit { position: running(credit); font: 7pt sans-serif; color: #777; }
+#credit a { color: inherit; text-decoration: none; display: flex; align-items: center; justify-content: flex-end; gap: 4pt; }
+#credit svg { width: 0.38in; height: 0.38in; flex: none; } #credit span { white-space: nowrap; }
+@page { @bottom-right { content: element(credit); vertical-align: middle; width: 2.2in; } }
+</style>
+<div id="credit"><a href="{{ project_url }}"><span>Made with Club Minutes</span>{{ project_qr }}</a></div>{% endif %}

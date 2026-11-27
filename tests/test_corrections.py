@@ -565,3 +565,22 @@ def test_a_correction_to_attendance_recomputes_the_saved_quorum_line(tmp_path):
     assert m.quorum["present"] == 3 and m.quorum["officers"] == 1 and m.quorum_text.startswith("Quorum present: 3 of 6 members")
     m = corrections.correct(a, m.slug, "doe", "Rick wasn't there", 3, edit(m, remote=[]), notice=False)
     assert m.quorum_text.startswith("No quorum: 2 of 6 members; 3 needed; 0 officers present")
+
+
+def test_minutes_from_before_the_update_never_get_the_pdfs_credit(tmp_path, monkeypatch):
+    import io
+
+    import pypdf
+
+    from club_minutes import club as clubmod
+    from club_minutes import pdf as pdfmod
+    a = archive(tmp_path)
+    monkeypatch.setattr(clubmod, "DATA", tmp_path)
+    monkeypatch.setattr(pdfmod, "DATA", tmp_path)
+    (tmp_path / "pdf-credit-from").write_text("2026-10-16")  # the update came the day after these minutes
+    text = lambda: "".join(p.extract_text() for p in pypdf.PdfReader(io.BytesIO(pdfmod.render_pdf(a, a.by_slug["2026-10-15"], None)[1])).pages)
+    assert "Made with Club Minutes" not in text()
+    (tmp_path / "pdf-credit-from").write_text("2026-10-15")  # minutes of that day or later: the credit
+    assert "Made with Club Minutes" in text()
+    (tmp_path / "pdf-credit-from").unlink()
+    assert pdfmod.credit_from() == dt.date.today().isoformat() and "Made with Club Minutes" not in text()  # written on first use

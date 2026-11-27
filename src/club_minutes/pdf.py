@@ -10,7 +10,7 @@ import jinja2
 from markupsafe import Markup, escape
 
 from . import branding, corrections, pictures, richtext, snapshot, theme
-from .club import DATES, show_date
+from .club import DATA, DATES, show_date
 
 HERE = Path(__file__).parent
 URL_RE = re.compile(r"(https?://[^\s<]+[^\s<.,)])")
@@ -18,6 +18,9 @@ URL_RE = re.compile(r"(https?://[^\s<]+[^\s<.,)])")
 
 def linkify(text: str) -> Markup:
     return Markup(URL_RE.sub(r'<a href="\1">\1</a>', str(escape(text))))
+
+
+PROJECT_URL = "https://github.com/KO4CGQ/minutes"  # the PDFs' credit (_pdf_credit.html)
 
 
 def _env(club, rp_id: str | None) -> jinja2.Environment:
@@ -31,15 +34,29 @@ def _env(club, rp_id: str | None) -> jinja2.Environment:
         club=club, pdf=True, module=club.has, minutes_view=snapshot.View, app_name=lambda: branding.name(club),
         theme_light=lambda: "; ".join(f"{k}: {v}" for k, v in theme.palette(**branding.colours())[0].items()),
         brand=lambda kind="logo", pdf=False: branding.path(kind).as_uri() if pdf else f"/brand/{branding.FILES[kind]}?v={branding.stamp()}",
-        logo_class=lambda: f"logo bg-{branding.backing()}", picture_src=pictures.src)
+        logo_class=lambda: f"logo bg-{branding.backing()}", picture_src=pictures.src, project_url=PROJECT_URL, project_qr=richtext.qr_svg(PROJECT_URL))
     return env
+
+
+def credit_from() -> str:
+    """The first day this app put its credit on PDFs (pdf-credit-from, written the first time it's asked): minutes of
+    meetings before it never get one, so minutes from before the update look as they always did."""
+    p = DATA / "pdf-credit-from"
+    try:
+        return p.read_text().strip()
+    except FileNotFoundError:
+        p.parent.mkdir(parents=True, exist_ok=True)
+        (tmp := p.with_suffix(".tmp")).write_text(today := dt.date.today().isoformat())
+        tmp.replace(p)
+        return today
 
 
 def render_pdf(archive, m, rp_id: str | None) -> tuple[str, bytes]:
     """(file name, PDF bytes) for submitted minutes: 15-oct-26-minutes.pdf, or -v2.pdf for a corrected version.
     rp_id: the site's address (club.yaml auth: rp_id), for the app's own links in the minutes."""
     from weasyprint import HTML
-    html = _env(archive.club, rp_id).get_template("minutes_doc.html").render(m=m, current=archive.by_slug.get(m.slug, m))
+    html = _env(archive.club, rp_id).get_template("minutes_doc.html").render(m=m, current=archive.by_slug.get(m.slug, m),
+                                                                                credit=str(m.date) >= credit_from())
     return corrections.pdf_name(m), HTML(string=html, base_url=str(HERE)).write_pdf()
 
 
@@ -54,7 +71,7 @@ def application(club, rec: dict, rp_id: str | None = None) -> bytes:
     html = _env(club, rp_id).get_template("application_doc.html").render(
         a=rec, statement=richtext.render(rec.get("statement") or "", True), sponsor=club.name((rec.get("sponsor") or {}).get("id")), when=when, fees=applications.fees(rec),
         confirmed=richtext.render((rec.get("sponsor") or {}).get("confirmed") or "", True), club_lines=rec.get("club_lines", club.membership["club_lines"]),
-        amounts=_amounts(treasurer, rec))
+        amounts=_amounts(treasurer, rec), credit=True)
     return HTML(string=html, base_url=str(HERE)).write_pdf()
 
 

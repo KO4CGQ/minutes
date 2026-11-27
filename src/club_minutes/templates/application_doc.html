@@ -29,6 +29,7 @@ table.grid th:first-child { text-align: left; }
 .line b { display: block; font-size: 8pt; font-weight: 600; color: #333; padding-top: 1pt; }
 </style></head>
 <body>
+{% include "_pdf_credit.html" %}
 <header><img src="{{ brand("logo", True) }}" alt="">
 <div><div class="club">{{ club.info.get('name') or club.label }}</div><h1>Membership application</h1>
 {% set contact = [club.info.get('address'), club.info.get('phone'), club.info.get('website')]|select|list %}{% if contact %}<div class="contact">{{ contact|join(' · ') }}</div>{% endif %}</div></header>
