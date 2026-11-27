@@ -596,9 +596,10 @@ def test_the_pdf_is_compact_with_the_clubs_details_and_the_amounts_in_its_box(en
                              ("membership", "club_lines"): ["Secretary signature", "Date"]})
     pdf = pdfmod.application(club, applications.sample(club, club.membership))
     text = "".join(p.extract_text() for p in pypdf.PdfReader(io.BytesIO(pdf)).pages)
-    assert "123 Main St, Anytown · example.org" in text and "Initiation fee paid" in text and "($" not in text  # no amounts: the Treasurer pages are off
+    assert "123 Main St, Anytown · example.org" in text and "Initiation fee paid" in text and "($" not in text  # no amounts: none saved
     assert len(pypdf.PdfReader(io.BytesIO(pdf)).pages) <= 2
-    monkeypatch.setattr(treasurer, "load", lambda: {"settings": {"mode": "on", "start": "2020-01-01"}, "entries": []})
+    monkeypatch.setattr(treasurer, "load", lambda: {"entries": [], "settings": {"rates": {  # saved, though the pages are off
+        "initiation": [{"from": "2000-01-01", "cents": 2500}], "certificate": [{"from": "2000-01-01", "cents": 10000}]}}})
     pdf = pdfmod.application(club, applications.sample(club, club.membership))
     text = " ".join("".join(p.extract_text() for p in pypdf.PdfReader(io.BytesIO(pdf)).pages).split())
     assert "Initiation fee ($25.00) paid" in text and "($100.00) paid" in text and "Secretary signature" in text
@@ -620,3 +621,30 @@ def test_a_question_shown_for_any_of_several_answers_or_a_license_class(env):
     base = {k: v for k, v in good(club, token).items() if not k.startswith("q") or k == "qh"}
     as_(None).post(f"/apply/{token}", data=base | {"license_class": "Technician", "q0": "No", "q1": "Yes", "q2": "A rig"})
     assert [x["label"] for x in applications.find(token)["answers"]] == ["Have a radio?"]  # neither condition met: both left out
+
+
+def test_the_statement_and_the_email_fill_in_the_amounts_once_saved(env, monkeypatch):
+    from club_minutes import treasurer
+    club, as_, sent, _ = env
+    monkeypatch.setattr(web, "admin_mode", lambda request: True)
+    club.save_app_admins({"n0bbbb"})
+    admin = as_("n0bbbb")
+    base = {"rows": "0", "invite_after_visits": "3", "link_days": "30", "listed_days": "0", "listed_by": "days", "vote": "1", "vote_passes": "unanimous",
+            "reapply_months": "24", "keep_days": "90", "invite": club.membership["invite"] + " Bring {initiation_fee} to the next meeting.",
+            "statement": "The fee is **{initiation_fee}**; the {certificate_fee} certificate within two years; dues are {dues}. Welcome to {club}."}
+    assert "needs its amount" in admin.post("/admin/site/membership", data=base).text and club.membership["statement"] == clubmod.DEFAULT_STATEMENT
+    assert "not {fee}" in admin.post("/admin/site/membership", data=base | {"statement": "{fee}"}).text
+    monkeypatch.setattr(treasurer, "load", lambda: {"entries": [], "settings": {"rates": {
+        "initiation": [{"from": "2000-01-01", "cents": 2500}], "certificate": [{"from": "2000-01-01", "cents": 10000}]}}})
+    assert "{dues} needs its amount" in admin.post("/admin/site/membership", data=base).text  # dues not saved yet
+    monkeypatch.setattr(treasurer, "load", lambda: {"entries": [], "settings": {"rates": {
+        "initiation": [{"from": "2000-01-01", "cents": 2500}], "certificate": [{"from": "2000-01-01", "cents": 10000}],
+        "dues": [{"from": "2000-01-01", "cents": 350, "period": "week"}, {"from": "2026-01-01", "cents": 15000, "period": "year", "due": "07-01"}]}}})
+    assert "Saved" in admin.post("/admin/site/membership", data=base).text
+    sent.clear()
+    _, token = send_link(as_, sent)
+    assert "Bring $25.00 to the next meeting." in sent[-1]["body"]
+    form = as_(None).get(f"/apply/{token}").text
+    assert "The fee is <strong>$25.00</strong>; the $100.00 certificate within two years; dues are $150.00 a year, due July 1. Welcome to Test Club." in form
+    as_(None).post(f"/apply/{token}", data=good(club, token))
+    assert applications.find(token)["statement"].startswith("The fee is **$25.00**")  # kept filled in, as on that day

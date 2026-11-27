@@ -59,13 +59,10 @@ def application(club, rec: dict, rp_id: str | None = None) -> bytes:
 
 
 def _amounts(treasurer, rec: dict) -> dict:
-    """The initiation fee and certificate amounts in effect when the application was signed, for "For the club": only
-    when the club keeps its accounts in the app (the Treasurer pages on); else {} and the lines carry no amount."""
-    s = treasurer.load()
-    if not treasurer.on(s):
-        return {}
-    c, day = treasurer.config(s), dt.date.fromtimestamp((rec.get("signed") or {}).get("at") or 0).isoformat()
-    return {k: treasurer.money(treasurer.rate(c, k, day)) for k in ("initiation", "certificate")}
+    """The initiation fee and certificate amounts in effect when the application was signed, for "For the club": each
+    only when the club saved it on the Treasurer pages; else the line carries no amount."""
+    w = treasurer.fee_words(dt.date.fromtimestamp((rec.get("signed") or {}).get("at") or 0).isoformat())
+    return {"initiation": w.get("initiation_fee"), "certificate": w.get("certificate_fee")}
 
 
 def kept(archive, m, rp_id: str | None) -> tuple[str, bytes]:

@@ -63,8 +63,8 @@ table.grid th:first-child { text-align: left; }
 <div class="lines">
 <div class="line"><span>{{ a.club.voted }}</span><b>Date voted on</b></div>
 <div class="line"><span>{{ a.club.initiated }}</span><b>Initiation date</b></div>
-<div class="line"><span>{{ fees[0] }}</span><b>Initiation fee{{ ' (' ~ amounts.initiation ~ ')' if amounts }} paid</b></div>
-{% if club.certificate %}<div class="line"><span>{{ fees[1] }}</span><b>{{ club.certificate.name }}{{ ' (' ~ amounts.certificate ~ ')' if amounts }} paid</b></div>{% endif %}
+<div class="line"><span>{{ fees[0] }}</span><b>Initiation fee{{ ' (' ~ amounts.initiation ~ ')' if amounts.initiation }} paid</b></div>
+{% if club.certificate %}<div class="line"><span>{{ fees[1] }}</span><b>{{ club.certificate.name }}{{ ' (' ~ amounts.certificate ~ ')' if amounts.certificate }} paid</b></div>{% endif %}
 {% for line in club_lines %}<div class="line"><span></span><b>{{ line }}</b></div>{% endfor %}
 </div></div>
 </body></html>

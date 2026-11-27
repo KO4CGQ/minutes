@@ -205,6 +205,18 @@ def day(v: str, latest: dt.date | None = None) -> str:
     return d.isoformat()
 
 
+def fee_words(day: str) -> dict:
+    """{dues, initiation_fee, certificate_fee}: the amounts in effect on a day, each only when the club saved it (Settings,
+    even with the pages off), for the membership statement, the invitation email and the application's PDF. Dues in
+    words with their period ("$3.50 a week", "$150.00 a year, due July 1"), so a change of either needs no new text."""
+    s = load()
+    saved, c = s.get("settings", {}).get("rates", {}), config(s)
+    out = {w: money(rate(c, k, day)) for w, k in (("initiation_fee", "initiation"), ("certificate_fee", "certificate")) if k in saved}
+    if "dues" in saved or "dues_weekly" in saved:  # dues_weekly: the old key, until upgraded
+        out["dues"] = dues_text(step(c, "dues", day))
+    return out
+
+
 def money(c: int) -> str:
     return f"{'−' if c < 0 else ''}${abs(c) // 100:,}.{abs(c) % 100:02d}"
 

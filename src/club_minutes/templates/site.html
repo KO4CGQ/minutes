@@ -166,7 +166,8 @@
 {% for w, what in invite_words.items() %}<code>{{ '{' ~ w ~ '}' }}</code> {{ what }}{{ ', ' if not loop.last else '.' }}{% endfor %}</p></div>
 <div class="card sitesec"><h2>The club's statement {{ origin('membership.statement') }}</h2>
 <label class="sr" for="m-stmt">The club's statement</label><textarea data-format id="m-stmt" name="statement" rows="6" maxlength="5000">{{ m.statement }}</textarea>
-<p class="hint">Shown above the signature: what the club is and the conditions of membership. Bold, lists and links are allowed. May be empty.</p>
+<p class="hint">Shown above the signature: what the club is and the conditions of membership. Bold, lists and links are allowed. May be empty. These are filled in:
+{% for w, what in statement_words.items() %}<code>{{ '{' ~ w ~ '}' }}</code> {{ what }}{{ ', ' if not loop.last else '.' }}{% endfor %} The amounts are the ones saved on the Treasurer pages (Settings), as on the day each application is sent; a text using one can't be saved until it is set there.</p>
 <label for="m-accept">The box the guest ticks {{ origin('membership.accept') }}</label><textarea id="m-accept" name="accept" rows="2" maxlength="300" class="grow">{{ m.accept }}</textarea>
 <p class="hint">Under the statement, with a tick box the guest must tick. Empty: "{{ default_accept }}"</p></div>
 <div class="card sitesec"><h2>The form's welcome text {{ origin('membership.welcome') }}</h2>

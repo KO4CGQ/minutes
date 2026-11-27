@@ -268,11 +268,16 @@ DEFAULT_SPONSOR = "To your knowledge, the applicant is of good character, and yo
 DEFAULT_CLASSES = ["Technician", "General", "Amateur Extra"]  # US; a club elsewhere lists its own (club: license_classes)
 DEFAULT_INVITE = ("Hello {guest},\n\nThank you for visiting {club}. Here is your membership application:\n\n{link}\n\n"
                   "It's yours alone, so please don't share it. It works for {days} and until you send it in.")
+# The Treasurer's amounts, for the statement and the invitation email: filled in when the club has saved that amount
+# (Treasurer → Settings, even with its pages off); a text that uses one can't be saved before it is.
+FEE_WORDS = {"dues": "the dues and how often, e.g. $3.50 a week", "initiation_fee": "the initiation fee, e.g. $25.00",
+             "certificate_fee": "the certificate's price, e.g. $100.00"}
+STATEMENT_WORDS = {"club": "the club's name", "short": "the club's callsign (or its name, for a club without one)", **FEE_WORDS}
 INVITE_WORDS = {"guest": "the guest's name", "first_name": "the guest's first name", "club": "the club's name",
                 "short": "the club's callsign (or its name, for a club without one)", "link": "their application link (required)",
                 "days": "how long the link works, e.g. 30 days", "until": "the last day it works, e.g. December 5, 2026",
                 "next_meeting": "the next club meeting, e.g. Thursday, December 3 at 7:30 PM (empty if none)",
-                "visits": "how many times they have visited", "bylaws": "a link to the club's bylaws, which they can read without signing in"}
+                "visits": "how many times they have visited", "bylaws": "a link to the club's bylaws, which they can read without signing in", **FEE_WORDS}
 MEMBERSHIP_DEFAULTS = {"link_days": 30, "listed_days": 0, "vote": True, "vote_passes": "unanimous", "reapply_months": 24,
                        "keep_days": 90, "statement": DEFAULT_STATEMENT, "questions": [], "welcome": "", "fields": FIELD_DEFAULTS,
                        "hints": DEFAULT_HINTS, "accept": DEFAULT_ACCEPT,
@@ -397,6 +402,12 @@ def _membership(raw, classes: list[str] | None = None) -> dict:
         raise ValueError("club.yaml membership: sponsor_confirms is text of at most 3000 characters")
     out["sponsor_confirms"] = out["sponsor_confirms"].strip() or DEFAULT_SPONSOR
     return out
+
+
+def check_words(text, allowed: dict, what: str) -> None:
+    """No {word} in a text that the app doesn't fill in (what: the text's name, for the message)."""
+    if bad := [w for w in re.findall(r"\{([^{}]*)\}", text) if w not in allowed]:
+        raise ValueError(f"{what} can use only " + ", ".join("{" + w + "}" for w in allowed) + f"; not {{{bad[0]}}}.")
 
 
 def check_invite(text) -> None:

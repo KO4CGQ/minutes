@@ -43,6 +43,7 @@ from .club import (
     DETAIL_LABELS,
     INVITE_WORDS,
     NO_LICENSE,
+    STATEMENT_WORDS,
     VOTE_PASSES,
     Club,
     answer_choices,
@@ -132,6 +133,19 @@ def next_meeting(club: Club, now: float) -> str:
     return ""
 
 
+def fill(text: str, words: dict, allowed: dict) -> str:
+    """text with each {word} it may use filled in, in one pass (a name with {link} in it stays as typed); a word with
+    no value (an amount since removed) is left empty."""
+    return re.sub(r"\{(" + "|".join(allowed) + r")\}", lambda m: words.get(m[1], ""), text)
+
+
+def statement(club: Club, text: str, now: float | None = None) -> str:
+    """The statement with its words filled in, the amounts as on that day: shown on the form, kept with the application."""
+    from . import treasurer
+    day = dt.date.fromtimestamp(now or time.time()).isoformat()
+    return fill(text, {"club": club_name(club), "short": club.label, **treasurer.fee_words(day)}, STATEMENT_WORDS)
+
+
 def send(club: Club, guest: str, email: str, url: str, now: float | None = None, visits: int = 0) -> None:
     """Email the guest their application link, replacing an unused or declined one. ValueError says why not."""
     now = now or time.time()
@@ -156,7 +170,8 @@ def send(club: Club, guest: str, email: str, url: str, now: float | None = None,
     words = {"guest": guest, "first_name": split_name(guest)[0], "club": club_name(club), "short": club.label, "link": f"{url}/apply/{token}",
              "days": f"{days} day{'s' * (days != 1)}", "until": show_date(dt.datetime.fromtimestamp(now + days * 86400).date(), "document"),
              "next_meeting": next_meeting(club, now), "visits": str(visits), "bylaws": f"{url}/apply/{token}/bylaws"}
-    body = re.sub(r"\{(" + "|".join(INVITE_WORDS) + r")\}", lambda m: words[m[1]], club.membership["invite"])  # one pass: a name with {link} in it stays as typed
+    from . import treasurer
+    body = fill(club.membership["invite"], words | treasurer.fee_words(dt.date.fromtimestamp(now).isoformat()), INVITE_WORDS)
     auth.send_email(email, f"Your application to {club_name(club)}", only_to=club.email_only_to(), to_self=True,
                     body=f"{body}\n\n{club.sign_off}\n{branding.name(club)}")
 
@@ -312,7 +327,7 @@ def submit(club: Club, token: str, form, now: float | None = None) -> dict:
         f, answers, typed = check(club, form)
         sponsor = sponsor_match(club, typed)
         likely = [] if sponsor or not typed else [i for i in likely_sponsors(club, typed) if club.members[i].email]
-        a.update(state="submitted", used=now, updated=now, form=f, answers=answers, statement=club.membership["statement"],
+        a.update(state="submitted", used=now, updated=now, form=f, answers=answers, statement=statement(club, club.membership["statement"], now),
                  signed={"name": _text(form, "signature", "Your signature", 100), "at": now},
                  sponsor={"typed": typed, "id": sponsor, "asked": now if sponsor else None, "answer": None, "at": None,
                           **({"likely": likely[0]} if len(likely) == 1 else {})}, email=f["email"])
@@ -663,6 +678,6 @@ def sample(club: Club, m: dict, now: float | None = None) -> dict:
         asked[q["id"]] = value
         answers.append({"label": q["label"], "type": q["type"], "value": value})
     now = int(now or time.time())
-    return {"form": f, "answers": answers, "statement": m["statement"], "signed": {"name": "Jane Doe", "at": now},
+    return {"form": f, "answers": answers, "statement": statement(club, m["statement"], now), "signed": {"name": "Jane Doe", "at": now},
             "sponsor": {"typed": "", "id": None, "asked": None, "answer": None, "at": None, "confirmed": m["sponsor_confirms"]},
             "club": dict.fromkeys(("voted", "initiated", "fee_paid", "bond_paid"), ""), "club_lines": m["club_lines"]}

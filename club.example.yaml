@@ -36,7 +36,7 @@ club:
 #   vote_passes: unanimous # unanimous, two_thirds or majority
 #   reapply_months: 24     # months before someone turned down may apply again
 #   keep_days: 90          # days an application that didn't lead to membership is kept, then deleted
-#   statement: "By signing, you agree to follow the club's bylaws."   # shown above the signature; may be empty
+#   statement: "By signing, you agree to follow the club's bylaws."   # shown above the signature; may be empty; {club}, {short}, {dues}, {initiation_fee}, {certificate_fee} filled in
 #   welcome: "Thank you for your interest in joining us."   # under the form's heading; empty: a short thank-you
 #   invite: "Hello {guest}, here is your application to {club}: {link} (it works for {days})."   # the invitation email; {link} is required; also {first_name}, {short}, {until}, {next_meeting}, {visits}, {bylaws}
 #   fields:                # per detail: required, optional or hidden (callsign, first_licensed, license_class, expires, street, city, state, zip, phone, occupation, sponsor)
