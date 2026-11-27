@@ -84,6 +84,7 @@ from .club import (
     DATA,
     DATES,
     DEFAULT_ACCEPT,
+    DEFAULT_CLASSES,
     DEFAULT_HINTS,
     DEFAULT_SPONSOR,
     FIELD_DEFAULTS,
@@ -1883,7 +1884,7 @@ def roster_add_form(request: Request, guest: str = "", application: str = "", er
     f = {"first": first, "last": last, "callsign": (g or {}).get("callsign") or ""}
     if a := next((x for x in applications.load()["items"] if x["id"] == application and x["state"] == "candidate" and x["club"].get("voted")), None):
         f = applications.prefill(a) | {"application": a["id"]}  # what they wrote, so nothing is typed twice
-    return page(request, "roster_add.html", ready=ready, guest=g, f=f, error=error, classes=archive.club.membership["license_classes"],
+    return page(request, "roster_add.html", ready=ready, guest=g, f=f, error=error, classes=archive.club.license_classes,
                 today=dt.date.today().isoformat(), invite_after=archive.club.info.get("invite_after_visits", 3))
 
 
@@ -1897,7 +1898,7 @@ async def roster_add(request: Request, mid: str = Depends(roster_keeper)):
     except (ValueError, SheetError) as e:
         ready = membership.ready_guests(archive.guests(), int(archive.club.info.get("invite_after_visits", 3)))
         return page(request, "roster_add.html", ready=ready, guest=None, f=form, error=str(e),
-                    classes=archive.club.membership["license_classes"], today=dt.date.today().isoformat(),
+                    classes=archive.club.license_classes, today=dt.date.today().isoformat(),
                     invite_after=archive.club.info.get("invite_after_visits", 3))
     if form.get("application"):
         applications.became_member(str(form["application"]), new)
@@ -2351,7 +2352,7 @@ def member_edit_page(request: Request, who: str, error: str = "", saved: int = 0
     office_titles = {o["title"] for o in offices.offices(club)}
     held = [t for t in offices.titles(m.role) if t in office_titles]  # shown, changed only on the Offices page
     in_use = {t for x in club.members.values() for t in offices.titles(x.role)} - office_titles
-    return page(request, "member_edit.html", member=m, error=error, saved=saved, email_sent=email_sent[:200], classes=archive.club.membership["license_classes"],
+    return page(request, "member_edit.html", member=m, error=error, saved=saved, email_sent=email_sent[:200], classes=archive.club.license_classes,
                 tab=tab if tab in EDIT_TABS and (club.ham or tab != "callsign") else "details",
                 tabs={t: n for t, n in EDIT_TABS.items() if club.ham or t != "callsign"}, held=held, mine=[t for t in offices.titles(m.role) if t not in office_titles], choices=sorted(in_use, key=str.lower),
                 statuses=list(STATUSES) + ([m.status] if m.status not in STATUSES else []),
@@ -2380,7 +2381,7 @@ async def member_edit(request: Request, background: BackgroundTasks, who: str, m
         if not first or not last or " " in first:
             raise ValueError("First and last name are both needed; put a middle name with the last name.")
         # a class typed some other way in the roster ("Extra") may stay as it is
-        if archive.club.ham and f.get("license_class") not in ("", *archive.club.membership["license_classes"], m.license_class) or status not in (*STATUSES, m.status):
+        if archive.club.ham and f.get("license_class") not in ("", *archive.club.license_classes, m.license_class) or status not in (*STATUSES, m.status):
             raise ValueError("Pick a license class and status from the lists." if archive.club.ham else "Pick a status from the list.")
         if new_email and not valid_email(email):
             raise ValueError(f"{email} doesn't look like an email address.")
@@ -3011,7 +3012,7 @@ FEATURE_KEYS = (("modules", "chow"), ("club", "supports_app"),
                 ("club", "pictures_per_day"))
 CALENDAR_KEYS = (("club", "public_calendars"), ("calendar", "holidays"), ("calendar", "extra_holidays"), ("calendar", "elections"))
 BYLAWS_KEYS = (("bylaws", "refs"), ("bylaws", "arrears_note"), ("treasurer", "certificate"))
-CLUB_KEYS = ("name", "callsign", "timezone", "names", "ham")
+CLUB_KEYS = ("name", "callsign", "timezone", "names", "ham", "license_classes")
 DATE_PRESETS = {"us": ("US: month first", {"list": "%b %-d, %Y", "document": "%B %-d, %Y", "short": "%b %-d", "long": "%B %-d"}),
                 "dayfirst": ("Day first", {"list": "%-d %b %Y", "document": "%-d %B %Y", "short": "%-d %b", "long": "%-d %B"})}
 
@@ -3283,8 +3284,9 @@ async def site_agenda(request: Request):
     return RedirectResponse("/admin/site/agenda?note=" + quote("Saved."), status_code=303)
 
 
-def _lines(text) -> list[str]:
-    return [" ".join(x.split()) for x in str(text or "").splitlines() if x.strip()]
+def _lines(form, key: str) -> list[str]:
+    """A list editor's items (one box each; a box may hold pasted lines), cleaned, the empty ones dropped."""
+    return [" ".join(x.split()) for x in "\n".join(str(v) for v in form.getlist(key)).splitlines() if x.strip()]
 
 
 def _membership_form(form, club) -> dict:
@@ -3326,13 +3328,11 @@ def _membership_form(form, club) -> dict:
                 place = float(form.get(f"place{i}") or 999)
             except ValueError:
                 raise ValueError(f"The place for {label} isn't a number.") from None
-            qs.append((place, i, {"label": label, "type": form.get(f"type{i}"), "options": _lines(form.get(f"options{i}")),
-                                  "rows": _lines(form.get(f"qrows{i}")), "cols": _lines(form.get(f"qcols{i}")),
+            qs.append((place, i, {"label": label, "type": form.get(f"type{i}"), "options": _lines(form, f"options{i}"),
+                                  "rows": _lines(form, f"qrows{i}"), "cols": _lines(form, f"qcols{i}"),
                                   "required": bool(form.get(f"required{i}"))}))
     v["questions"] = clean_questions([q for *_, q in sorted(qs, key=lambda t: t[:2])])
-    v["license_classes"] = clean_lines(_lines(form.get("license_classes")) if "license_classes" in form else club.membership["license_classes"],
-                                       "License classes", 20, 30, 1)  # a non-ham club's page has no box
-    v["club_lines"] = clean_lines(_lines(form.get("club_lines")), "Lines for the club", 10, 80)
+    v["club_lines"] = clean_lines(_lines(form, "club_lines"), "Lines for the club", 10, 80)
     v["sponsor_confirms"] = "\n".join(x.rstrip() for x in str(form.get("sponsor_confirms") or "").splitlines()).strip() or DEFAULT_SPONSOR
     if len(v["sponsor_confirms"]) > 3000:
         raise ValueError("What the sponsor confirms is too long (3000 characters at most).")
@@ -3383,7 +3383,7 @@ async def site_membership_preview(request: Request):
         v = _membership_form(await request.form(), archive.club) if request.method == "POST" else archive.club.membership
     except ValueError as e:
         return page(request, "apply.html", a=None, preview=True, error=str(e).removeprefix("club.yaml membership: "), form={})
-    return page(request, "apply.html", a={"guest": ""}, preview=True, form={}, error="", token="", classes=[*v["license_classes"], applications.NO_LICENSE],
+    return page(request, "apply.html", a={"guest": ""}, preview=True, form={}, error="", token="", classes=[*archive.club.license_classes, applications.NO_LICENSE],
                 qh="", statement=richtext.render(v["statement"]), welcome=richtext.render(v["welcome"]), has_bylaws=(DATA / "bylaws.md").exists(),
                 fields=v["fields"], hints=_form_hints(v), accept=v["accept"], questions=v["questions"], today=dt.date.today())
 
@@ -3500,12 +3500,12 @@ async def site_roles(request: Request):
 
 @app.post("/admin/site/privacy")
 async def site_privacy(request: Request):
-    """Privacy tab: names never shown in the minutes or the archive, one a line."""
+    """Privacy tab: names never shown in the minutes or the archive, a list editor."""
     _mid, form, club = _site_admin(request), await request.form(), archive.club
     if form.get("back"):
         values = {("privacy", "never_record"): None}
     else:
-        names = list(dict.fromkeys(" ".join(x.split())[:80] for x in (form.get("names") or "").splitlines() if x.strip()))[:200]
+        names = list(dict.fromkeys(x[:80] for x in _lines(form, "names")))[:200]
         yaml_names = [" ".join(str(x).split()) for x in (club.yaml.get("privacy") or {}).get("never_record") or [] if str(x).strip()]
         values = {("privacy", "never_record"): None if names == yaml_names else names}
     club.save_site_settings(values)
@@ -3532,6 +3532,10 @@ async def site_club(request: Request):
         names = form.get("names") or "short"
         if names not in ("short", "full"):
             return RedirectResponse("/admin/site/club?error=" + quote("Names: short or full."), status_code=303)
+        try:
+            classes = clean_lines(_lines(form, "license_classes"), "License classes", 20, 30, 1) if "license_classes" in form else club.license_classes  # no boxes: not a ham club
+        except ValueError as e:
+            return RedirectResponse("/admin/site/club?error=" + quote(str(e)), status_code=303)
         typed = {"name": name, "callsign": call, "names": names, "timezone": (form.get("timezone") or "").strip()}
         yc = club.yaml.get("club") or {}
         base = {k: str(yc.get(k) or "").strip() for k in CLUB_KEYS} | {"timezone": str(yc.get("timezone") or "").strip() or _server_timezone(),
@@ -3539,6 +3543,7 @@ async def site_club(request: Request):
         values = {k: None if v.lower() == base[k].lower() else v for k, v in typed.items()}  # only what differs is kept
         ham, yaml_ham = form.get("ham") == "1", yc.get("ham")
         values["ham"] = None if ham == (bool(yaml_ham) if yaml_ham is not None else bool(call)) else ham  # the default follows the callsign saved now
+        values["license_classes"] = None if classes == clean_lines(yc.get("license_classes", DEFAULT_CLASSES), "License classes", 20, 30, 1) else classes
     try:
         club.save_site_settings({("club", k): v for k, v in values.items()})
     except ValueError as e:  # the start-up checks' words, for this page
@@ -4123,7 +4128,7 @@ def _form_hints(m: dict) -> dict:
 
 
 def _apply_page(request: Request, token: str, a: dict | None, form=None, error: str = "", status: int = 200) -> HTMLResponse:
-    r = page(request, "apply.html", a=a, form=form or {}, error=error, token=token, classes=[*archive.club.membership["license_classes"], applications.NO_LICENSE],
+    r = page(request, "apply.html", a=a, form=form or {}, error=error, token=token, classes=[*archive.club.license_classes, applications.NO_LICENSE],
              qh=applications.qhash(archive.club), statement=richtext.render(archive.club.membership["statement"]),  # no names: a public page
              welcome=richtext.render(archive.club.membership["welcome"]), has_bylaws=(DATA / "bylaws.md").exists(), fields=archive.club.membership["fields"],
              hints=_form_hints(archive.club.membership), accept=archive.club.membership["accept"], questions=archive.club.membership["questions"], today=dt.date.today())

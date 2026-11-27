@@ -6,6 +6,7 @@ club:
   callsign: W0CLUB          # the club's own call; optional (Admin → Site sets it too)
   # ham: true               # an amateur radio club: members' callsigns and license classes are shown and may be added. false hides them everywhere
   #                         # (kept in the roster). Left out: true when the club has a callsign above, else false (Admin → Site sets it too)
+  # license_classes: [Technician, General, Amateur Extra]   # the License class choices, on the application and the roster (the default: the US ones)
   # app_name: Example Club Minutes   # the app's name in pages and emails; default "<callsign> Minutes", or "<name> Minutes" without a callsign (Admin → Site sets it too)
   meeting_day: Thursday     # optional, with meeting_time: used once, on a new install, to put the weekly meeting on the calendar;
   meeting_time: "19:30"     # 24-hour. Ignored after; meeting nights are then set on the calendar (the "Start meeting" button pulses from 30 minutes before)
@@ -40,7 +41,6 @@ club:
 #   hints:                 # the small text under a detail ("" shows none): name, callsign, first_licensed, license_class, expires, street, city, state, zip, phone, email, occupation, sponsor
 #     phone: "A mobile number is best."   # defaults: a hint under callsign and sponsor only
 #   accept: "I accept these conditions."   # the sentence beside the box the guest must tick
-#   license_classes: [Technician, General, Amateur Extra]   # the License class choices, on the form and the roster (the default: the US ones)
 #   sponsor_confirms: "To your knowledge, the applicant is of good character."   # shown to the sponsor and kept on the PDF; empty: a built-in sentence
 #   club_lines: [Secretary signature, Date]   # blank lines added to the PDF's "For the club"
 #   questions:             # the club's own, in order; type: yesno, several (options), short, long or grid (rows and cols)

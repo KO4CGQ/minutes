@@ -259,7 +259,7 @@ def check(club: Club, form) -> tuple[dict, list[dict], str]:
             raise ValueError(f"{f['callsign']} doesn't look like a callsign.")
         f["first_licensed"] = _year(field("first_licensed", "First licensed", 4))
         f["license_class"] = field("license_class", "License class", 30)
-        if f["license_class"] not in ("", NO_LICENSE, *club.membership["license_classes"]):
+        if f["license_class"] not in ("", NO_LICENSE, *club.license_classes):
             raise ValueError("Pick a license class from the list.")
         if f["license_class"] == NO_LICENSE and modes["license_class"] == "required":
             raise ValueError("The club asks for a license: pick your license class.")
@@ -626,7 +626,7 @@ def sample(club: Club, m: dict, now: float | None = None) -> dict:
          "state": ask("state", "OH"), "zip": ask("zip", "45000"), "phone": ask("phone", "555-0100"), "occupation": ask("occupation", "Nurse")}
     if club.ham:
         f |= {"callsign": ask("callsign", "N0CALL"), "first_licensed": ask("first_licensed", "2019"),
-              "license_class": ask("license_class", m["license_classes"][0]), "expires": ask("expires", "2029-06-30")}
+              "license_class": ask("license_class", club.license_classes[0]), "expires": ask("expires", "2029-06-30")}
     answers = []
     for q in m["questions"]:
         value = {"yesno": "Yes", "one": (q.get("options") or [""])[0], "several": q.get("options", [])[:2], "short": "A short sample answer",

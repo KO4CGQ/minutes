@@ -77,7 +77,7 @@ def new_id(club: Club) -> str:
 def add_member(club: Club, form: dict, by: str, sheet: Sheet | None = None, url: str = "", admin_ok: bool = False) -> str:
     """Add a member to the roster sheet and the app. Returns their id. Raises ValueError or SheetError. A callsign on the
     admins lists (which would make them an admin) only with admin_ok: an admin in admin mode, or the server's own commands."""
-    f = clean(form, club.ham, club.membership["license_classes"])
+    f = clean(form, club.ham, club.license_classes)
     name = f"{f['first']} {f['last']}"
     for m in club.members.values():
         if f["callsign"] and m.callsign == f["callsign"]:

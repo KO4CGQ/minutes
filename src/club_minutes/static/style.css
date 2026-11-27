@@ -668,6 +668,12 @@ label.check > input { flex: none; }  /* anywhere: a wrapped label mustn't squeez
 .agendagrid { display: grid; grid-template-columns: auto auto minmax(10rem, 16rem) 1fr; gap: .45rem .7rem; align-items: center; }
 .agrow { display: contents; }  /* a row the ▲ ▼ buttons move, still laid out by the grid */
 .moves { display: inline-flex; gap: .2rem; } .moves .btn { padding: .15rem .45rem; min-width: 2rem; justify-content: center; }
+.moves .ico { width: 1.1em; height: 1.1em; flex: none; }  /* Safari draws an unsized SVG in a button at no width */
+/* a list editor (site.html): one panel, a striped row per item */
+.lines { display: grid; gap: .4rem; max-width: 32rem; min-width: 0; background: var(--surface-2); border: 1px solid var(--border); border-radius: var(--radius); padding: .4rem; }
+.lineslist { display: grid; min-width: 0; } .lines [data-addline] { justify-self: start; margin-left: .3rem; }
+.linerow { display: flex; gap: .4rem; align-items: center; min-width: 0; padding: .3rem; border-radius: calc(var(--radius) - 2px); }
+.linerow:nth-child(even) { background: var(--surface); } .linerow > input { flex: 1; min-width: 0; width: 100%; }
 .qrow { display: flex; gap: .5rem; align-items: flex-start; } .qrow > details { flex: 1; min-width: 0; } .qrow > .moves { margin-top: .45rem; }
 .officegrid { display: grid; grid-template-columns: minmax(0, 18rem) auto 4.2rem; gap: .45rem 1rem; align-items: center; justify-items: start; justify-content: start; }
 .officegrid input[name^=title] { width: 100%; min-width: 0; box-sizing: border-box; }

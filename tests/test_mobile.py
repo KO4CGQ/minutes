@@ -838,15 +838,23 @@ def test_site_membership_adds_a_question_and_the_application_form_opens(tmp_path
         page.goto("http://testserver/admin/site/membership")
         page.click("text=+ Add a question")
         page.fill("input[name=label0]", "Bands")
-        assert not page.is_visible("textarea[name=options0]") and not page.is_visible("textarea[name=qrows0]")  # short text: neither
+        opts, grid = page.locator("#qlist [data-for='one several']"), page.locator("#qlist [data-for=grid]")
+        assert not opts.is_visible() and not grid.is_visible()  # short text: neither
         page.select_option("select[name=type0]", "several")
-        assert page.is_visible("textarea[name=options0]") and not page.is_visible("textarea[name=qrows0]")
+        assert opts.is_visible() and not grid.is_visible()
         page.select_option("select[name=type0]", "one")
-        assert page.is_visible("textarea[name=options0]") and not page.is_visible("textarea[name=qrows0]")  # pick one: choices too
+        assert opts.is_visible() and not grid.is_visible()  # pick one: choices too
         page.select_option("select[name=type0]", "grid")
-        assert not page.is_visible("textarea[name=options0]") and page.is_visible("textarea[name=qcols0]")
-        page.fill("textarea[name=qrows0]", "20 m\n2 m")
-        page.fill("textarea[name=qcols0]", "Fixed\nMobile")
+        assert not opts.is_visible() and grid.is_visible()
+        page.click("[aria-labelledby=qr0] >> text=+ Add a row")  # the list editor: + Add, then Enter for the next box
+        page.keyboard.type("20 m"); page.keyboard.press("Enter"); page.keyboard.type("2 m")
+        page.click("[aria-labelledby=qc0] >> text=+ Add a column")
+        if engine == "chromium":  # Firefox won't let a page fake a paste's data
+            page.evaluate("""() => { const d = new DataTransfer(); d.setData("text/plain", "Fixed\\nMobile\\n");  // pasted lines: a box each
+                                    document.activeElement.dispatchEvent(new ClipboardEvent("paste", {clipboardData: d, bubbles: true, cancelable: true})); }""")
+            assert page.locator("input[name=qcols0]").count() == 2 and page.input_value("input[name=qcols0] >> nth=1") == "Mobile"
+        else:
+            page.keyboard.type("Fixed"); page.keyboard.press("Enter"); page.keyboard.type("Mobile")
         with page.expect_navigation():
             page.click("main form.sitemembership button.btn >> text=Save")
         assert club.membership["questions"] == [{"label": "Bands", "type": "grid", "rows": ["20 m", "2 m"], "cols": ["Fixed", "Mobile"]}]

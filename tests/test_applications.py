@@ -521,7 +521,7 @@ def test_paper_keeps_a_declined_online_application_and_needs_a_sponsor_to_ask(en
 def test_license_classes_sponsor_words_and_the_clubs_lines_are_the_clubs_own(env):
     from club_minutes import pdf as pdfmod
     club, as_, sent, _ = env
-    club.save_site_settings({("membership", "license_classes"): ["Foundation", "Intermediate", "Full"], ("membership", "club_lines"): ["Secretary signature"],
+    club.save_site_settings({("club", "license_classes"): ["Foundation", "Intermediate", "Full"], ("membership", "club_lines"): ["Secretary signature"],
                              ("membership", "sponsor_confirms"): "They will be **mentored**."})
     with pytest.raises(ValueError, match="License classes"):
         clubmod.clean_lines([" ", ""], "License classes", 20, 30, 1)
@@ -538,3 +538,20 @@ def test_license_classes_sponsor_words_and_the_clubs_lines_are_the_clubs_own(env
     assert a["sponsor"]["confirmed"] == "They will be **mentored**." and a["form"]["license_class"] == "Full"
     text = "".join(p.extract_text() for p in pypdf.PdfReader(io.BytesIO(pdfmod.application(club, a))).pages)
     assert "mentored" in text and "Secretary signature" in text and "Indebtedness) paid" in text  # this club.yaml names a certificate
+
+
+def test_license_classes_are_set_on_the_club_tab(env, monkeypatch):
+    club, as_, _, _ = env
+    monkeypatch.setattr(web, "admin_mode", lambda request: True)
+    club.save_app_admins({"n0bbbb"})
+    admin = as_("n0bbbb")
+    page = admin.get("/admin/site/club").text
+    assert 'name="license_classes" value="General"' in page
+    same = {"name": club.info["name"], "callsign": club.info.get("callsign", ""), "timezone": club.timezone, "names": "short", "ham": "1"}
+    admin.post("/admin/site/club", data=same | {"license_classes": ["Full", "", "Intermediate\nFoundation"]})
+    assert club.license_classes == ["Full", "Intermediate", "Foundation"] and club.site_settings["club"]["license_classes"] == club.license_classes
+    assert "License classes: 1 to 20" in admin.post("/admin/site/club", data=same | {"license_classes": [""]}).text and club.license_classes[0] == "Full"
+    admin.post("/admin/site/club", data=same | {"license_classes": ["Technician", "General", "Amateur Extra"]})
+    assert "license_classes" not in club.site_settings.get("club", {})  # the default again: nothing kept
+    admin.post("/admin/site/club", data={k: v for k, v in same.items() if k != "ham"})  # not a ham club: no boxes, the list kept
+    assert club.license_classes == ["Technician", "General", "Amateur Extra"]
