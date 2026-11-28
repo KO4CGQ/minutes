@@ -559,6 +559,12 @@ table.month li.extra { display: none; }
 .chart figcaption { display: flex; justify-content: space-between; font-size: .75rem; color: var(--faint); margin-top: .3rem; }
 table.list td select { max-width: 7.5rem; font-size: .8rem; display: block; margin-top: .2rem; }
 @media (max-width: 760px) { table.list td select { max-width: 6.5rem; } }  /* Treasurer → Money fits 375px in Firefox too */
+/* Treasurer → Amounts: the dues period only for dues, the yearly due date only for yearly dues (an older browser shows them all) */
+.rateform:not(:has([name=kind] [value=dues]:checked)) :is(label:has([name=period]), label:has([name=due_month]), label:has([name=due_day]), .hint),
+.rateform:not(:has([name=period] [value=year]:checked)) :is(label:has([name=due_month]), label:has([name=due_day])) { display: none; }
+/* …and Add the change looks off until what it needs is filled in (a yearly due date only for yearly dues); a click on a row picks it (script) */
+.rateform:is(:has(:is([name=start], [name=amount]):invalid), :has([name=kind] [value=dues]:checked):has([name=period] [value=year]:checked):has([name=due_month] [value="0"]:checked, [name=due_day]:placeholder-shown)) button { opacity: .45; pointer-events: none; }
+tr[data-kind] { cursor: pointer; }
 .swatch { display: inline-block; width: .7rem; height: .7rem; border-radius: 2px; margin-right: .4rem; vertical-align: -.05rem; } .swatch.k1 { background: var(--chart-1); } .swatch.k2 { background: var(--chart-2); } .swatch.k3 { background: var(--chart-3); } .swatch.k4 { background: var(--chart-4); } .swatch.k5 { background: var(--chart-5); } .swatch.k6 { background: var(--chart-6); } .swatch.k7 { background: var(--chart-7); } .swatch.k8 { background: var(--chart-8); }
 input.cellinput { font: inherit; font-size: .9rem; width: 100%; min-width: 10rem; border: 1px solid transparent; background: transparent; color: inherit; padding: .15rem .3rem; border-radius: .3rem; } input.cellinput:hover, input.cellinput:focus { border-color: var(--border-strong); background: var(--surface); }
 /* Business items: a small card that opens a dialog with the details, comments, history and actions */
