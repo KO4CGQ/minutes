@@ -692,6 +692,7 @@ def test_a_signed_application_keeps_the_club_as_it_was(env, monkeypatch):
     as_("n0cccc").post(f"/applications/{applications.find(token)['id']}/sponsor", data={"answer": "yes"})
     a = applications.find(token)
     assert a["sponsor"]["name"] == club.name("n0cccc") and a["doc"]["ham"] and a["doc"]["credit"]
+    assert a["doc"]["sheet"] == applications.sheet_colour()  # the headings' colour, kept like the logo
 
     def text():
         return " ".join("".join(p.extract_text() for p in pypdf.PdfReader(io.BytesIO(pdfmod.application(club, applications.find(token)))).pages).split())

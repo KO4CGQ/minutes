@@ -1,11 +1,13 @@
 <!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><title>Membership application</title>
 <style>
-@page { size: Letter; margin: 0.6in 0.7in; }
+@page { size: Letter; margin: 0.6in 0.7in 0.7in; }  /* the bottom one as the minutes', room for the credit inside what a printer prints */
 body { font: 10pt/1.35 sans-serif; color: #111; }
-header { display: flex; align-items: center; gap: 12pt; border-bottom: 1.5pt solid #333; padding-bottom: 6pt; }
+header { display: flex; align-items: center; gap: 12pt; border-bottom: 2pt solid {{ sheet }}; padding-bottom: 6pt; }
 header img { height: 44pt; }
-h1 { font-size: 15pt; margin: 0; } h2 { font-size: 11pt; margin: 10pt 0 3pt; border-bottom: 0.5pt solid #999; }
+h1 { font-size: 15pt; margin: 0; }
+/* section headings as in the minutes: the club's colour, rounded */
+h2 { font-size: 11pt; margin: 12pt 0 4pt; padding: 2pt 6pt; background: {{ sheet }}; border-radius: 4pt; break-after: avoid; }
 .club { font-size: 10.5pt; color: #333; } .contact { font-size: 8.5pt; color: #555; }
 /* the applicant's details: a few to a line, each a small label over its value, like a paper form */
 .fields { display: grid; grid-template-columns: repeat(4, 1fr); column-gap: 10pt; row-gap: 4pt; }
@@ -14,7 +16,7 @@ h1 { font-size: 15pt; margin: 0; } h2 { font-size: 11pt; margin: 10pt 0 3pt; bor
 .f span { white-space: pre-wrap; }
 .q { margin: 4pt 0 0; font-weight: 600; break-after: avoid; } .a { margin: 0 0 0 8pt; white-space: pre-wrap; }
 table.grid { border-collapse: collapse; font-size: 8.5pt; line-height: 1.1; margin: 2pt 0 0 8pt; }
-table.grid th, table.grid td { border: 0.5pt solid #999; padding: 1pt 7pt; text-align: center; }
+table.grid th, table.grid td { border: 0.5pt solid #999; padding: 1pt 7pt; text-align: center; } table.grid tr:first-child th { background: #f2f2f2; }
 table.grid th:first-child { text-align: left; }
 .statement { font-size: 9pt; } .statement p { margin: 0 0 4pt; }
 /* the applicant's signature: their typed name in ink blue on a signing line, an x before it as on paper */
@@ -22,8 +24,8 @@ table.grid th:first-child { text-align: left; }
 .sig .x { font-size: 12pt; color: #333; } .sig .name { font: italic 17pt serif; color: #1f3a93; }
 .siglabel { margin: 1pt 0 0; font-size: 8pt; color: #333; font-weight: 600; break-before: avoid; }
 /* "For the club": a box of label-and-line pairs, two to a line, tall enough to sign or write in */
-.office { border: 1pt solid #333; padding: 6pt 10pt 8pt; margin-top: 10pt; break-inside: avoid; }
-.office h2 { margin-top: 0; border: 0; }
+.office { border: 1pt solid #999; border-radius: 6pt; padding: 8pt 10pt 8pt; margin-top: 12pt; break-inside: avoid; }
+.office h2 { margin-top: 0; padding: 0; background: none; }  /* the box is its frame */
 .lines { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); column-gap: 20pt; row-gap: 8pt; }
 .line span { display: block; border-bottom: 0.5pt solid #333; min-height: 20pt; padding: 0 3pt; line-height: 26pt; }  /* room to write or sign */
 .line b { display: block; font-size: 8pt; font-weight: 600; color: #333; padding-top: 1pt; }

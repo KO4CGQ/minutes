@@ -40,7 +40,7 @@ import time
 import unicodedata
 from zoneinfo import ZoneInfo
 
-from . import auth, branding, meetings, richtext
+from . import auth, branding, meetings, richtext, theme
 from .club import (
     DATA,
     DATES,
@@ -168,7 +168,12 @@ def _doc(club: Club, now: float, keep: bool = True) -> dict:
     return {"club": club_name(club), "contact": [v for k in ("address", "phone", "website") if (v := club.info.get(k))],
             "logo": branding.keep_logo() if keep else None, "ham": club.ham, "certificate": club.certificate["name"] if club.certificate else "",
             "club_lines": list(club.membership["club_lines"]), "amounts": {"initiation": w.get("initiation_fee"), "certificate": w.get("certificate_fee")},
-            "dates": DATES["list"], "credit": not club.info.get("supports_app")}
+            "dates": DATES["list"], "credit": not club.info.get("supports_app"), "sheet": sheet_colour()}
+
+
+def sheet_colour() -> str:
+    """The club's section-heading colour (the minutes' too), for the application PDF's headings."""
+    return theme.palette(**branding.colours())[0]["--sheet-h"]
 
 
 def send(club: Club, guest: str, email: str, url: str, now: float | None = None, visits: int = 0) -> None:

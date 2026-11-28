@@ -75,7 +75,8 @@ def application(club, rec: dict, rp_id: str | None = None) -> bytes:
     html = _env(club, rp_id).get_template("application_doc.html").render(
         a=rec, doc=doc, logo=_kept_logo(doc["logo"]), statement=richtext.render(rec.get("statement") or "", True),
         sponsor=sponsor.get("name") or club.name(sponsor.get("id")), recorder=rec.get("paper_by_name") or club.name(rec.get("paper_by")),
-        when=when, fees=applications.fees(rec), confirmed=richtext.render(sponsor.get("confirmed") or "", True), credit=doc["credit"])
+        when=when, fees=applications.fees(rec), confirmed=richtext.render(sponsor.get("confirmed") or "", True), credit=doc["credit"],
+        sheet=doc.get("sheet") or applications.sheet_colour())  # one signed before the colour was kept: today's
     return HTML(string=html, base_url=str(HERE)).write_pdf()
 
 

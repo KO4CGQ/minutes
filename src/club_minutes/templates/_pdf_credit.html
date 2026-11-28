@@ -7,6 +7,7 @@
 #credit { position: running(credit); font: 7pt sans-serif; color: #777; }
 #credit a { color: inherit; text-decoration: none; display: flex; align-items: center; justify-content: flex-end; gap: 4pt; }
 #credit svg { width: 0.38in; height: 0.38in; flex: none; } #credit span { white-space: nowrap; }
-@page { @bottom-right { content: element(credit); vertical-align: middle; width: 2.2in; } }
+#credit a { margin-right: -0.3in; }  /* nearer the page's edge, still inside what a printer prints */
+@page { @bottom-right { content: element(credit); vertical-align: top; width: 2.2in; } }  /* top: the code clear of the paper's bottom edge */
 </style>
 <div id="credit"><a href="{{ project_url }}"><span>Made with Club Minutes</span>{{ project_qr }}</a></div>{% endif %}
