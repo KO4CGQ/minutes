@@ -274,11 +274,12 @@ FEE_WORDS = {"dues": "the dues and how often", "initiation_fee": "the initiation
 # The club's own details (Site → Club), in every text the guest gets
 CLUB_WORDS = {"club": "the club's name", "short": "the club's callsign (or its name, for a club without one)", "address": "the club's address",
               "phone": "the club's phone", "website": "the club's website"}
-STATEMENT_WORDS = {**CLUB_WORDS, **FEE_WORDS}  # the statement and the form's welcome text
+STATEMENT_WORDS = {**CLUB_WORDS, **FEE_WORDS}  # the statement and what the sponsor confirms
 INVITE_WORDS = {"guest": "the guest's name", "first_name": "the guest's first name", **CLUB_WORDS, "link": "their application link (required)",
                 "days": "how long the link works, e.g. 30 days", "until": "the last day it works, e.g. December 5, 2026",
                 "next_meeting": "the next club meeting, e.g. Thursday, December 3 at 7:30 PM (empty if none)",
                 "visits": "how many times they have visited", "bylaws": "a link to the club's bylaws, which they can read without signing in", **FEE_WORDS}
+WELCOME_WORDS = {"guest": INVITE_WORDS["guest"], "first_name": INVITE_WORDS["first_name"], **STATEMENT_WORDS}  # the form's welcome text: only its guest sees it
 MEMBERSHIP_DEFAULTS = {"link_days": 30, "listed_days": 0, "vote": True, "vote_passes": "unanimous", "reapply_months": 24,
                        "keep_days": 90, "statement": DEFAULT_STATEMENT, "questions": [], "welcome": "", "fields": FIELD_DEFAULTS,
                        "hints": DEFAULT_HINTS, "accept": DEFAULT_ACCEPT,

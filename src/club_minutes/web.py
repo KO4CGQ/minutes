@@ -101,6 +101,7 @@ from .club import (
     STAGE,
     STATEMENT_WORDS,
     VOTE_PASSES,
+    WELCOME_WORDS,
     _agenda,
     _membership,
     _server_timezone,
@@ -1194,7 +1195,7 @@ def treasurer_page(request: Request, tab: str = "standing", error: str = "", eve
                 show=show if show in ("waiting", "paid", "dismissed", "all") else "waiting", regular=treasurer.regular_due(s, dt.date.today()),
                 regular_all=s["regular"], every=treasurer.EVERY, cats=treasurer.categories(s), guess=lambda t: treasurer.guess(t, s), modes=treasurer.MODES, rates=rates,
                 labels=treasurer.labels(club), kinds=[k for k in (treasurer.KINDS if edit else treasurer.NO_MEMBER) if (k != "chow" or chow_on) and (k != "certificate" or club.certificate)], accounts=c["accounts"] if edit else kept,
-                rate=treasurer.rate, rate_step=treasurer.step, dues_text=treasurer.dues_text, admins=' or '.join(sorted(club.name(a) for a in club.all_admins)),
+                rate=treasurer.rate, rate_step=treasurer.step, dues_text=treasurer.dues_text, saved_rates=treasurer.saved_rates(s), admins=' or '.join(sorted(club.name(a) for a in club.all_admins)),
                 money=treasurer.money, today=dt.date.today().isoformat(), fmt=lambda d: show_date(d, "day_year"))
 
 
@@ -3034,7 +3035,7 @@ def site_page(request: Request, tab: str = "look", error: str = "", note: str = 
     sample = dt.date.today()  # the examples and the live preview show today
     return page(request, "site.html", tab=tab, error=error, note=note,
                 question_types=QUESTION_TYPES, vote_passes=VOTE_PASSES, field_modes=FIELD_MODES, default_accept=DEFAULT_ACCEPT, default_sponsor=DEFAULT_SPONSOR, detail_labels=DETAIL_LABELS,
-                q_details=question_details(club.membership["fields"], club.license_classes if club.ham else None), invite_words=INVITE_WORDS, statement_words=STATEMENT_WORDS, word_values=dict.fromkeys(FEE_WORDS) | applications.club_words(club) | treasurer.fee_words(sample.isoformat()), membership_here=any(k == "club.invite_after_visits" or k.startswith("membership.") for k in [f"{sec}.{k}" for sec, keys in club.site_settings.items() for k in keys]),
+                q_details=question_details(club.membership["fields"], club.license_classes if club.ham else None), invite_words=INVITE_WORDS, statement_words=STATEMENT_WORDS, welcome_words=WELCOME_WORDS, may_money=is_treasurer(request), word_builtin=treasurer.fee_words(sample.isoformat(), builtin=True), word_values=dict.fromkeys(FEE_WORDS) | applications.club_words(club) | treasurer.fee_words(sample.isoformat()), membership_here=any(k == "club.invite_after_visits" or k.startswith("membership.") for k in [f"{sec}.{k}" for sec, keys in club.site_settings.items() for k in keys]),
                 presets=DATE_PRESETS, fmts=fmts, preset=next((k for k, (_, v) in DATE_PRESETS.items() if v == fmts), "custom"),
                 dates_here="date_formats" in club.site_settings.get("club", {}), sample=sample,
                 # every code's text for the sample date, made by Python itself, for the page's live preview of own formats
@@ -3318,9 +3319,9 @@ def _membership_form(form, club) -> dict:
     v["invite"] = "\n".join(x.rstrip() for x in str(form.get("invite") or "").splitlines()).strip()
     check_invite(v["invite"])
     check_words(v["statement"], STATEMENT_WORDS, "The statement")
-    check_words(v["welcome"], STATEMENT_WORDS, "The welcome text")
+    check_words(v["welcome"], WELCOME_WORDS, "The welcome text")
     if missing := [w for w in FEE_WORDS if "{" + w + "}" in v["statement"] + v["invite"] + v["welcome"] and w not in treasurer.fee_words(dt.date.today().isoformat())]:
-        raise ValueError(f"{{{missing[0]}}} needs its amount: set it on the Treasurer pages (Settings) first.")
+        raise ValueError(f"{{{missing[0]}}} needs its amount: save it on the Treasurer pages (Settings) first.")
     v["fields"] = {k: form.get("field_" + k) or club.membership["fields"][k] for k in FIELD_DEFAULTS}  # a non-ham club's page has no ham selects
     if set(v["fields"].values()) - set(FIELD_MODES):
         raise ValueError("Application fields: pick one from each list.")
@@ -3350,7 +3351,7 @@ def _membership_form(form, club) -> dict:
         raise ValueError("What the sponsor confirms is too long (3000 characters at most).")
     check_words(v["sponsor_confirms"], STATEMENT_WORDS, "What the sponsor confirms")
     if missing := [w for w in FEE_WORDS if "{" + w + "}" in v["sponsor_confirms"] and w not in treasurer.fee_words(dt.date.today().isoformat())]:
-        raise ValueError(f"{{{missing[0]}}} needs its amount: set it on the Treasurer pages (Settings) first.")
+        raise ValueError(f"{{{missing[0]}}} needs its amount: save it on the Treasurer pages (Settings) first.")
     return v
 
 
@@ -3399,7 +3400,7 @@ async def site_membership_preview(request: Request):
     except ValueError as e:
         return page(request, "apply.html", a=None, preview=True, error=str(e).removeprefix("club.yaml membership: "), form={})
     return page(request, "apply.html", a={"guest": ""}, preview=True, form={}, error="", token="", classes=[*archive.club.license_classes, applications.NO_LICENSE],
-                qh="", statement=richtext.render(applications.statement(archive.club, v["statement"])), welcome=richtext.render(applications.statement(archive.club, v["welcome"])), has_bylaws=(DATA / "bylaws.md").exists(),
+                qh="", statement=richtext.render(applications.statement(archive.club, v["statement"])), welcome=richtext.render(applications.statement(archive.club, v["welcome"], guest="Jane Doe")), has_bylaws=(DATA / "bylaws.md").exists(),
                 fields=v["fields"], hints=_form_hints(v), accept=v["accept"], questions=v["questions"], conds=applications.conditions(v["questions"], question_details(v["fields"], archive.club.license_classes if archive.club.ham else None)), today=dt.date.today())
 
 
@@ -4146,7 +4147,7 @@ def _form_hints(m: dict) -> dict:
 def _apply_page(request: Request, token: str, a: dict | None, form=None, error: str = "", status: int = 200) -> HTMLResponse:
     r = page(request, "apply.html", a=a, form=form or {}, error=error, token=token, classes=[*archive.club.license_classes, applications.NO_LICENSE],
              qh=applications.qhash(archive.club), statement=richtext.render(applications.statement(archive.club, archive.club.membership["statement"])),  # no names: a public page
-             welcome=richtext.render(applications.statement(archive.club, archive.club.membership["welcome"])), has_bylaws=(DATA / "bylaws.md").exists(), fields=archive.club.membership["fields"],
+             welcome=richtext.render(applications.statement(archive.club, archive.club.membership["welcome"], guest=(a or {}).get("guest", ""))), has_bylaws=(DATA / "bylaws.md").exists(), fields=archive.club.membership["fields"],
              hints=_form_hints(archive.club.membership), accept=archive.club.membership["accept"], questions=archive.club.membership["questions"], conds=applications.conditions(archive.club.membership["questions"], question_details(archive.club.membership["fields"], archive.club.license_classes if archive.club.ham else None)), today=dt.date.today())
     r.status_code = status
     r.headers["Cache-Control"] = "no-store"

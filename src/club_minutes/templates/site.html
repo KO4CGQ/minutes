@@ -2,13 +2,15 @@
 {% include "_site_head.html" %}
 {# a setting an admin changed here (it now wins over the server's club.yaml); nothing for the rest #}
 {# always a cell, empty unless changed here: the form grids (.fmtgrid) count on it, or every row after shifts #}
-{# The {words} a text can use, with what each fills in today; a word with no value today shows why. #}
+{# The {placeholders} a text can use, with what each fills in today (a word with no value shows why) and where it's changed, in a new tab: the text being typed stays #}
 {# opens in a popover dialog (no script needed); id: unique on the page, what: the text it's for, in its title #}
-{% macro words(list, id, what) %}<button type="button" class="wordsbtn" popovertarget="w-{{ id }}" aria-label="Words you can use in {{ what }}">{{ icon('info') }} Words you can use</button>
+{% macro words(list, id, what) %}{% set fee = ('/treasurer?tab=settings', 'Treasurer → Settings') if may_money else None %}
+{% set c = ('/admin/site/club', 'Site → Club') %}{% set where = {'club': c, 'short': c, 'address': c, 'phone': c, 'website': c, 'dues': fee, 'initiation_fee': fee, 'certificate_fee': fee} %}
+<button type="button" class="wordsbtn" popovertarget="w-{{ id }}" aria-label="Placeholders you can use in {{ what }}">{{ icon('info') }} Placeholders you can use</button>
 <div popover id="w-{{ id }}" class="modal wide" aria-labelledby="w-{{ id }}-t"><button type="button" class="calclose" popovertarget="w-{{ id }}" popovertargetaction="hide" aria-label="Close">{{ emoji('✖️', 'x') }}</button>
-<div class="body"><h2 id="w-{{ id }}-t">Words you can use in {{ what }}</h2><dl class="wordlist">
-{% for w, what in list.items() %}<dt><code>{{ '{' ~ w ~ '}' }}</code></dt><dd>{{ what[:1]|upper }}{{ what[1:] }}<br><span class="muted">Now:</span> {% if w not in word_values %}<span class="muted">set for each guest</span>{% elif word_values[w] is none %}<span class="muted">not set on the Treasurer pages</span>{% elif word_values[w] %}<strong>{{ word_values[w] }}</strong>{% else %}<span class="muted">empty</span>{% endif %}</dd>{% endfor %}</dl>
-<p class="hint">The club's details are the ones on Site → Club; the amounts, the ones on the Treasurer pages (Settings), as on the day each is sent. A text using an amount can't be saved until it is set there.</p></div></div>{% endmacro %}
+<div class="body"><h2 id="w-{{ id }}-t">Placeholders you can use in {{ what }}</h2><dl class="wordlist">
+{% for w, what in list.items() %}<dt><code>{{ '{' ~ w ~ '}' }}</code></dt><dd>{{ what[:1]|upper }}{{ what[1:] }}<br><span class="muted">Now:</span> {% if w not in word_values %}<span class="muted">set for each guest</span>{% elif word_values[w] is none %}<span class="muted">not saved yet (built-in: {{ word_builtin.get(w, '') }})</span>{% elif word_values[w] %}<strong>{{ word_values[w] }}</strong>{% else %}<span class="muted">empty</span>{% endif %}{% if w in where %}<br>{% if where[w] %}<a href="{{ where[w][0] }}" target="_blank" rel="noopener" title="On {{ where[w][1] }}, in a new tab">{{ 'set' if w in word_values and word_values[w] is none else 'change' }} it<span class="sr"> on {{ where[w][1] }} (opens in a new tab)</span></a>{% else %}<span class="muted">set by the Treasurer</span>{% endif %}{% endif %}</dd>{% endfor %}</dl>
+<p class="hint">Each is filled in as it is on the day the text is sent. A text using an amount can't be saved until the amount is saved on the Treasurer pages. A change made in the other tab shows here once this page is reloaded.</p></div></div>{% endmacro %}
 {% macro origin(k) %}<span class="muted small">{% if k in set_here or k in here_keys %}Changed here{% endif %}</span>{% endmacro %}
 {# a list editor: one box per item, ▲ ▼ ✕ beside each and + Add below (script at the end); without the script, the boxes and one empty box to add one #}
 {% macro line_row(name, x, what, maxlength) %}<div class="linerow" data-row><input name="{{ name }}" value="{{ x }}" maxlength="{{ maxlength }}" aria-label="{{ what }}{{ ': ' ~ x if x }}"><span class="moves"><button type="button" class="btn small ghost" data-move="-1" aria-label="Move {{ x or 'it' }} up" hidden>▲</button><button type="button" class="btn small ghost" data-move="1" aria-label="Move {{ x or 'it' }} down" hidden>▼</button><button type="button" class="btn small ghost" data-drop aria-label="Remove {{ x or 'it' }}" hidden>✕</button></span></div>{% endmacro %}
@@ -177,7 +179,7 @@
 <p class="hint">Under the statement, with a tick box the guest must tick. Empty: "{{ default_accept }}"</p></div>
 <div class="card sitesec"><h2>The form's welcome text {{ origin('membership.welcome') }}</h2>
 <label class="sr" for="m-welcome">The form's welcome text</label><textarea data-format id="m-welcome" name="welcome" rows="4" maxlength="5000">{{ m.welcome }}</textarea>
-<p class="hint">Under the form's heading. Bold, lists and links are allowed; a line break shows as typed. Empty: a short thank-you is shown.</p>{{ words(statement_words, 'welcome', "the form's welcome text") }}</div>
+<p class="hint">Under the form's heading. Bold, lists and links are allowed; a line break shows as typed. Empty: a short thank-you is shown.</p>{{ words(welcome_words, 'welcome', "the form's welcome text") }}</div>
 <div class="card sitesec"><h2>Built-in fields {{ origin('membership.fields') }}</h2>
 <p class="hint">Name, email and the signature are always required; the form marks each required one with *. A hint is the small text under a detail (empty: none).</p>
 <div class="fmtgrid">

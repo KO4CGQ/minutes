@@ -837,7 +837,7 @@ def test_site_membership_adds_a_question_and_the_application_form_opens(tmp_path
         page.on("console", lambda m: errors.append(m.text) if "Content Security Policy" in m.text else None)
         page.goto("http://testserver/admin/site/membership")
         words = page.locator("#w-statement")
-        page.click(".wordsbtn[popovertarget=w-statement]")  # Words you can use: a dialog, closed by Esc
+        page.click(".wordsbtn[popovertarget=w-statement]")  # Placeholders you can use: a dialog, closed by Esc
         assert words.is_visible() and words.locator("code", has_text="{short}").is_visible()
         page.keyboard.press("Escape")
         assert not words.is_visible()

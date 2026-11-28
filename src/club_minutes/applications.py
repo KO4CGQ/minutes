@@ -49,6 +49,7 @@ from .club import (
     NO_LICENSE,
     STATEMENT_WORDS,
     VOTE_PASSES,
+    WELCOME_WORDS,
     Club,
     answer_choices,
     must_answer,
@@ -149,12 +150,14 @@ def club_words(club: Club) -> dict:
             **{k: " ".join(str(club.info.get(k) or "").split()) for k in ("address", "phone", "website")}}
 
 
-def statement(club: Club, text: str, now: float | None = None) -> str:
-    """The statement (or the form's welcome text) with its words filled in, the amounts as on that day: shown on the
-    form, the statement kept with the application."""
+def statement(club: Club, text: str, now: float | None = None, guest: str | None = None) -> str:
+    """The statement (or what the sponsor confirms) with its words filled in, the amounts as on that day: shown on the
+    form, the statement kept with the application. guest: the form's welcome text, which may also name its guest."""
     from . import treasurer
-    day = dt.date.fromtimestamp(now or time.time()).isoformat()
-    return fill(text, club_words(club) | treasurer.fee_words(day), STATEMENT_WORDS)
+    words = club_words(club) | treasurer.fee_words(dt.date.fromtimestamp(now or time.time()).isoformat())
+    if guest is None:
+        return fill(text, words, STATEMENT_WORDS)
+    return fill(text, words | {"guest": guest, "first_name": split_name(guest)[0]}, WELCOME_WORDS)
 
 
 def _doc(club: Club, now: float, keep: bool = True) -> dict:
