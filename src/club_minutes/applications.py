@@ -15,6 +15,9 @@ Kept in applications.json in the data folder ({"items": [...]}, mode 0600), read
                                       (the fees are read from the Treasurer's records when the PDF is made); ballot: the
                                       vote recorded in a meeting's console {meeting, yes, no, passed} or {meeting, accepted,
                                       passed}, settled when those minutes are submitted (`settle`)
+  doc {club, contact, logo, ham, certificate, club_lines, amounts, dates, credit}   what the PDF shows of the club, as
+                                      it stood when the application was signed (`_doc`), so later changes to Site or the
+                                      Treasurer's amounts leave it as it was; sponsor.name and paper_by_name likewise
   ended, member                       when it was turned down or withdrawn; the member id it led to
   paper, paper_by                     True for one handed in on paper and recorded on the Guests page (`record_paper`), and
                                       the member who recorded it: no link, no email, the form holding only the name
@@ -40,6 +43,7 @@ from zoneinfo import ZoneInfo
 from . import auth, branding, meetings, richtext
 from .club import (
     DATA,
+    DATES,
     DETAIL_LABELS,
     INVITE_WORDS,
     NO_LICENSE,
@@ -151,6 +155,17 @@ def statement(club: Club, text: str, now: float | None = None) -> str:
     from . import treasurer
     day = dt.date.fromtimestamp(now or time.time()).isoformat()
     return fill(text, club_words(club) | treasurer.fee_words(day), STATEMENT_WORDS)
+
+
+def _doc(club: Club, now: float, keep: bool = True) -> dict:
+    """The club's side of the application's PDF as it is now, kept with the application (the docstring's `doc`).
+    keep=False: for a PDF never stored (the preview), today's logo rather than a kept copy of it."""
+    from . import treasurer
+    w = treasurer.fee_words(dt.date.fromtimestamp(now).isoformat())
+    return {"club": club_name(club), "contact": [v for k in ("address", "phone", "website") if (v := club.info.get(k))],
+            "logo": branding.keep_logo() if keep else None, "ham": club.ham, "certificate": club.certificate["name"] if club.certificate else "",
+            "club_lines": list(club.membership["club_lines"]), "amounts": {"initiation": w.get("initiation_fee"), "certificate": w.get("certificate_fee")},
+            "dates": DATES["list"], "credit": not club.info.get("supports_app")}
 
 
 def send(club: Club, guest: str, email: str, url: str, now: float | None = None, visits: int = 0) -> None:
@@ -334,7 +349,7 @@ def submit(club: Club, token: str, form, now: float | None = None) -> dict:
         f, answers, typed = check(club, form)
         sponsor = sponsor_match(club, typed)
         likely = [] if sponsor or not typed else [i for i in likely_sponsors(club, typed) if club.members[i].email]
-        a.update(state="submitted", used=now, updated=now, form=f, answers=answers, statement=statement(club, club.membership["statement"], now),
+        a.update(state="submitted", used=now, updated=now, form=f, answers=answers, statement=statement(club, club.membership["statement"], now), doc=_doc(club, now),
                  signed={"name": _text(form, "signature", "Your signature", 100), "at": now},
                  sponsor={"typed": typed, "id": sponsor, "asked": now if sponsor else None, "answer": None, "at": None,
                           **({"likely": likely[0]} if len(likely) == 1 else {})}, email=f["email"])
@@ -410,9 +425,10 @@ def record_paper(club: Club, guest: str, mid: str, signed: bool, url: str, by: s
         if not a or a["state"] != "sent":  # an unfilled link is replaced; one filled in online (declined, ended) is kept as it was
             a = {"id": "a" + secrets.token_hex(5), "guest": form["name"], "club": dict.fromkeys(("voted", "initiated", "fee_paid", "bond_paid"), "")}
             items.append(a)
-        a.update(paper=True, paper_by=by, email="", state="candidate" if signed else "submitted", token_hash=None, sent=now, used=now, updated=now,
+        a.update(paper=True, paper_by=by, paper_by_name=club.name(by), doc=_doc(club, now), email="", state="candidate" if signed else "submitted", token_hash=None, sent=now, used=now, updated=now,
                  expires=now, form=form, answers=[], statement="", signed={"name": form["name"], "at": now},
-                 sponsor={"typed": "", "id": mid, "asked": now, "answer": "yes" if signed else None, "at": now if signed else None, "on_paper": signed})
+                 sponsor={"typed": "", "id": mid, "asked": now, "answer": "yes" if signed else None, "at": now if signed else None, "on_paper": signed,
+                          **({"name": club.name(mid)} if signed else {})})
         a = json.loads(json.dumps(a))
     if not signed:
         try:
@@ -461,6 +477,7 @@ def sponsor_answer(club: Club, aid: str, mid: str, yes: bool, now: float | None 
         a["sponsor"].update(answer="yes" if yes else "no", at=now)
         if yes:
             a["sponsor"]["confirmed"] = statement(club, club.membership["sponsor_confirms"], now)  # what they confirmed, as worded then, for the PDF
+            a["sponsor"]["name"] = club.name(a["sponsor"]["id"])
         a.update(state="candidate" if yes else "declined", updated=now)
         return json.loads(json.dumps(a))
 
@@ -522,7 +539,7 @@ def _purge_one(a: dict, items: list[dict], now: float, keep: float, window: floa
         if a["ended"] + max(window, keep) < now:
             items.remove(a)
         elif a["ended"] + keep < now and "form" in a:
-            for k in ("form", "answers", "statement", "signed", "sponsor", "club", "token_hash"):
+            for k in ("form", "answers", "statement", "signed", "sponsor", "club", "token_hash", "doc", "paper_by_name"):
                 a.pop(k, None)
         else:
             return 0
@@ -687,4 +704,4 @@ def sample(club: Club, m: dict, now: float | None = None) -> dict:
     now = int(now or time.time())
     return {"form": f, "answers": answers, "statement": statement(club, m["statement"], now), "signed": {"name": "Jane Doe", "at": now},
             "sponsor": {"typed": "", "id": None, "asked": None, "answer": None, "at": None, "confirmed": statement(club, m["sponsor_confirms"], now)},
-            "club": dict.fromkeys(("voted", "initiated", "fee_paid", "bond_paid"), ""), "club_lines": m["club_lines"]}
+            "club": dict.fromkeys(("voted", "initiated", "fee_paid", "bond_paid"), ""), "doc": _doc(club, now, False) | {"club_lines": m["club_lines"]}}

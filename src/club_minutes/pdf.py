@@ -56,7 +56,7 @@ def render_pdf(archive, m, rp_id: str | None) -> tuple[str, bytes]:
     rp_id: the site's address (club.yaml auth: rp_id), for the app's own links in the minutes."""
     from weasyprint import HTML
     html = _env(archive.club, rp_id).get_template("minutes_doc.html").render(m=m, current=archive.by_slug.get(m.slug, m),
-                                                                                credit=str(m.date) >= credit_from())
+                                                                                credit=str(m.date) >= credit_from() and not archive.club.info.get("supports_app"))
     return corrections.pdf_name(m), HTML(string=html, base_url=str(HERE)).write_pdf()
 
 
@@ -65,21 +65,27 @@ def application(club, rec: dict, rp_id: str | None = None) -> bytes:
     confirmation, and a block for the club's own part (applications.py)."""
     from weasyprint import HTML
 
-    from . import applications, treasurer
+    from . import applications
+    sponsor = rec.get("sponsor") or {}
+    # the club as it was when it was signed (doc); one from before doc was kept follows today's settings
+    doc = rec.get("doc") or applications._doc(club, (rec.get("signed") or {}).get("at") or 0, keep=False)
+
     def when(t):
-        return dt.datetime.fromtimestamp(t).strftime(DATES["list"] + ", %-I:%M %p") if t else ""
+        return dt.datetime.fromtimestamp(t).strftime(doc["dates"] + ", %-I:%M %p") if t else ""
     html = _env(club, rp_id).get_template("application_doc.html").render(
-        a=rec, statement=richtext.render(rec.get("statement") or "", True), sponsor=club.name((rec.get("sponsor") or {}).get("id")), when=when, fees=applications.fees(rec),
-        confirmed=richtext.render((rec.get("sponsor") or {}).get("confirmed") or "", True), club_lines=rec.get("club_lines", club.membership["club_lines"]),
-        amounts=_amounts(treasurer, rec), credit=True)
+        a=rec, doc=doc, logo=_kept_logo(doc["logo"]), statement=richtext.render(rec.get("statement") or "", True),
+        sponsor=sponsor.get("name") or club.name(sponsor.get("id")), recorder=rec.get("paper_by_name") or club.name(rec.get("paper_by")),
+        when=when, fees=applications.fees(rec), confirmed=richtext.render(sponsor.get("confirmed") or "", True), credit=doc["credit"])
     return HTML(string=html, base_url=str(HERE)).write_pdf()
 
 
-def _amounts(treasurer, rec: dict) -> dict:
-    """The initiation fee and certificate amounts in effect when the application was signed, for "For the club": each
-    only when the club saved it on the Treasurer pages; else the line carries no amount."""
-    w = treasurer.fee_words(dt.date.fromtimestamp((rec.get("signed") or {}).get("at") or 0).isoformat())
-    return {"initiation": w.get("initiation_fee"), "certificate": w.get("certificate_fee")}
+def _kept_logo(kid: str | None) -> str:
+    """The logo kept with an application (branding.keep_logo: "" the plain one), or today's (None, or its file is gone)."""
+    if kid == "":
+        return (branding.HERE / "static" / branding.FILES["logo"]).as_uri()
+    if kid and (p := branding.kept_logo(kid)).exists():
+        return p.as_uri()
+    return branding.path("logo").as_uri()
 
 
 def kept(archive, m, rp_id: str | None) -> tuple[str, bytes]:

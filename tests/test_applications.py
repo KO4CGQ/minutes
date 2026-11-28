@@ -677,3 +677,26 @@ def test_the_pdfs_credit_shows_until_the_club_supports_the_app(env):
     club.save_site_settings({("club", "supports_app"): True})
     reader = pypdf.PdfReader(io.BytesIO(pdfmod.application(club, applications.sample(club, club.membership))))
     assert not any("Made with Club Minutes" in p.extract_text() for p in reader.pages)
+
+
+def test_a_signed_application_keeps_the_club_as_it_was(env, monkeypatch):
+    from club_minutes import branding, treasurer
+    from club_minutes import pdf as pdfmod
+    club, as_, sent, tmp = env
+    monkeypatch.setattr(branding, "DATA", tmp)
+    monkeypatch.setattr(treasurer, "load", lambda: {"entries": [], "settings": {"rates": {"initiation": [{"from": "2000-01-01", "cents": 2500}]}}})
+    club.save_site_settings({("club", "address"): "123 Main St, Anytown", ("membership", "club_lines"): ["Secretary signature"]})
+    _, token = send_link(as_, sent)
+    as_(None).post(f"/apply/{token}", data=good(club, token))
+    as_("n0cccc").post(f"/applications/{applications.find(token)['id']}/sponsor", data={"answer": "yes"})
+    a = applications.find(token)
+    assert a["sponsor"]["name"] == club.name("n0cccc") and a["doc"]["ham"] and a["doc"]["credit"]
+
+    def text():
+        return " ".join("".join(p.extract_text() for p in pypdf.PdfReader(io.BytesIO(pdfmod.application(club, applications.find(token)))).pages).split())
+    before = text()
+    assert "123 Main St, Anytown" in before and "Secretary signature" in before and "($25.00)" in before and "N0CALL" in before
+    club.save_site_settings({("club", "name"): "Renamed Club", ("club", "address"): "", ("club", "ham"): False, ("club", "supports_app"): True,
+                             ("membership", "club_lines"): ["Something new"]})
+    monkeypatch.setattr(treasurer, "load", lambda: {"entries": [], "settings": {"rates": {"initiation": [{"from": "2000-01-01", "cents": 9900}]}}})
+    assert text() == before  # name, address, callsign, the club's lines, the amount and the credit as signed
