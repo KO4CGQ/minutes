@@ -584,7 +584,7 @@ input.cellinput { font: inherit; font-size: .9rem; width: 100%; min-width: 10rem
 /* Business items: a small card that opens a dialog with the details, comments, history and actions */
 article.bcard { cursor: pointer; transition: border-color .15s; } article.bcard:hover { border-color: var(--border-strong); }
 button.cardopen { all: unset; display: block; width: 100%; cursor: pointer; } button.cardopen:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: .3rem; }
-dialog.modal.wide { width: min(40rem, calc(100vw - 2rem)); } dialog.modal h3 { font-size: 1rem; margin: 1.1rem 0 .3rem; }
+dialog.modal.wide, .modal[popover].wide { width: min(40rem, calc(100vw - 2rem)); } dialog.modal h3 { font-size: 1rem; margin: 1.1rem 0 .3rem; }
 dialog.modal .dacts { display: flex; flex-wrap: wrap; gap: .4rem; margin: .8rem 0 .2rem; } dialog.modal .dacts form { margin: 0; }
 details.hist { margin-top: 1rem; } details.hist summary { cursor: pointer; color: var(--muted); font-size: .9rem; }
 button.cardopen .card-text { display: block; }
@@ -676,6 +676,12 @@ label.check > input { flex: none; }  /* anywhere: a wrapped label mustn't squeez
 .agrow { display: contents; }  /* a row the ▲ ▼ buttons move, still laid out by the grid */
 .moves { display: inline-flex; gap: .2rem; } .moves .btn { padding: .15rem .45rem; min-width: 2rem; justify-content: center; }
 .moves .ico { width: 1.1em; height: 1.1em; flex: none; }  /* Safari draws an unsized SVG in a button at no width */
+/* the {words} a text can use (site.html), closed until opened */
+.wordsbtn { font: inherit; background: none; border: 0; padding: .3rem 0; margin: .2rem 0 .4rem; cursor: pointer; color: var(--accent); display: flex; width: fit-content; align-items: center; gap: .3rem; }
+.wordsbtn:hover { text-decoration: underline; } .wordsbtn .ico { width: 1.1em; height: 1.1em; flex: none; }
+.wordlist { display: grid; grid-template-columns: auto minmax(0, 1fr); margin: .4rem 0 0; font-size: .9rem; border: 1px solid var(--border); border-radius: var(--radius-sm); overflow: hidden; }
+.wordlist dt, .wordlist dd { margin: 0; padding: .35rem .6rem; border-bottom: 1px solid var(--border); } .wordlist dd { overflow-wrap: anywhere; }
+.wordlist dt:nth-of-type(even), .wordlist dt:nth-of-type(even) + dd { background: var(--surface-2); }
 /* a list editor (site.html): one panel, a striped row per item */
 .lines { display: grid; gap: .4rem; max-width: 32rem; min-width: 0; background: var(--surface-2); border: 1px solid var(--border); border-radius: var(--radius); padding: .4rem; }
 .lineslist { display: grid; min-width: 0; } .lines [data-addline] { justify-self: start; margin-left: .3rem; }

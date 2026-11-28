@@ -139,11 +139,18 @@ def fill(text: str, words: dict, allowed: dict) -> str:
     return re.sub(r"\{(" + "|".join(allowed) + r")\}", lambda m: words.get(m[1], ""), text)
 
 
+def club_words(club: Club) -> dict:
+    """CLUB_WORDS' values: the club's name, callsign, address, phone and website as on Site → Club."""
+    return {"club": club_name(club), "short": club.label,
+            **{k: " ".join(str(club.info.get(k) or "").split()) for k in ("address", "phone", "website")}}
+
+
 def statement(club: Club, text: str, now: float | None = None) -> str:
-    """The statement with its words filled in, the amounts as on that day: shown on the form, kept with the application."""
+    """The statement (or the form's welcome text) with its words filled in, the amounts as on that day: shown on the
+    form, the statement kept with the application."""
     from . import treasurer
     day = dt.date.fromtimestamp(now or time.time()).isoformat()
-    return fill(text, {"club": club_name(club), "short": club.label, **treasurer.fee_words(day)}, STATEMENT_WORDS)
+    return fill(text, club_words(club) | treasurer.fee_words(day), STATEMENT_WORDS)
 
 
 def send(club: Club, guest: str, email: str, url: str, now: float | None = None, visits: int = 0) -> None:
@@ -167,7 +174,7 @@ def send(club: Club, guest: str, email: str, url: str, now: float | None = None,
         a.update(email=email, state="sent", token_hash=_hash(token), sent=int(now), used=None, updated=int(now),
                  expires=int(now + club.membership["link_days"] * 86400))
     days = club.membership["link_days"]
-    words = {"guest": guest, "first_name": split_name(guest)[0], "club": club_name(club), "short": club.label, "link": f"{url}/apply/{token}",
+    words = club_words(club) | {"guest": guest, "first_name": split_name(guest)[0], "link": f"{url}/apply/{token}",
              "days": f"{days} day{'s' * (days != 1)}", "until": show_date(dt.datetime.fromtimestamp(now + days * 86400).date(), "document"),
              "next_meeting": next_meeting(club, now), "visits": str(visits), "bylaws": f"{url}/apply/{token}/bylaws"}
     from . import treasurer
@@ -453,7 +460,7 @@ def sponsor_answer(club: Club, aid: str, mid: str, yes: bool, now: float | None 
             a["sponsor"].update(id=mid, asked=now)
         a["sponsor"].update(answer="yes" if yes else "no", at=now)
         if yes:
-            a["sponsor"]["confirmed"] = club.membership["sponsor_confirms"]  # what they confirmed, as worded then, for the PDF
+            a["sponsor"]["confirmed"] = statement(club, club.membership["sponsor_confirms"], now)  # what they confirmed, as worded then, for the PDF
         a.update(state="candidate" if yes else "declined", updated=now)
         return json.loads(json.dumps(a))
 
@@ -679,5 +686,5 @@ def sample(club: Club, m: dict, now: float | None = None) -> dict:
         answers.append({"label": q["label"], "type": q["type"], "value": value})
     now = int(now or time.time())
     return {"form": f, "answers": answers, "statement": statement(club, m["statement"], now), "signed": {"name": "Jane Doe", "at": now},
-            "sponsor": {"typed": "", "id": None, "asked": None, "answer": None, "at": None, "confirmed": m["sponsor_confirms"]},
+            "sponsor": {"typed": "", "id": None, "asked": None, "answer": None, "at": None, "confirmed": statement(club, m["sponsor_confirms"], now)},
             "club": dict.fromkeys(("voted", "initiated", "fee_paid", "bond_paid"), ""), "club_lines": m["club_lines"]}

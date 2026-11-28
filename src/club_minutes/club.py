@@ -270,11 +270,12 @@ DEFAULT_INVITE = ("Hello {guest},\n\nThank you for visiting {club}. Here is your
                   "It's yours alone, so please don't share it. It works for {days} and until you send it in.")
 # The Treasurer's amounts, for the statement and the invitation email: filled in when the club has saved that amount
 # (Treasurer → Settings, even with its pages off); a text that uses one can't be saved before it is.
-FEE_WORDS = {"dues": "the dues and how often, e.g. $3.50 a week", "initiation_fee": "the initiation fee, e.g. $25.00",
-             "certificate_fee": "the certificate's price, e.g. $100.00"}
-STATEMENT_WORDS = {"club": "the club's name", "short": "the club's callsign (or its name, for a club without one)", **FEE_WORDS}
-INVITE_WORDS = {"guest": "the guest's name", "first_name": "the guest's first name", "club": "the club's name",
-                "short": "the club's callsign (or its name, for a club without one)", "link": "their application link (required)",
+FEE_WORDS = {"dues": "the dues and how often", "initiation_fee": "the initiation fee", "certificate_fee": "the certificate's price"}
+# The club's own details (Site → Club), in every text the guest gets
+CLUB_WORDS = {"club": "the club's name", "short": "the club's callsign (or its name, for a club without one)", "address": "the club's address",
+              "phone": "the club's phone", "website": "the club's website"}
+STATEMENT_WORDS = {**CLUB_WORDS, **FEE_WORDS}  # the statement and the form's welcome text
+INVITE_WORDS = {"guest": "the guest's name", "first_name": "the guest's first name", **CLUB_WORDS, "link": "their application link (required)",
                 "days": "how long the link works, e.g. 30 days", "until": "the last day it works, e.g. December 5, 2026",
                 "next_meeting": "the next club meeting, e.g. Thursday, December 3 at 7:30 PM (empty if none)",
                 "visits": "how many times they have visited", "bylaws": "a link to the club's bylaws, which they can read without signing in", **FEE_WORDS}

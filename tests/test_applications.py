@@ -640,14 +640,28 @@ def test_the_statement_and_the_email_fill_in_the_amounts_once_saved(env, monkeyp
     monkeypatch.setattr(treasurer, "load", lambda: {"entries": [], "settings": {"rates": {
         "initiation": [{"from": "2000-01-01", "cents": 2500}], "certificate": [{"from": "2000-01-01", "cents": 10000}],
         "dues": [{"from": "2000-01-01", "cents": 350, "period": "week"}, {"from": "2026-01-01", "cents": 15000, "period": "year", "due": "07-01"}]}}})
+    club.save_site_settings({("club", "address"): "123 Main St, Anytown", ("club", "phone"): "555-0100"})
+    assert "not {email}" in admin.post("/admin/site/membership", data=base | {"welcome": "{email}"}).text
+    base["welcome"] = "Welcome to **{club}** ({short}),\n{address} · {phone}{website}. Fee {initiation_fee}."
+    base["invite"] += " We meet at {address}."
+    shown = "Welcome to <strong>Test Club</strong> (W0TEST),<br>\n123 Main St, Anytown · 555-0100. Fee $25.00."
+    assert shown in admin.post("/admin/site/membership/preview", data=base).text
+    assert "not {guest}" in admin.post("/admin/site/membership", data=base | {"sponsor_confirms": "{guest} is fine"}).text
+    base["sponsor_confirms"] = "They know {club} asks {initiation_fee}."
     assert "Saved" in admin.post("/admin/site/membership", data=base).text
+    assert applications.sample(club, club.membership)["sponsor"]["confirmed"] == "They know Test Club asks $25.00."
+    legend = admin.get("/admin/site/membership").text
+    assert "Words you can use" in legend and "<strong>W0TEST</strong>" in legend and "<strong>$25.00</strong>" in legend and "set for each guest" in legend
     sent.clear()
     _, token = send_link(as_, sent)
-    assert "Bring $25.00 to the next meeting." in sent[-1]["body"]
+    assert "Bring $25.00 to the next meeting. We meet at 123 Main St, Anytown." in sent[-1]["body"]
     form = as_(None).get(f"/apply/{token}").text
+    assert shown in form
     assert "The fee is <strong>$25.00</strong>; the $100.00 certificate within two years; dues are $150.00 a year, due July 1. Welcome to Test Club." in form
     as_(None).post(f"/apply/{token}", data=good(club, token))
     assert applications.find(token)["statement"].startswith("The fee is **$25.00**")  # kept filled in, as on that day
+    club.save_site_settings({("club", "ham"): False})
+    assert applications.club_words(club)["short"] == "Test Club"  # not amateur radio: the name, not the callsign
 
 
 def test_the_pdfs_credit_shows_until_the_club_supports_the_app(env):
