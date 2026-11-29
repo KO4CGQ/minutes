@@ -120,8 +120,16 @@ def test_admin_routes(env, monkeypatch):
         assert as_("n0call").post(f"/admin/site/{path}").status_code == 404  # not an admin
     r = as_("pres").post("/admin/site/webhooks", data={"webhook_url": "http://hooks.example.org/x"}, follow_redirects=False)
     assert "error=" in r.headers["location"] and not webhooks._settings()
-    as_("pres").post("/admin/site/webhooks", data={"webhook_url": URL, "kind_meeting_moved": "1", "kind_bogus": "1"})
+    form = {"webhook_url": URL, "kind_meeting_moved": "1", "kind_bogus": "1"}
+    r = as_("pres").post("/admin/site/webhooks", data=form, follow_redirects=False)  # a changed address, no fresh confirmation
+    assert r.headers["location"].startswith("/admin/confirm?next=") and not webhooks._settings()
+    real = web.fresh_confirm
+    monkeypatch.setattr(web, "fresh_confirm", lambda request, next: None)  # confirmed in the last few minutes
+    as_("pres").post("/admin/site/webhooks", data=form)
     assert webhooks._settings() == {"url": URL, "kinds": ["meeting_moved"]}
+    monkeypatch.setattr(web, "fresh_confirm", real)
+    as_("pres").post("/admin/site/webhooks", data={**form, "kind_meeting_cancelled": "1"})  # same address: no confirmation
+    assert webhooks._settings()["kinds"] == ["meeting_cancelled", "meeting_moved"]
     assert "None yet" not in as_("pres").get("/admin/site/connections").text  # no secret: no facts
     r = as_("pres").post("/admin/site/webhook-secret")  # one click in admin mode, no second confirmation
     value = webhooks.secret()

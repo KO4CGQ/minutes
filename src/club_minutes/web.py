@@ -3176,6 +3176,8 @@ async def site_webhooks(request: Request):
     url, kinds = (form.get("webhook_url") or "").strip(), [k for k in webhooks.KINDS if form.get(f"kind_{k}")]
     if url and not webhooks.valid_url(url):
         return RedirectResponse("/admin/site/connections?error=" + quote("Event webhooks: the address must start with https:// (http:// only for localhost)."), status_code=303)
+    if url != webhooks._settings().get("url", "") and (again := fresh_confirm(request, "/admin/site/connections")):
+        return again  # a new address gets every event: confirm it's really them first, then they save again
     archive.club.save_site_settings({("webhooks", "url"): url, ("webhooks", "kinds"): kinds})
     _admin_log(request, site_webhooks=f"{urlsplit(url).hostname or 'no address'}: {', '.join(kinds) or 'none'}")
     return RedirectResponse("/admin/site/connections?note=" + quote("Saved."), status_code=303)

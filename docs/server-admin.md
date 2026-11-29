@@ -254,7 +254,7 @@ For the club's other tools on the same server, for example a chat bot (Discord, 
 ## 📣 Event webhooks
 The app can tell another service on the club's side (a chat bot, say) when something happens to a meeting. Set up on Admin → Site → Connections, **Event webhooks** (admins, in admin mode):
 
-- **The service's address:** https only (plain http only for `localhost`, `127.0.0.1` or `::1`, a receiver on the same machine).
+- **The service's address:** https only (plain http only for `localhost`, `127.0.0.1` or `::1`, a receiver on the same machine). Changing the address asks you to confirm it's you first (a passkey or emailed link in the last few minutes); then save again.
 - **Send when:** meeting started, meeting cancelled, meeting moved, meeting back on, minutes published. Nothing is sent without an address, a secret and at least one kind ticked.
 - **The secret:** **Make a webhook secret** shows a signing secret once and keeps it in the data folder (`webhook-secret`, the app's only; in the backups). A new one replaces it: the service must be given it. Never send it by email or chat. The card shows when the secret was made and by whom, and the last event the service took (a test event counts), so you can see it's in use. **Remove the secret** stops the events (until a new one is made) and drops any still waiting to be sent.
 - **Send a test event** sends a `test` event with no data at once and says whether the service took it. The card shows the last failure (when, the kind, the error), until the next event is sent. No email is sent about failures. Every change to these settings is in the admin log (never the secret).
