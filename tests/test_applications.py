@@ -735,3 +735,9 @@ def test_a_signed_application_keeps_the_club_as_it_was(env, monkeypatch):
                              ("membership", "club_lines"): ["Something new"]})
     monkeypatch.setattr(treasurer, "load", lambda: {"entries": [], "settings": {"rates": {"initiation": [{"from": "2000-01-01", "cents": 9900}]}}})
     assert text() == before  # name, address, callsign, the club's lines, the amount and the credit as signed
+
+
+def test_a_guest_name_over_100_characters_matches_its_application():
+    long = "Jane " + "Doe" * 40
+    items = [{"guest": " ".join(long.split())[:100], "sent": 1}]  # as send() and record_paper() store it
+    assert applications.for_guest(items, long) is items[0]

@@ -98,7 +98,8 @@ def _hash(token: str) -> str:
 
 
 def _same(a: str, b: str) -> bool:
-    return " ".join(a.lower().split()) == " ".join(b.lower().split())
+    # cut to 100 as send/record_paper store the guest's name, or a longer name never matches its own application
+    return " ".join(a.lower().split())[:100] == " ".join(b.lower().split())[:100]
 
 
 def find(token: str) -> dict | None:
