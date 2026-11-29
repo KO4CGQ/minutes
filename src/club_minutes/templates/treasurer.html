@@ -107,7 +107,7 @@
 {% elif tab == 'settings' %}
 {% set ro = '' if edit else 'disabled' %}
 {% if not edit %}<p class="hint">Only the Treasurer (or an admin in admin mode) changes these.</p>{% endif %}
-<form method="post" action="/treasurer/settings" class="modern card"><h2>Tracking: dues, bills and spending</h2>
+<form method="post" action="/treasurer/settings" class="modern card sitesec"><h2>Tracking: dues, bills and spending</h2>
   {% for k, v in modes.items() %}<label class="check"><input type="radio" name="mode" value="{{ k }}" {{ 'checked' if cfg.mode == k }} {{ ro }}> {{ v }}</label>{% endfor %}
   <div class="formrow">
     <label>Tracking starts<input type="date" name="start" value="{{ cfg.start or '' }}" {{ ro }}></label>
@@ -119,24 +119,24 @@
   {% if edit %}<div class="formrow"><button class="btn small">Save</button></div>{% endif %}
 </form>
 
-<div class="card"><h2>Amounts</h2>
+<div class="card sitesec"><h2>Amounts</h2>
   <p class="hint">The club's amounts{{ cite('dues') }}. When they change, add the new amount with the date it takes effect: earlier weeks keep the old one{% if cert() %}, and the {{ cert().short }}'s price is the one in effect when a member joined{% endif %}.</p>
   <table class="list"><thead><tr><th>What</th><th>From</th><th class="n">Amount</th>{% if edit %}<th></th>{% endif %}</tr></thead><tbody>
-  {% for k, label in rates.items() %}{% for x in cfg.rates[k] %}<tr><td>{{ label }}</td><td>{{ fmt(x['from']) if x['from'] > '2000-01-01' else 'always' }}</td><td class="n">{{ dues_text(x) if k == 'dues' else money(x.cents) }}</td>
-    {% if edit %}<td>{% if cfg.rates[k]|length > 1 %}<form method="post" action="/treasurer/settings/rate" class="inline" data-confirm="Remove the {{ label|lower }} amount of {{ money(x.cents) }} from {{ fmt(x['from']) if x['from'] > '2000-01-01' else 'always' }}?"><input type="hidden" name="kind" value="{{ k }}"><input type="hidden" name="start" value="{{ x['from'] }}"><input type="hidden" name="remove" value="1"><button class="linkbtn" aria-label="Remove the {{ label|lower }} amount from {{ fmt(x['from']) }}">Remove</button></form>{% endif %}</td>{% endif %}</tr>{% endfor %}{% endfor %}
+  {% for k, label in rates.items() %}{% for x in cfg.rates[k] %}<tr{% if edit %} data-kind="{{ k }}"{% if k == 'dues' %} data-period="{{ x.period }}"{% endif %} title="Pick it in the form below"{% endif %}><td>{{ label }}</td><td>{{ fmt(x['from']) if x['from'] > '2000-01-01' else 'always' }}</td><td class="n">{{ dues_text(x) if k == 'dues' else money(x.cents) }}{% if k not in saved_rates %}<br><span class="muted small">built-in, not saved</span>{% endif %}</td>
+    {% if edit %}<td>{% if k not in saved_rates %}<form method="post" action="/treasurer/settings/rate" class="inline"><input type="hidden" name="kind" value="{{ k }}"><input type="hidden" name="start" value="{{ x['from'] }}"><input type="hidden" name="amount" value="{{ '%.2f'|format(x.cents / 100) }}"><input type="hidden" name="period" value="{{ x.period or 'week' }}"><button class="linkbtn" aria-label="Save the {{ label|lower }} as is">Save it as is</button></form>{% elif cfg.rates[k]|length > 1 %}<form method="post" action="/treasurer/settings/rate" class="inline" data-confirm="Remove the {{ label|lower }} amount of {{ money(x.cents) }} from {{ fmt(x['from']) if x['from'] > '2000-01-01' else 'always' }}?"><input type="hidden" name="kind" value="{{ k }}"><input type="hidden" name="start" value="{{ x['from'] }}"><input type="hidden" name="remove" value="1"><button class="linkbtn" aria-label="Remove the {{ label|lower }} amount from {{ fmt(x['from']) }}">Remove</button></form>{% endif %}</td>{% endif %}</tr>{% endfor %}{% endfor %}
   </tbody></table>
-  {% if edit %}<form method="post" action="/treasurer/settings/rate" class="modern"><div class="formrow">
+  {% if edit %}<form method="post" action="/treasurer/settings/rate" class="modern rateform"><div class="formrow">
     <label>What<select name="kind">{% for k, label in rates.items() %}<option value="{{ k }}">{{ label }}</option>{% endfor %}</select></label>
     <label>Takes effect<input type="date" name="start" required></label>
     <label>Amount<input name="amount" inputmode="decimal" required placeholder="4.00"></label>
     <label>Dues period<select name="period"><option value="week">week</option><option value="month">month</option><option value="year">year</option></select></label>
-    <label>Yearly dues are due in<select name="due_month"><option value="0">month…</option>{% for n in range(1, 13) %}<option value="{{ n }}">{{ ['January','February','March','April','May','June','July','August','September','October','November','December'][n - 1] }}</option>{% endfor %}</select></label>
+    <label>Due each year in<select name="due_month"><option value="0">month…</option>{% for n in range(1, 13) %}<option value="{{ n }}">{{ ['January','February','March','April','May','June','July','August','September','October','November','December'][n - 1] }}</option>{% endfor %}</select></label>
     <label>Day<input type="number" name="due_day" min="1" max="31" placeholder="1"></label>
     <button class="btn small">Add the change</button></div>
-    <p class="hint">The week, month and day are for dues only (a week's dues fall due on each meeting night, a month's on the 1st, a year's on the day picked) and are ignored for the other amounts.</p></form>{% endif %}
+    <p class="hint">Dues fall due on each meeting night when they're by the week, on the 1st when by the month, and on the day picked when by the year.</p></form>{% endif %}
 </div>
 
-<div class="card"><h2>Accounts</h2>
+<div class="card sitesec"><h2>Accounts</h2>
   <p>{{ cfg.accounts|join(' · ') }}</p>
   {% if edit %}<form method="post" action="/treasurer/settings/account" class="modern"><div class="formrow">
     <label>New account<input name="name" required maxlength="60" placeholder="e.g. Emergency Fund"></label><button class="btn small">Add account</button></div></form>
@@ -144,7 +144,7 @@
     <label>Remove an unused account<select name="name">{% for a in cfg.accounts %}<option>{{ a }}</option>{% endfor %}</select></label><button class="btn small ghost" data-confirm="Remove the account chosen in the list?">Remove account</button></div></form>{% endif %}
 </div>
 
-<div class="card"><h2>Spending categories</h2>
+<div class="card sitesec"><h2>Spending categories</h2>
   <p class="hint">What the Spending page groups expenses by ({{ 8 }} at most, one colour each). Renaming keeps every expense in it; removing one moves its expenses to Other.</p>
   {% for k, v in cats.items() %}{% if edit %}<form method="post" action="/treasurer/settings/category" class="modern"><input type="hidden" name="key" value="{{ k }}">
     <div class="formrow"><label>{{ 'Category' if loop.first else '' }}<input name="label" value="{{ v }}" maxlength="40" required aria-label="Name of {{ v }}"></label><button class="btn small ghost">Rename</button>
@@ -154,7 +154,7 @@
     <label>New category<input name="label" required maxlength="40" placeholder="e.g. Repeater"></label><button class="btn small" aria-label="Add the category">Add</button></div></form>{% endif %}
 </div>
 
-<div class="card"><h2>Funds</h2>
+<div class="card sitesec"><h2>Funds</h2>
   <p class="hint">A fund a committee runs, like the drinks fund: its keepers get this page with only their fund's account, to record its money in and out.</p>
   {% for f in cfg.funds %}<p><b>{{ f.name }}</b> · {{ f.account }} · kept by {% for k in f.keepers %}{{ club.name(k) }}{{ ', ' if not loop.last }}{% endfor %}
     {% if edit %}<form method="post" action="/treasurer/settings/fund" class="inline" data-confirm="Remove the {{ f.name }}? Its money stays recorded."><input type="hidden" name="name" value="{{ f.name }}"><input type="hidden" name="remove" value="1"><button class="linkbtn">Remove</button></form>{% endif %}</p>
@@ -170,4 +170,12 @@
 <datalist id="no-certificate-names">{% for x in standings if not x.certificate %}<option value="{{ club.name(x.member) }}"></option>{% endfor %}</datalist>
 <datalist id="roster-names">{% for m in members %}<option value="{{ m.name }}">{{ m.callsign if club.ham and m.callsign }}</option>{% endfor %}</datalist>
 <script src="/static/combo.js?v={{ ASSETS }}"></script>
+{% if edit %}<script nonce="{{ csp_nonce }}">/* Amounts: a click on a row picks that amount (and a dues row's period) in the form under the table */
+document.querySelectorAll("tr[data-kind]").forEach((tr) => tr.addEventListener("click", (e) => {
+  const f = document.querySelector("form.rateform");
+  if (!f || e.target.closest("form, button, a")) return;
+  f.kind.value = tr.dataset.kind;
+  if (tr.dataset.period) f.period.value = tr.dataset.period;
+  f.kind.focus();
+}));</script>{% endif %}
 {% endblock %}

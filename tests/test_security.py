@@ -543,9 +543,10 @@ def test_site_offices_and_privacy_tabs(app, tmp_path, monkeypatch):
     assert "Offices: offices" in admin.get("/admin/security/admin").text
     admin.post("/admin/site/offices", data={"back": "1"})
     assert c.site_settings == {} and len(offices.offices(c)) == 4
-    admin.post("/admin/site/privacy", data={"names": "Jane  Roe\n\nJohn Q Public\nJane Roe"})
+    admin.post("/admin/site/privacy", data={"names": ["Jane  Roe", "", "John Q Public\nJane Roe"]})  # a box each; a box may hold pasted lines
     assert c.never_record == ["Jane Roe", "John Q Public"] and c.is_redacted("Thanks to Jane Roe for the coffee")
-    assert "Jane Roe\nJohn Q Public</textarea>" in admin.get("/admin/site/privacy").text
+    page = admin.get("/admin/site/privacy").text
+    assert 'name="names" value="Jane Roe"' in page and 'name="names" value="John Q Public"' in page
     admin.post("/admin/site/privacy", data={"back": "1"})
     assert c.never_record == ["Tiny Visitor"] and not c.is_redacted("Thanks to Jane Roe")  # club.yaml's own list again
 

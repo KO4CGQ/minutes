@@ -2,7 +2,7 @@
    member picks it (name menu → Theme; saved in the browser as data-theme on <html>). */
 :root {
   color-scheme: light;
-  --bg: #eff5f7; --surface: #ffffff; --surface-2: #edf3f6; --surface-3: #dee8f0;
+  --bg: #eff5f7; --surface: #ffffff; --surface-2: #edf3f6; --surface-3: #dee8f0; --ink: #1f3a93;
   --border: #d7e1e5; --border-strong: #bfccd4; --text: #161a20; --muted: #545e68; --faint: #79848e;
   --accent: #234976; --accent-strong: #182c41; --accent-soft: #d7e4f1; --accent-text: #192760;
   --btn-bg: #182c41; --btn-text: #ffffff; --btn-hover: #23405f;
@@ -19,7 +19,7 @@
 }
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --bg: #101014; --surface: #16191f; --surface-2: #1c1f26; --surface-3: #242932;
+  --bg: #101014; --surface: #16191f; --surface-2: #1c1f26; --surface-3: #242932; --ink: #a9c1ff;
   --border: #282d36; --border-strong: #373f4c; --text: #dae4ec; --muted: #94a0ad; --faint: #717b88;
   --accent: #5f95ce; --accent-strong: #82aee1; --accent-soft: #162435; --accent-text: #82aee1;
   --btn-bg: #5f95ce; --btn-text: #0c1117; --btn-hover: #80abde;
@@ -36,7 +36,7 @@
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
     color-scheme: dark;
-    --bg: #101014; --surface: #16191f; --surface-2: #1c1f26; --surface-3: #242932;
+    --bg: #101014; --surface: #16191f; --surface-2: #1c1f26; --surface-3: #242932; --ink: #a9c1ff;
     --border: #282d36; --border-strong: #373f4c; --text: #dae4ec; --muted: #94a0ad; --faint: #717b88;
     --accent: #5f95ce; --accent-strong: #82aee1; --accent-soft: #162435; --accent-text: #82aee1;
     --btn-bg: #5f95ce; --btn-text: #0c1117; --btn-hover: #80abde;
@@ -90,6 +90,8 @@ textarea { resize: vertical; line-height: 1.45; }
 .btn.ghost:hover { background: var(--accent-soft); border-color: var(--accent); }
 button.btn { cursor: pointer; font: inherit; font-weight: 500; } .btn.small { padding: .25rem .65rem; font-size: .86rem; }
 .btn.big { display: flex; justify-content: center; width: 100%; padding: .8rem; font-size: 1.05rem; cursor: pointer; }
+.btn:disabled, .btn:disabled:hover { opacity: .5; cursor: not-allowed; background: var(--btn-bg); }  /* off: dimmed, no hover */
+.btn.ghost:disabled, .btn.ghost:disabled:hover { background: transparent; border-color: var(--border-strong); }
 .btn.warn { background: #8a3b12; color: #fff; }
 .btn.ghost.danger { color: var(--danger-text); border-color: var(--danger); } .btn.ghost.danger:hover { background: var(--danger-soft); }  /* can't be undone: Discard draft */
 button.act { font: inherit; font-size: .86rem; padding: .25rem .8rem; border: 1px solid var(--border-strong); border-radius: 1rem;
@@ -100,7 +102,7 @@ button.linkbtn:hover { color: var(--danger); } button.linkbtn.more { color: var(
 
 /* badges, chips, messages */
 .badge { font-size: .74rem; font-weight: 600; padding: .08rem .5rem; border-radius: 1rem; background: var(--info-soft); color: var(--text); }
-.badge.warn { background: var(--warn-soft); color: var(--warn-text); }
+.badge.warn { background: var(--warn-soft); color: var(--warn-text); } button.badge.open { border: 0; cursor: pointer; font-family: inherit; text-align: left; line-height: 1.3; }  /* Guests: the step opens the guest's application window */
 .chip { display: inline-flex; align-items: center; gap: .25rem; background: var(--surface-3); border-radius: 1rem; padding: .12rem .65rem; font-size: .84rem; }
 .chip a { color: inherit; text-decoration: none; } .chip a:hover { text-decoration: underline; }
 .chip.late { background: var(--danger-soft); color: var(--danger-text); font-weight: 600; } .chip.warn { background: var(--warn-soft); color: var(--warn-text); }
@@ -151,6 +153,9 @@ table.list { width: 100%; border-collapse: separate; border-spacing: 0; backgrou
 .list tbody tr:nth-child(even) td { background: var(--surface-2); }
 .list tbody tr:hover td { background: var(--accent-soft); }
 .list tbody tr:last-child td { border-bottom: 0; }
+.list.ticks { width: fit-content; max-width: 100%; display: block; overflow-x: auto; margin: .3rem 0 .4rem; }  /* a grid question: as wide as its columns, rows a tick high; scrolls inside on a narrow phone */
+.list.ticks :is(th, td) { padding: .2rem .35rem; } .list.ticks td { text-align: center; } .list.ticks input { margin: 0; }
+.list.ticks thead th { text-transform: none; letter-spacing: 0; font-size: .8rem; } .list.ticks tbody tr:nth-child(even) th { background: var(--surface-2); } .list.ticks tbody tr:hover th { background: var(--accent-soft); }
 .list .nw { white-space: nowrap; } .list td.wrap { overflow-wrap: anywhere; }
 code.wrap { overflow-wrap: anywhere; }
 .sitesec select { max-width: 100%; }
@@ -200,8 +205,24 @@ nav.tabs a:hover { color: var(--text); } nav.tabs a.on { background: var(--surfa
 .login h1 { font-size: 1.55rem; margin: .7rem 0 1.4rem; }
 .login form { display: flex; flex-direction: column; align-items: stretch; gap: .5rem; }
 .login label { font-weight: 600; } .login input[type=email] { text-align: center; width: 100%; padding: .65rem .75rem; }
-.login.apply { text-align: left; } .login.apply .loginlogo, .login.apply h1 { display: block; margin-left: auto; margin-right: auto; text-align: center; }  /* a long form reads left-aligned */
+.login.apply { text-align: left; max-width: 56rem; } .login.apply .loginlogo, .login.apply h1 { display: block; margin-left: auto; margin-right: auto; text-align: center; }  /* a long form reads left-aligned */
 .login.apply input:not([type=checkbox]):not([type=radio]), .login.apply select, .login.apply textarea { width: 100%; text-align: left; }
+/* the signature box: the typed name in ink on a signing line, an x before it, as on a paper form */
+.login.apply .sigline { display: flex; align-items: baseline; gap: .5rem; border-bottom: 2px solid var(--text); margin-top: .3rem; padding: 0 .3rem; }
+.login.apply .sigline .x { font-size: 1.3rem; color: var(--muted); }
+.login.apply form.profile .sigline input[name=signature] { border: 0; border-radius: 0; background: transparent; box-shadow: none; height: auto; padding: .3rem 0;
+  font: italic 1.6rem Georgia, "DejaVu Serif", serif; color: var(--ink); }  /* ink: a signature, in each theme */
+.login.apply .sigline:focus-within { outline: 2px solid var(--accent); outline-offset: 2px; }
+.login.apply .sigline input[name=signature]:focus { outline: none; }
+textarea.grow { width: 100%; field-sizing: content; min-height: 3.4em; }  /* grows with its words (older browsers: two rows, resizable) */
+.req { color: var(--danger-text); font-weight: 700; margin-left: .15rem; }  /* the form's * on a required detail */
+@media (min-width: 48rem) {  /* desktop: short fields share a row; phones keep one column */
+  .login.apply form.profile { max-width: none; display: grid; grid-template-columns: repeat(12, 1fr); column-gap: 1rem; align-items: start; }
+  .login.apply form.profile :is(input:not([type=checkbox]):not([type=radio]), select) { box-sizing: border-box; height: 2.6rem; padding: .45rem .65rem; }  /* boxes side by side match (the sign-in page's email box is bigger) */
+  .login.apply form.profile > * { grid-column: 1 / -1; } .login.apply form.profile > label { margin: .9rem 0 0; }
+  .login.apply form.profile > label:is(:has([name=callsign]), :has([name=first_licensed]), :has([name=license_class]), :has([name=expires]), :has([name=state]), :has([name=zip])) { grid-column: span 3; }
+  .login.apply form.profile > label:is(:has([name=city]), :has([name=phone]), :has([name=email])) { grid-column: span 6; }
+}
 .login .help { color: var(--muted); font-size: .85rem; margin-bottom: .3rem; } .login .small { margin-top: 1.6rem; }
 .or { color: var(--faint); margin: 1rem 0; }
 
@@ -394,7 +415,6 @@ div.relnotes ul { padding-left: 1.2rem; margin: .5rem 0; } div.relnotes li { mar
   /* tables fit the screen: tighter cells, less important columns hidden */
   .list { font-size: .93rem; } .list th, .list td { padding: .55rem .4rem; }
   .list thead th { font-size: .66rem; letter-spacing: 0; }
-  .list.wide { display: block; overflow-x: auto; }  /* Guests with its Application column: the table scrolls inside the page, the page doesn't */
   .list .opt { display: none; } .list th:empty, .list td:empty { padding: 0; }
   .cols { gap: 0; }
   /* business cards: the buttons as even rows, big enough to tap */
@@ -559,12 +579,18 @@ table.month li.extra { display: none; }
 .chart figcaption { display: flex; justify-content: space-between; font-size: .75rem; color: var(--faint); margin-top: .3rem; }
 table.list td select { max-width: 7.5rem; font-size: .8rem; display: block; margin-top: .2rem; }
 @media (max-width: 760px) { table.list td select { max-width: 6.5rem; } }  /* Treasurer → Money fits 375px in Firefox too */
+/* Treasurer → Amounts: the dues period only for dues, the yearly due date only for yearly dues (an older browser shows them all) */
+.rateform:not(:has([name=kind] [value=dues]:checked)) :is(label:has([name=period]), label:has([name=due_month]), label:has([name=due_day]), .hint),
+.rateform:not(:has([name=period] [value=year]:checked)) :is(label:has([name=due_month]), label:has([name=due_day])) { display: none; }
+/* …and Add the change looks off until what it needs is filled in (a yearly due date only for yearly dues); a click on a row picks it (script) */
+.rateform:is(:has(:is([name=start], [name=amount]):invalid), :has([name=kind] [value=dues]:checked):has([name=period] [value=year]:checked):has([name=due_month] [value="0"]:checked, [name=due_day]:placeholder-shown)) button { opacity: .45; pointer-events: none; }
+tr[data-kind] { cursor: pointer; }
 .swatch { display: inline-block; width: .7rem; height: .7rem; border-radius: 2px; margin-right: .4rem; vertical-align: -.05rem; } .swatch.k1 { background: var(--chart-1); } .swatch.k2 { background: var(--chart-2); } .swatch.k3 { background: var(--chart-3); } .swatch.k4 { background: var(--chart-4); } .swatch.k5 { background: var(--chart-5); } .swatch.k6 { background: var(--chart-6); } .swatch.k7 { background: var(--chart-7); } .swatch.k8 { background: var(--chart-8); }
 input.cellinput { font: inherit; font-size: .9rem; width: 100%; min-width: 10rem; border: 1px solid transparent; background: transparent; color: inherit; padding: .15rem .3rem; border-radius: .3rem; } input.cellinput:hover, input.cellinput:focus { border-color: var(--border-strong); background: var(--surface); }
 /* Business items: a small card that opens a dialog with the details, comments, history and actions */
 article.bcard { cursor: pointer; transition: border-color .15s; } article.bcard:hover { border-color: var(--border-strong); }
 button.cardopen { all: unset; display: block; width: 100%; cursor: pointer; } button.cardopen:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: .3rem; }
-dialog.modal.wide { width: min(40rem, calc(100vw - 2rem)); } dialog.modal h3 { font-size: 1rem; margin: 1.1rem 0 .3rem; }
+dialog.modal.wide, .modal[popover].wide { width: min(40rem, calc(100vw - 2rem)); } dialog.modal h3 { font-size: 1rem; margin: 1.1rem 0 .3rem; }
 dialog.modal .dacts { display: flex; flex-wrap: wrap; gap: .4rem; margin: .8rem 0 .2rem; } dialog.modal .dacts form { margin: 0; }
 details.hist { margin-top: 1rem; } details.hist summary { cursor: pointer; color: var(--muted); font-size: .9rem; }
 button.cardopen .card-text { display: block; }
@@ -578,7 +604,9 @@ button.cardopen .card-text { display: block; }
 li.dup .caltitle, li.dup > strong { background: var(--warn-soft); border-radius: .2rem; }
 /* Site page: one row per picture (what it looks like now, where it's used, Upload and Reset) */
 .sitename input { flex: 1; max-width: 22rem; }
-.sitepics { display: grid; gap: .6rem; }
+.sitepics { display: grid; gap: .6rem; container-type: inline-size; }
+@container (max-width: 36rem) {  /* a narrow card (two to a row): the buttons go under the words */
+  .sitepic { grid-template-columns: 6.5rem 1fr; } .sitepic .acts { grid-column: 2; } .sitepic form.backing select { margin: .25rem 0 0; width: 100%; } }
 .sitepic { display: grid; grid-template-columns: 6.5rem 1fr auto; gap: 1rem; align-items: center; padding: .8rem 1rem;
   background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); }
 .sitepic .thumb { width: 6.5rem; height: 5rem; display: grid; place-items: center; border-radius: var(--radius-sm);
@@ -632,7 +660,21 @@ form.colours input:disabled { color: var(--text); border-color: var(--border-str
 
 /* Admin → Site: each section a card; collapsible ones open from their heading */
 .sitesec { margin: 0 0 1rem; } fieldset.sitesec { min-width: 0; } /* "Your own formats" only while it's ticked (CSS :has; an older browser just always shows it) */
-.sitedates:has(input[name=preset]:not([value=custom]):checked) [data-own] { display: none; } .sitesec h2 { margin: 0 0 .6rem; font-size: 1.15rem; }
+/* Admin pages (the "‹ Admin" crumb, plugins' too), on a wide screen: short cards in two columns; anything else in the same
+   box (text, Save, a lone form) keeps the full width, and so does a card holding a table or an editor. */
+main:has(> .crumb a[href="/admin"]) form.profile { max-width: none; }
+@media (min-width: 90rem) { main:has(> .crumb a[href="/admin"]) { max-width: 84rem; } }  /* a big screen: room for two cards side by side */
+.card.sitesec { container-type: inline-size; }
+.sitesec .fmtgrid { grid-template-columns: minmax(0, max-content) minmax(min(8rem, 100%), 20rem) minmax(0, 1fr); }  /* a long label wraps instead of pushing the boxes out */
+@container (max-width: 32rem) {  /* a narrow card (two to a row): labels above their boxes, as on a phone */
+  .sitesec .fmtgrid { grid-template-columns: 1fr; } .sitesec .fmtgrid > span { margin-bottom: .4rem; } }
+@media (min-width: 62rem) {  /* two balanced columns: cards fill the left one, then the right, in page order, so the page ends level */
+  main:has(> .crumb a[href="/admin"]) form:has(> .card.sitesec ~ .card.sitesec), main:has(> .crumb a[href="/admin"]) .cards:has(> .card ~ .card), main:has(> .crumb a[href="/admin"]):is(:has(> form.profile + form.profile), :has(> .card.sitesec ~ .card.sitesec)) { display: block; columns: 2; column-gap: 1rem; orphans: 1; widows: 1; }  /* a card is a line here: one alone may start a column */
+  main:has(> .crumb a[href="/admin"]) form:has(> .card.sitesec ~ .card.sitesec) > *, main:has(> .crumb a[href="/admin"]) .cards:has(> .card ~ .card) > *, main:has(> .crumb a[href="/admin"]):is(:has(> form.profile + form.profile), :has(> .card.sitesec ~ .card.sitesec)) > * { column-span: all; }
+  main:has(> .crumb a[href="/admin"]) form:has(> .card.sitesec ~ .card.sitesec) > .card.sitesec, main:has(> .crumb a[href="/admin"]) .cards:has(> .card ~ .card) > .card, main:has(> .crumb a[href="/admin"]):is(:has(> form.profile + form.profile), :has(> .card.sitesec ~ .card.sitesec)) > .card.sitesec, main:has(> .crumb a[href="/admin"]):is(:has(> form.profile + form.profile), :has(> .card.sitesec ~ .card.sitesec)) > form.profile:has(> .card.sitesec):not(:has(> .card.sitesec ~ .card.sitesec)) { column-span: none; break-inside: avoid; display: inline-block; width: 100%; vertical-align: top; margin-top: 0; }  /* inline-block: a column break keeps its bottom margin */
+  :is(main:has(> .crumb a[href="/admin"]) form:has(> .card.sitesec ~ .card.sitesec), main:has(> .crumb a[href="/admin"]):is(:has(> form.profile + form.profile), :has(> .card.sitesec ~ .card.sitesec))) > .card.sitesec:has(table, [data-move], [data-into="qlist"], .hrow, input[name^="hint_"]) { column-span: all; display: block; }
+}
+.sitedates:has(input[name=preset]:not([value=custom]):checked) [data-own] { display: none !important; }  /* !important: over the columns' inline-block */ .sitesec h2 { margin: 0 0 .6rem; font-size: 1.15rem; }
 details.sitesec > summary { cursor: pointer; list-style: none; display: flex; align-items: center; gap: .5rem; }
 details.sitesec > summary::-webkit-details-marker { display: none; }
 details.sitesec > summary::before { content: "›"; font-size: 1.3rem; line-height: 1; color: var(--muted); transition: transform .15s; }
@@ -652,8 +694,22 @@ main label.changed { background: color-mix(in srgb, var(--accent) 14%, transpare
 label.check > input { flex: none; }  /* anywhere: a wrapped label mustn't squeeze its box (Settings, Roles) */
 .fmtgrid { display: grid; grid-template-columns: max-content minmax(8rem, 20rem) 1fr; gap: .5rem .8rem; align-items: center; }
 @media (max-width: 560px) { .fmtgrid { grid-template-columns: 1fr; } .fmtgrid span { margin-bottom: .4rem; } }
-.agendagrid { display: grid; grid-template-columns: auto 3.5rem minmax(10rem, 16rem) 1fr; gap: .45rem .7rem; align-items: center; }
-.agendagrid input[name^=pos] { width: 3.2rem; text-align: center; }
+.agendagrid { display: grid; grid-template-columns: auto auto minmax(10rem, 16rem) 1fr; gap: .45rem .7rem; align-items: center; }
+.agrow { display: contents; }  /* a row the ▲ ▼ buttons move, still laid out by the grid */
+.moves { display: inline-flex; gap: .2rem; } .moves .btn { padding: .15rem .45rem; min-width: 2rem; justify-content: center; }
+.moves .ico { width: 1.1em; height: 1.1em; flex: none; }  /* Safari draws an unsized SVG in a button at no width */
+/* the {words} a text can use (site.html), closed until opened */
+.wordsbtn { font: inherit; background: none; border: 0; padding: .3rem 0; margin: .2rem 0 .4rem; cursor: pointer; color: var(--accent); display: flex; width: fit-content; align-items: center; gap: .3rem; }
+.wordsbtn:hover { text-decoration: underline; } .wordsbtn .ico { width: 1.1em; height: 1.1em; flex: none; }
+.wordlist { display: grid; grid-template-columns: auto minmax(0, 1fr); margin: .4rem 0 0; font-size: .9rem; border: 1px solid var(--border); border-radius: var(--radius-sm); overflow: hidden; }
+.wordlist dt, .wordlist dd { margin: 0; padding: .35rem .6rem; border-bottom: 1px solid var(--border); } .wordlist dd { overflow-wrap: anywhere; }
+.wordlist dt:nth-of-type(even), .wordlist dt:nth-of-type(even) + dd { background: var(--surface-2); }
+/* a list editor (site.html): one panel, a striped row per item */
+.lines { display: grid; gap: .4rem; max-width: 32rem; min-width: 0; background: var(--surface-2); border: 1px solid var(--border); border-radius: var(--radius); padding: .4rem; }
+.lineslist { display: grid; min-width: 0; } .lines [data-addline] { justify-self: start; margin-left: .3rem; }
+.linerow { display: flex; gap: .4rem; align-items: center; min-width: 0; padding: .3rem; border-radius: calc(var(--radius) - 2px); }
+.linerow:nth-child(even) { background: var(--surface); } .linerow > input { flex: 1; min-width: 0; width: 100%; }
+.qrow { display: flex; gap: .5rem; align-items: flex-start; } .qrow > details { flex: 1; min-width: 0; } .qrow > .moves { margin-top: .45rem; }
 .officegrid { display: grid; grid-template-columns: minmax(0, 18rem) auto 4.2rem; gap: .45rem 1rem; align-items: center; justify-items: start; justify-content: start; }
 .officegrid input[name^=title] { width: 100%; min-width: 0; box-sizing: border-box; }
 .rolelist { display: grid; gap: .6rem; }
@@ -664,7 +720,7 @@ label.check > input { flex: none; }  /* anywhere: a wrapped label mustn't squeez
 .rolelist .role fieldset label.check { display: flex; gap: .4rem; margin: .15rem 0; }
 .officegrid input[type=number] { width: 4rem; } .officegrid input[readonly] { background: var(--surface-2); }
 @media (max-width: 560px) { .officegrid { gap: .45rem .6rem; } .officegrid .agh { font-size: .7rem; line-height: 1.2; } }
-@media (max-width: 560px) { .agendagrid { grid-template-columns: auto 3.2rem minmax(0, 1fr); } .agendagrid .agh { display: none; }
+@media (max-width: 560px) { .agendagrid { grid-template-columns: auto auto minmax(0, 1fr); } .agendagrid .agh { display: none; }
   .agendagrid input[name^=hint] { grid-column: 2 / -1; margin-bottom: .6rem; } }
 form.profile .sitesec input[type=number] { display: inline-block; width: 4.5rem; margin: 0 .35rem 0 0; }
 form.sitewide textarea { width: 100%; field-sizing: content; min-height: 4lh; }  /* grows with its text where the browser can */
@@ -785,3 +841,5 @@ dialog.fmtlink .err { color: var(--danger-text); margin: .3rem 0 0; } dialog.fmt
 .itemtext .who, .ctext .who { white-space: nowrap; font-size: .75rem; background: var(--surface-3, #dee8f0); border-radius: .6rem; padding: 0 .4rem; text-decoration: none; color: var(--accent-text, #192760); }  /* a mention on the Business page, like the minutes' name pill */
 
 @media (pointer: coarse) { form.correct .rm, form.correct input[type=radio] { min-height: 44px; } form.correct .rm { display: inline-flex; align-items: center; } form.correct input[type=radio] { min-width: 44px; } }  /* a finger-sized tap */
+.guestapp label:not(.check) { display: block; margin: .3rem 0 .2rem; } table.list td .guestapp select, .guestapp input[type=email] { width: 100%; max-width: 100%; font-size: inherit; } .guestapp h3 { font-size: 1rem; margin: 1.1rem 0 .3rem; }
+.guestapp .dacts { display: flex; flex-wrap: wrap; gap: .4rem; margin: .6rem 0 .2rem; } .guestapp .dacts form { margin: 0; }  /* Guests: a guest's application dialog */

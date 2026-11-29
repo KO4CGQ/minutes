@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import datetime as dt
 import fcntl
+import hashlib
 import json
 import logging
 import os
@@ -251,19 +252,74 @@ def _quorum(raw) -> dict | None:
 
 
 # Membership applications (Admin → Site → Membership; club.yaml `membership:`): how long the link works, the vote, how
-# long a refusal lasts, what's kept. `club: invite_after_visits` is the tab's other setting. Questions: [{label, type: yesno|several|short|long|grid, options | rows + cols}].
+# long a refusal lasts, what's kept. `club: invite_after_visits` is the tab's other setting. Questions: [{label, type: yesno|one|several|short|long|grid, options | rows + cols}].
 DEFAULT_STATEMENT = ("By signing, you confirm that what you've written here is true, that you've read the club's bylaws "
                      "and agree to follow them, and that you'll pay the club's dues and fees if you become a member.")
-MEMBERSHIP_DEFAULTS = {"link_days": 30, "listed_days": 0, "vote": True, "vote_passes": "unanimous", "reapply_months": 24,
-                       "keep_days": 90, "statement": DEFAULT_STATEMENT, "questions": []}
+FIELD_DEFAULTS = {"callsign": "optional", "first_licensed": "optional", "license_class": "optional", "expires": "optional",
+                  "street": "required", "city": "required", "state": "required", "zip": "required", "phone": "optional", "occupation": "optional",
+                  "sponsor": "optional"}  # sponsor not asked: those who receive applications pick one on the Guests page
+DEFAULT_ACCEPT = "I accept these conditions, and understand my name will be listed in the club's minutes."
+# The hint under each detail on the form (Site → Membership); "" shows none. name, email and sponsor have no mode.
+HINT_FIELDS = ("name", "callsign", "first_licensed", "license_class", "expires", "street", "city", "state", "zip", "phone", "email", "occupation", "sponsor")
+DEFAULT_HINTS = {**dict.fromkeys(HINT_FIELDS, ""), "callsign": "Leave empty if you aren't licensed yet.",
+                 "sponsor": "Type the name of a member who knows you; they get an email asking them to confirm. If you don't know "
+                            "a member yet, leave it empty: the club will find you a sponsor."}
+DEFAULT_SPONSOR = "To your knowledge, the applicant is of good character, and you will help them learn the club's ways."
+DEFAULT_CLASSES = ["Technician", "General", "Amateur Extra"]  # US; a club elsewhere lists its own (club: license_classes)
+DEFAULT_INVITE = ("Hello {guest},\n\nThank you for visiting {club}. Here is your membership application:\n\n{link}\n\n"
+                  "It's yours alone, so please don't share it. It works for {days} and until you send it in.")
+# The Treasurer's amounts, for the statement and the invitation email: filled in when the club has saved that amount
+# (Treasurer → Settings, even with its pages off); a text that uses one can't be saved before it is.
+FEE_WORDS = {"dues": "the dues and how often", "initiation_fee": "the initiation fee", "certificate_fee": "the certificate's price"}
+# The club's own details (Site → Club), in every text the guest gets
+CLUB_WORDS = {"club": "the club's name", "short": "the club's callsign (or its name, for a club without one)", "address": "the club's address",
+              "phone": "the club's phone", "website": "the club's website"}
+STATEMENT_WORDS = {**CLUB_WORDS, **FEE_WORDS}  # the statement and what the sponsor confirms
+INVITE_WORDS = {"guest": "the guest's name", "first_name": "the guest's first name", **CLUB_WORDS, "link": "their application link (required)",
+                "days": "how long the link works, e.g. 30 days", "until": "the last day it works, e.g. December 5, 2026",
+                "next_meeting": "the next club meeting, e.g. Thursday, December 3 at 7:30 PM (empty if none)",
+                "visits": "how many times they have visited", "bylaws": "a link to the club's bylaws, which they can read without signing in", **FEE_WORDS}
+WELCOME_WORDS = {"guest": INVITE_WORDS["guest"], "first_name": INVITE_WORDS["first_name"], **STATEMENT_WORDS}  # the form's welcome text: only its guest sees it
+MEMBERSHIP_DEFAULTS = {"link_days": 30, "listed_days": 0, "listed_by": "days", "vote": True, "vote_passes": "unanimous", "reapply_months": 24,
+                       "keep_days": 90, "statement": DEFAULT_STATEMENT, "questions": [], "welcome": "", "fields": FIELD_DEFAULTS,
+                       "hints": DEFAULT_HINTS, "accept": DEFAULT_ACCEPT,
+                       "invite": DEFAULT_INVITE, "sponsor_confirms": DEFAULT_SPONSOR, "club_lines": []}
+FIELD_MODES = {"required": "Required", "optional": "Optional", "hidden": "Not asked"}  # name, email and the signature are always required
+LISTED_BY = {"days": "days", "meetings": "meetings"}
 VOTE_PASSES = {"unanimous": "Unanimous", "two_thirds": "Two thirds", "majority": "A majority"}
-QUESTION_TYPES = {"yesno": "Yes or no", "several": "Pick several", "short": "Short text", "long": "Long text", "grid": "Grid of ticks"}
+QUESTION_TYPES = {"yesno": "Yes or no", "one": "Pick one", "several": "Pick several", "short": "Short text", "long": "Long text", "grid": "Grid of ticks"}
 _MEMBERSHIP_RANGES = {"link_days": (1, 365), "listed_days": (0, 365), "reapply_months": (0, 120), "keep_days": (1, 3650)}
 
 
-def clean_questions(raw) -> list[dict]:
-    """The club's own application questions, checked: each {label, type} plus options (several) or rows and cols (grid),
-    lists of distinct non-empty lines. Raises ValueError saying which is wrong."""
+def must_answer(q: dict) -> bool:
+    """A question that must be answered: its "required", else yes or no and pick one (as before the tick existed)."""
+    return bool(q.get("required", q["type"] in ("yesno", "one")))
+
+
+def answer_choices(q: dict) -> list[str]:
+    """What a question another may depend on can be answered: Yes and No, or its choices; [] for any other type."""
+    return ["Yes", "No"] if q["type"] == "yesno" else q.get("options", []) if q["type"] in ("one", "several") else []
+
+
+NO_LICENSE = "None yet"  # the form's License class for someone not licensed yet
+DETAIL_LABELS = {"license_class": "License class"}  # built-in fields a question may depend on: those with a list to pick from
+
+
+def shown(q: dict, asked: dict) -> bool:
+    """Whether a question is asked, given the answers so far (asked: a question's id or a built-in field -> its value):
+    no show_if, or any one of its {q, is} met."""
+    def met(c):
+        got = asked.get(c["q"])
+        return got == c["is"] or (isinstance(got, list) and c["is"] in got)
+    return not q.get("show_if") or any(met(c) for c in q["show_if"])
+
+
+def clean_questions(raw, details: dict | None = None) -> list[dict]:
+    """The club's own application questions, checked: each {id, label, type} plus options (one, several) or rows and cols
+    (grid), lists of distinct non-empty lines, and optionally show_if: [{q, is}, ...], shown when any is met; q is an
+    earlier question's id or a built-in field in details (field -> its choices), is one of its answers. The id is kept
+    (the editor carries it), else made from the label, the same in every process. Raises ValueError."""
+    details = details or {}
     if not isinstance(raw, list) or len(raw) > 40:
         raise ValueError("The questions are a list of at most 40.")
     out = []
@@ -273,18 +329,51 @@ def clean_questions(raw) -> list[dict]:
         label = " ".join(str(q.get("label") or "").split())[:200]
         if not label:
             raise ValueError("Every question needs its words.")
-        item = {"label": label, "type": q["type"]}
-        for key, need in (("options", "several"), ("rows", "grid"), ("cols", "grid")):
-            if q["type"] == need:
+        qid = str(q.get("id") or "")
+        if not re.fullmatch(r"[a-z0-9]{6}", qid) or any(x["id"] == qid for x in out):
+            qid = hashlib.sha256(f"{label}\n{len(out)}".encode()).hexdigest()[:6]
+        item = {"id": qid, "label": label, "type": q["type"]}
+        if "required" in q and bool(q["required"]) != must_answer(item):
+            item["required"] = bool(q["required"])  # kept only when it differs from the type's default
+        for key, need in (("options", ("one", "several")), ("rows", ("grid",)), ("cols", ("grid",))):
+            if q["type"] in need:
                 lines = list(dict.fromkeys(" ".join(str(x).split())[:100] for x in q.get(key) or [] if str(x).strip()))
                 if not lines or len(lines) > 40:
                     raise ValueError(f"{label}: give {key} (one to 40).")
                 item[key] = lines
+        conds = q.get("show_if") or []
+        conds = [conds] if isinstance(conds, dict) else conds  # one, as written by hand
+        if not isinstance(conds, list) or len(conds) > 40:
+            raise ValueError(f"{label}: \"Show only when\" is a list of answers.")
+        keep = []
+        for c in conds:
+            pq = isinstance(c, dict) and c.get("q")
+            choices = details.get(pq) if pq in details else next((answer_choices(x) for x in out if x["id"] == pq), [])
+            if not choices or c.get("is") not in choices:
+                raise ValueError(f"{label}: \"Show only when\" needs answers of a yes or no, pick one or pick several question "
+                                 "before it (or of a built-in field with a list), and each of them one of its answers.")
+            if (k := {"q": pq, "is": c["is"]}) not in keep:
+                keep.append(k)
+        if keep:
+            item["show_if"] = keep
         out.append(item)
     return out
 
 
-def _membership(raw) -> dict:
+def clean_lines(raw, what: str, most: int, longest: int, at_least: int = 0) -> list[str]:
+    """A list of distinct one-line texts (license classes, the PDF's lines for the club), checked."""
+    lines = list(dict.fromkeys(" ".join(str(x).split()) for x in raw if str(x).strip())) if isinstance(raw, list) else None
+    if lines is None or not at_least <= len(lines) <= most or any(len(x) > longest for x in lines):
+        raise ValueError(f"{what}: {at_least} to {most}, each at most {longest} characters.")
+    return lines
+
+
+def question_details(fields: dict, classes: list[str] | None) -> dict:
+    """The built-in fields a question may depend on, with their choices: License class, in a ham club that asks it."""
+    return {"license_class": [*classes, NO_LICENSE]} if classes and fields.get("license_class") != "hidden" else {}
+
+
+def _membership(raw, classes: list[str] | None = None) -> dict:
     """The membership: settings with defaults filled in. Raises ValueError for a wrong one (as for the other settings)."""
     raw = raw or {}
     if not isinstance(raw, dict) or set(raw) - set(MEMBERSHIP_DEFAULTS):
@@ -293,18 +382,53 @@ def _membership(raw) -> dict:
     for k, (lo, hi) in _MEMBERSHIP_RANGES.items():
         if isinstance(out[k], bool) or not isinstance(out[k], int) or not lo <= out[k] <= hi:
             raise ValueError(f"club.yaml membership: {k}: {out[k]!r} isn't a whole number from {lo} to {hi}")
+    if out["listed_by"] not in LISTED_BY:
+        raise ValueError("club.yaml membership: listed_by is days or meetings")
     if not isinstance(out["vote"], bool) or out["vote_passes"] not in VOTE_PASSES:
         raise ValueError("club.yaml membership: vote is true or false, vote_passes one of " + ", ".join(VOTE_PASSES))
     if not isinstance(out["statement"], str) or len(out["statement"]) > 5000:
         raise ValueError("club.yaml membership: statement is text of at most 5000 characters")
-    out["questions"] = clean_questions(out["questions"])
+    if not isinstance(out["welcome"], str) or len(out["welcome"]) > 5000:
+        raise ValueError("club.yaml membership: welcome is text of at most 5000 characters")
+    f = out["fields"]
+    if not isinstance(f, dict) or set(f) - set(FIELD_DEFAULTS) or set(f.values()) - set(FIELD_MODES):
+        raise ValueError("club.yaml membership: fields maps " + ", ".join(FIELD_DEFAULTS) + " to " + ", ".join(FIELD_MODES))
+    out["fields"] = {**FIELD_DEFAULTS, **f}
+    h = out["hints"]
+    if not isinstance(h, dict) or set(h) - set(HINT_FIELDS) or not all(isinstance(x, str) and len(x) <= 300 for x in h.values()):
+        raise ValueError("club.yaml membership: hints maps " + ", ".join(HINT_FIELDS) + " to text of at most 300 characters")
+    out["hints"] = {k: " ".join(h.get(k, DEFAULT_HINTS.get(k, "")).split()) for k in HINT_FIELDS}
+    if not isinstance(out["accept"], str) or not out["accept"].strip() or len(out["accept"]) > 300:
+        raise ValueError("club.yaml membership: accept is text of 1 to 300 characters")
+    check_invite(out["invite"])
+    out["questions"] = clean_questions(out["questions"], question_details(out["fields"], classes))
+    out["club_lines"] = clean_lines(out["club_lines"], "Lines for the club", 10, 80)
+    if not isinstance(out["sponsor_confirms"], str) or len(out["sponsor_confirms"]) > 3000:
+        raise ValueError("club.yaml membership: sponsor_confirms is text of at most 3000 characters")
+    out["sponsor_confirms"] = out["sponsor_confirms"].strip() or DEFAULT_SPONSOR
     return out
+
+
+def check_words(text, allowed: dict, what: str) -> None:
+    """No {word} in a text that the app doesn't fill in (what: the text's name, for the message)."""
+    if bad := [w for w in re.findall(r"\{([^{}]*)\}", text) if w not in allowed]:
+        raise ValueError(f"{what} can use only " + ", ".join("{" + w + "}" for w in allowed) + f"; not {{{bad[0]}}}.")
+
+
+def check_invite(text) -> None:
+    """The invitation email's words: plain text with {link} in it, and no {word} the app doesn't fill in."""
+    if not isinstance(text, str) or len(text) > 5000:
+        raise ValueError("club.yaml membership: invite is text of at most 5000 characters")
+    if "{link}" not in text:
+        raise ValueError("The invitation email needs {link} in it, or the guest can't apply.")
+    if bad := [w for w in re.findall(r"\{([^{}]*)\}", text) if w not in INVITE_WORDS]:
+        raise ValueError("The invitation email can use only " + ", ".join("{" + w + "}" for w in INVITE_WORDS) + f"; not {{{bad[0]}}}.")
 
 
 # Settings an admin may change on Admin → Site (saved in site-settings.json, over club.yaml's): (section, key).
 # Never sign-in, admins or email test mode: a mistake there locks people out or needs the server anyway.
 SITE_KEYS = {("club", k) for k in ("date_formats", "name", "callsign", "meeting_day", "meeting_time", "timezone",
-                                    "invite_after_visits", "remind_days_before", "public_calendars", "supports_app", "pictures_per_day", "names", "ham")} | {
+                                    "invite_after_visits", "remind_days_before", "public_calendars", "supports_app", "pictures_per_day", "names", "ham", "license_classes", "address", "phone", "website")} | {
     ("meeting", "sections"), ("meeting", "quorum"), ("modules", "chow"), ("calendar", "holidays"), ("calendar", "extra_holidays"), ("calendar", "elections"),
     ("bylaws", "refs"), ("bylaws", "arrears_note"), ("treasurer", "certificate"), ("privacy", "never_record"),
     ("", "offices"), ("", "roster_keepers"), ("webhooks", "url"), ("webhooks", "kinds")} | {("membership", k) for k in MEMBERSHIP_DEFAULTS}  # "": a top-level club.yaml setting
@@ -393,7 +517,8 @@ class Club:
     def _configure(self, cfg: dict) -> None:
         """The settings, from club.yaml with the Site page's on top. Raises ValueError for a wrong one."""
         self.info = cfg.get("club", {})
-        self.membership = _membership(cfg.get("membership"))
+        self.license_classes = clean_lines(self.info.get("license_classes", DEFAULT_CLASSES), "club.yaml club: license_classes", 20, 30, 1)
+        self.membership = _membership(cfg.get("membership"), self.license_classes if self.ham else None)
         for k, lo, hi in (("invite_after_visits", 1, 50), ("remind_days_before", 0, 60)):  # read later, so checked now
             v = self.info.get(k)
             if v is not None and (isinstance(v, bool) or not isinstance(v, int) or not lo <= v <= hi):

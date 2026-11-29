@@ -190,6 +190,11 @@ def test_pages_officers_look_the_treasurer_records_members_see_their_own(club, t
     assert tre.post("/treasurer/record", data=form, follow_redirects=False).status_code == 303
     assert treasurer.load()["entries"][0]["member"] == "amy"
     assert "Record</button>" not in pres.get("/treasurer?tab=money").text and "Amy Appleseed" in pres.get("/treasurer?tab=money").text
+    assert "built-in, not saved" in tre.get("/treasurer?tab=settings").text and "initiation_fee" not in treasurer.fee_words("2026-11-12")
+    assert "initiation_fee" in treasurer.fee_words("2026-11-12", builtin=True)
+    built_in = treasurer.rate(treasurer.config(treasurer.load()), "initiation", "2026-11-12")
+    assert tre.post("/treasurer/settings/rate", data={"kind": "initiation", "start": "2000-01-01", "amount": f"{built_in / 100:.2f}"}).status_code == 200  # Save it as is
+    assert "initiation" in treasurer.saved_rates(treasurer.load()) and treasurer.fee_words("2026-11-12")["initiation_fee"] == treasurer.money(built_in)
     assert tre.post("/treasurer/settings/rate", data={"kind": "dues", "start": "2027-01-07", "amount": "4", "period": "week"}).status_code == 200
     assert tre.post("/treasurer/settings/account", data={"name": "Emergency Fund"}).status_code == 200
     assert "Emergency Fund" in tre.get("/treasurer?tab=settings").text and "$4.00" in pres.get("/treasurer?tab=settings").text

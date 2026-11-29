@@ -1,6 +1,7 @@
 """Profile edits: values-only writes to the roster sheet, change log, undo, Secretary notice, sharing."""
 import json
 import re
+import time
 from pathlib import Path
 
 import pytest
@@ -286,10 +287,18 @@ def test_admin_mode(tmp_path, monkeypatch):
     page = c.get("/members/n0cccc").text
     assert "419-555-0199" in page and "Admin mode is on" in page          # on: officer-level view
     assert c.get("/roster/changes").status_code == 200
+    assert web.authn.admin_until(c.cookies.get(web.COOKIE)) < time.time() + 61 * 60  # an hour
     c.post("/admin/mode", data={"on": 0})
     assert c.get("/roster/changes").status_code == 403
     log = [json.loads(x) for x in (tmp_path / "admin-log.jsonl").read_text().splitlines()]
     assert [(e["on"], e.get("confirmed_by")) for e in log if "on" in e] == [(True, "email"), (False, None)]
+
+    with monkeypatch.context() as mp:  # a test server (stage, a preview): on until turned off or signed out
+        mp.setattr(web, "test_server", lambda: True)
+        mp.setitem(web.templates.env.globals, "STAGE", True)
+        turn_on_admin_mode(c, mp)
+        assert web.authn.admin_until(c.cookies.get(web.COOKIE)) > time.time() + 100 * 86400 and "on until you turn it off" in c.get("/links").text
+        c.post("/admin/mode", data={"on": 0})
 
     monkeypatch.setattr(web, "PREVIEW", "some-branch")
     assert c.get("/admin/email", follow_redirects=False).headers["location"].startswith("/admin/confirm")  # admin mode first

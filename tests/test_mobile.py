@@ -831,19 +831,74 @@ def test_site_membership_adds_a_question_and_the_application_form_opens(tmp_path
         except Exception as e:  # noqa: BLE001
             pytest.skip(f"no {engine} for Playwright: {e}")
         page = browser.new_page()
-        page.route("http://testserver/**", serve)
+        page.context.route("http://testserver/**", serve)  # the preview opens in a new tab
         errors = []
         page.on("pageerror", lambda e: errors.append(str(e)))
         page.on("console", lambda m: errors.append(m.text) if "Content Security Policy" in m.text else None)
         page.goto("http://testserver/admin/site/membership")
+        words = page.locator("#w-statement")
+        page.click(".wordsbtn[popovertarget=w-statement]")  # Placeholders you can use: a dialog, closed by Esc
+        assert words.is_visible() and words.locator("code", has_text="{short}").is_visible()
+        page.keyboard.press("Escape")
+        assert not words.is_visible()
         page.click("text=+ Add a question")
         page.fill("input[name=label0]", "Bands")
+        opts, grid = page.locator("#qlist [data-for='one several']"), page.locator("#qlist [data-for=grid]")
+        assert not opts.is_visible() and not grid.is_visible()  # short text: neither
+        page.select_option("select[name=type0]", "several")
+        assert opts.is_visible() and not grid.is_visible()
+        page.select_option("select[name=type0]", "one")
+        assert opts.is_visible() and not grid.is_visible()  # pick one: choices too
         page.select_option("select[name=type0]", "grid")
-        page.fill("textarea[name=qrows0]", "20 m\n2 m")
-        page.fill("textarea[name=qcols0]", "Fixed\nMobile")
+        assert not opts.is_visible() and grid.is_visible()
+        page.click("[aria-labelledby=qr0] >> text=+ Add a row")  # the list editor: + Add, then Enter for the next box
+        page.keyboard.type("20 m"); page.keyboard.press("Enter"); page.keyboard.type("2 m")
+        page.click("[aria-labelledby=qc0] >> text=+ Add a column")
+        if engine == "chromium":  # Firefox won't let a page fake a paste's data
+            page.evaluate("""() => { const d = new DataTransfer(); d.setData("text/plain", "Fixed\\nMobile\\n");  // pasted lines: a box each
+                                    document.activeElement.dispatchEvent(new ClipboardEvent("paste", {clipboardData: d, bubbles: true, cancelable: true})); }""")
+            assert page.locator("input[name=qcols0]").count() == 2 and page.input_value("input[name=qcols0] >> nth=1") == "Mobile"
+        else:
+            page.keyboard.type("Fixed"); page.keyboard.press("Enter"); page.keyboard.type("Mobile")
         with page.expect_navigation():
             page.click("main form.sitemembership button.btn >> text=Save")
-        assert club.membership["questions"] == [{"label": "Bands", "type": "grid", "rows": ["20 m", "2 m"], "cols": ["Fixed", "Mobile"]}]
+        assert [{k: v for k, v in q.items() if k != "id"} for q in club.membership["questions"]] == [
+            {"label": "Bands", "type": "grid", "rows": ["20 m", "2 m"], "cols": ["Fixed", "Mobile"]}]
+        with page.expect_popup() as pop:
+            page.click("text=Preview the form")
+        pop.value.wait_for_load_state()
+        assert pop.value.is_visible("text=20 m") and pop.value.is_disabled("button:has-text('Send my application')")
+        pop.value.close()
+        page.click("text=+ Add a question")
+        page.fill("input[name=label1]", "Licensed?"); page.select_option("select[name=type1]", "yesno")
+        page.click("[aria-label='Move the new question up']")  # ▲: before Bands
+        with page.expect_navigation():
+            page.click("main form.sitemembership button.btn >> text=Save")
+        assert [q["label"] for q in club.membership["questions"]] == ["Licensed?", "Bands"]
+        page.click("[aria-label='Remove Licensed?']")  # ✕: gone from the page, and on Save
+        assert page.locator("#qlist .qrow").count() == 1
+        with page.expect_navigation():
+            page.click("main form.sitemembership button.btn >> text=Save")
+        assert [q["label"] for q in club.membership["questions"]] == ["Bands"]
+        kept = club.membership["questions"]
+        club.save_site_settings({("membership", "questions"): [{"id": "heard0", "label": "Heard?", "type": "one", "options": ["Friend", "Other"]},
+                                                            {"label": "How?", "type": "short", "required": True, "show_if": {"q": "heard0", "is": "Other"}}]})
+        page.goto("http://testserver/admin/site/membership/preview")  # a dependent question: hidden until its answer is ticked
+        assert not page.is_visible("input[name=q1]")
+        page.check("input[name=q0][value=Other]")
+        assert page.is_visible("input[name=q1]")
+        page.check("input[name=q0][value=Friend]")
+        assert not page.is_visible("input[name=q1]")
+        page.goto("http://testserver/admin/site/membership")
+        assert page.is_visible("text=only when “Heard?” is Other")
+        club.save_site_settings({("membership", "questions"): kept})
+        page.goto("http://testserver/admin/site/agenda")
+        first = page.locator(".agrow").first.locator("[data-move='1']")
+        name = page.locator(".agrow").first.locator("[name^=name]").input_value()
+        first.click()  # ▼: the first section one place down
+        with page.expect_navigation():
+            page.click("main form.siteagenda button.btn >> text=Save")
+        assert club.sections()[1] == name, (name, club.sections())  # it was first
         c.cookies.clear()  # the guest is nobody
         applications.send(club, "Pat Visitor", "pat@example.org", "http://testserver")
         with applications.edit() as items:
@@ -972,6 +1027,14 @@ def test_the_application_pages_fit_a_phone_and_read_left_aligned(phone_env, engi
         for path in ("/guests", f"/applications/{aid}/sponsor", "/apply/tok2"):
             page.goto("http://testserver" + path)
             wide[path] = page.evaluate("document.documentElement.scrollWidth")
+        page.goto("http://testserver/guests")  # each guest's application forms are in a dialog, opened by its button
+        assert not page.locator("#ap-1").is_visible()
+        page.get_by_role("button", name="Waiting for the sponsor: Pat Visitor's application").click()
+        assert page.locator("#sp-1").is_visible() and page.evaluate("document.documentElement.scrollWidth") <= 390
+        box = page.locator("#ga1").bounding_box()
+        assert box["x"] >= 0 and box["x"] + box["width"] <= 390, box
+        page.keyboard.press("Escape")
+        assert not page.locator("#sp-1").is_visible()
         page.goto("http://testserver/thanks")
         wide["thanks"] = page.evaluate("document.documentElement.scrollWidth")
         assert "Thank you" in page.content()
