@@ -97,6 +97,15 @@ UNKNOWN_LOGGED = 20  # requests of each NOT_COUNTED kind recorded per address an
 NOT_COUNTED = ("cross_site", "refused", "too_big", "unknown_email", "link_limit")  # logged, never toward a ban: a cross-site request carries the victim's address; an unknown address and a member's at its link cap must count the same (nothing), or a ban tells them apart
 
 
+def _add_column(db: sqlite3.Connection, table: str, column: str) -> None:
+    """alter table … add column; a second process starting at the same instant may have just added it."""
+    try:
+        db.execute(f"alter table {table} add column {column}")
+    except sqlite3.OperationalError as e:
+        if "duplicate column" not in str(e):
+            raise
+
+
 def _public(ip: str) -> bool:
     """An internet address (not the LAN, the tailnet or this machine): only these are banned automatically."""
     import ipaddress
@@ -136,25 +145,25 @@ class Auth:
         self.db.executescript(SCHEMA)
         cols = {r["name"] for r in self.db.execute("pragma table_info(passkeys)")}
         if "aaguid" not in cols:  # added after the first release
-            self.db.execute("alter table passkeys add column aaguid text")
+            _add_column(self.db, "passkeys", "aaguid text")
         session_cols = {r["name"] for r in self.db.execute("pragma table_info(sessions)")}
         if "admin_until" not in session_cols:
-            self.db.execute("alter table sessions add column admin_until integer")
+            _add_column(self.db, "sessions", "admin_until integer")
         if "view_as" not in session_cols:
-            self.db.execute("alter table sessions add column view_as text")
+            _add_column(self.db, "sessions", "view_as text")
         if "view_as_acts" not in session_cols:  # 1.1: acting as the member (test servers only)
-            self.db.execute("alter table sessions add column view_as_acts integer")
+            _add_column(self.db, "sessions", "view_as_acts integer")
         for col in ("ip", "method"):
             if col not in session_cols:
-                self.db.execute(f"alter table sessions add column {col} text")
+                _add_column(self.db, "sessions", f"{col} text")
         if "agent" not in {r["name"] for r in self.db.execute("pragma table_info(events)")}:  # added in 1.0.0
-            self.db.execute("alter table events add column agent text")
+            _add_column(self.db, "events", "agent text")
         if "ip" not in {r["name"] for r in self.db.execute("pragma table_info(links)")}:  # added in 1.1.0
-            self.db.execute("alter table links add column ip text")
+            _add_column(self.db, "links", "ip text")
         if "source" not in {r["name"] for r in self.db.execute("pragma table_info(links)")}:  # 1.2: web / known / cli
-            self.db.execute("alter table links add column source text")
+            _add_column(self.db, "links", "source text")
         if "by" not in {r["name"] for r in self.db.execute("pragma table_info(email_changes)")}:  # added in 1.1.0
-            self.db.execute("alter table email_changes add column by text")
+            _add_column(self.db, "email_changes", "by text")
         os.chmod(path, 0o600)
 
     # ---------------- sessions ----------------

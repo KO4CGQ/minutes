@@ -591,6 +591,13 @@ def remove_account(s: dict, by: str, name: str) -> None:
     _log("remove account", by, account=name)
 
 
+def unused_accounts(s: dict) -> list[str]:
+    """The accounts remove_account would take out (none if only one is left)."""
+    used = {e["account"] for e in s["entries"]} | {f["account"] for f in _settings(s)["funds"]}
+    accounts = s["settings"]["accounts"]
+    return [a for a in accounts if a not in used] if len(accounts) > 1 else []
+
+
 def set_fund(s: dict, by: str, name: str, account: str, keepers: list[str]) -> None:
     """A fund a committee runs (the drinks fund): its account, and the members who record its money."""
     name = " ".join(name.split())[:60]

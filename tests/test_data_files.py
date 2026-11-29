@@ -61,6 +61,7 @@ NOT_ATOMIC = {
     ("business.py", 'open(DATA / "business.lock", "w")'): "a lock",
     ("recovery.py", 'open(DATA / "recovery.lock", "w")'): "a lock",
     ("prefs.py", 'open(DATA / "prefs.lock", "w")'): "a lock",
+    ("updates.py", 'open(DATA / "update-settings.lock", "w")'): "a lock",
     ("calview.py", 'open(DATA / "calendar-feeds.lock", "w")'): "a lock",
     ("applications.py", 'open(DATA / "applications.lock", "w")'): "a lock",
     ("auth.py", 'open(DATA / "email-log.lock", "w")'): "a lock",

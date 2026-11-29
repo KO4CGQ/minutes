@@ -560,3 +560,9 @@ def test_changing_the_session_cookie_or_its_lookup_needs_a_whats_new_line():
                    "hash": "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"}, (
         "This signs every member out once: add a What's new line under Unreleased in CHANGELOG.md "
         "('you'll be asked to sign in again once'), then update this test.")
+
+
+def test_adding_a_column_another_process_just_added_is_fine(a):
+    auth_mod._add_column(a.db, "passkeys", "aaguid text")  # already there: "duplicate column name", treated as done
+    with pytest.raises(auth_mod.sqlite3.OperationalError):
+        auth_mod._add_column(a.db, "no_such_table", "x text")

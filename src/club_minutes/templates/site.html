@@ -132,7 +132,7 @@
   {% elif r.edited %}<p class="small"><button class="btn small ghost" form="roleback-{{ k }}">Back to the built-in</button></p>{% endif %}
 </details>{% endfor %}</div>
 <p class="row"><label>Add a role <input name="new" maxlength="40" placeholder="e.g. Net manager"></label></p>
-<p class="hint">Recording money always comes with looking at the Treasurer pages. A meeting's own leader and recorder may always correct its minutes. The roster emails are new members, roster changes and the chow list; a new email for someone else waits until its owner confirms it. Every permission needs at least one role: a save that would leave one with none is refused.</p>
+<p class="hint">Recording money always comes with looking at the Treasurer pages. A meeting's own leader and recorder may correct its minutes while they can still lead meetings. The roster emails are new members, roster changes and the chow list; a new email for someone else waits until its owner confirms it. Every permission needs at least one role: a save that would leave one with none is refused.</p>
 <p class="row"><button class="btn">Save roles</button> <button type="button" class="btn ghost" data-discard hidden>Discard changes</button></p>
 </form>
 {% for r in role_rows if r.builtin and r.edited %}<form id="roleback-{{ r.key }}" method="post" action="/admin/site/roles" data-confirm="Put {{ r.name }} back as it ships (its name, what it allows and its offices)? The members picked for it stay."><input type="hidden" name="back" value="{{ r.key }}"></form>{% endfor %}

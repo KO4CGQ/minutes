@@ -343,6 +343,12 @@ def forget_meeting(s: dict, date: str) -> int:
 
 
 
+def from_meeting(s: dict, date: str) -> list[dict]:
+    """The items a meeting added, or that hold a comment said at it or picked into its minutes."""
+    return [x for x in s["items"] if x["opened"] == date
+            or any(date in (c.get("meeting"), c.get("minutes")) for c in x.get("comments", []))]
+
+
 QUIET_WEEKS = 6
 
 
