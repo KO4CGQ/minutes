@@ -7,26 +7,25 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 ## Unreleased
 
 ### Added
-- **Guests apply to join:** an officer emails a regular guest a private link to the club's membership application (from the Guests page, or the meeting's leader from the console), or records a paper one the guest hands in. The club writes its own questions, statement and emails on a new **Membership** tab of Admin → Site, and they can fill in the dues and fees. The sponsor confirms in the app, the candidate is listed in the minutes, the vote is recorded in the console, and **Add as a member** fills in the new member from the application. Each application has a PDF, kept as the club was when it was signed.
-- **Meetings on any schedule, cancelled or moved with a click:** the club's meeting nights come from the calendar (every other week, the first Tuesday of the month, twice a week). On a meeting date, **Cancel this meeting** or **Reschedule** it, with a reason if you like: members get an email, the night drops off Home, the business notes and the leader console, and the chow night follows. Meeting nights are no longer set on Admin → Site → Club.
-- **Clubs that aren't amateur radio clubs:** untick **Amateur radio club** on Admin → Site and callsigns and license classes aren't shown or asked for anywhere, and emails end "Thanks," instead of "73,". Members no longer need a callsign to join the roster.
-- **Dues by the week, the month or the year:** the Treasurer sets the period with the amount, and "behind after" counts in that period. Meetings, cancellations and schedule changes never change what anyone owes.
-- **Event webhooks:** the app can tell another service (a chat bot, say) when a meeting starts, is cancelled, moved or back on, and when minutes are published, each event signed with a secret the app makes.
-- **Plugins (experimental):** add-ons a server admin installs, each off until an admin turns it on (Admin → Site → Features), which says what member data each uses and what it shares with outside services.
-- **Admin → Security → Uploads** shows how much space pictures take and how much the disk has free, with a warning when it's nearly full.
+- **Guests apply to join:** a regular guest can be sent a private link to the club's membership application, or hand in a paper one. The club writes its own questions, statement and emails, which can include the dues and fees. The sponsor confirms in the app, the candidate is listed in the minutes, the vote is recorded at the meeting, and the new member's details come from the application. Each application has a PDF, kept as the club was when it was signed.
+- **Meetings on any schedule, cancelled or moved with a click:** every other week, the first Tuesday of the month, twice a week. When a meeting is cancelled or moved, members get an email and the chow night follows.
+- **Clubs that aren't amateur radio clubs:** callsigns and license classes can be left out everywhere, and emails end "Thanks," instead of "73,". Members no longer need a callsign to join the roster.
+- **Dues by the week, the month or the year**, with "behind" counted in that period. Meetings, cancellations and schedule changes never change what anyone owes.
+- **Event webhooks:** the app can tell another service (a chat bot, say) when a meeting starts, is cancelled, moved or back on, and when minutes are published.
+- **Plugins (experimental):** add-ons, each off until an admin turns it on, with what member data each uses and what it shares with outside services.
+- Admins can see how much space pictures take and how much the disk has free, with a warning when it's nearly full.
 
 ### Changed
 - **When a member leaves**, their email, phone, address, birthday, photo and calendar feed link are deleted 90 days after they're made Inactive or a Silent Key. Their name, callsign, years of membership and offices are kept, and nothing is lost if they're made Active again in time.
-- **Video meetings (Jitsi) are now a plugin**, available to the app's supporters; room links clubs already use keep working.
 - **The PDFs** say "Page X of Y" when longer than a page, a page break no longer splits an item of the minutes or an application's question from its answer, and each page ends with a small "Made with Club Minutes" credit and QR code until the club says it supports the app. Minutes of meetings before the update keep their PDFs as they were.
 - In minutes made from now on, a faint line separates the items in every section, as it did in Community Reports. Minutes already published look as they did.
-- **The leader console:** starting a meeting marks you present (in person or online), **Submit minutes** shows only once the finished minutes are on screen, members' comments on a business item show two lines with **Show more**, and Community Reports' **Other reports** is a card that stays closed until you open it.
-- A member's **New callsign** no longer moves any records: they keep everything, links to their page use the new callsign, and old links still work.
+- **The leader console:** starting a meeting marks you present (in person or online), the minutes can only be submitted once they're on screen, members' comments on a business item are shortened to two lines, and the other reports stay folded away until needed.
+- A member who changes callsign keeps everything: links to their page use the new callsign, and old links still work.
 
 ### Fixed
 - Emoji show in the PDFs.
 - A correction to a meeting's attendance now updates the quorum line in its minutes, and the leader console checks the quorum again when a motion is added.
-- On iPhones, **Download PDF** opened the PDF in place of the minutes (or, in Firefox, did nothing) instead of saving it.
+- On iPhones, downloading a PDF opened it in place of the minutes (or, in Firefox, did nothing) instead of saving it.
 - Minutes from before 1.2 no longer show a line between community reports: they look as they did when they were made.
 
 ### Security
@@ -39,7 +38,7 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 - Another website can no longer get a visitor's internet address banned.
 
 ### For server admins
-- A club using video meetings installs the plugin (server admin guide → Video meetings); the update moves its settings, rooms and secret into it, and the `jitsi:` block and `modules: jitsi` can then go from club.yaml. `meeting_day` and `meeting_time` in club.yaml are now optional. Each update now installs the Debian packages a version needs; a server updating from 1.2 gets the emoji font at its next update, or now with `sudo apt-get install fonts-noto-color-emoji`.
+- Each update now installs the system packages a version needs; a server updating from 1.2 gets the PDFs' emoji font at its next update. `meeting_day` and `meeting_time` in club.yaml are now optional. The server admin guide has the details.
 
 ## 1.2.0 (2026-11-22)
 
