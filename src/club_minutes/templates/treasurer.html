@@ -137,11 +137,13 @@
 </div>
 
 <div class="card sitesec"><h2>Accounts</h2>
-  <p>{{ cfg.accounts|join(' · ') }}</p>
+  {% if edit %}<ul class="plain">{% for a in cfg.accounts %}<li>{{ a }}{% if a in unused_accounts %}
+    <form method="post" action="/treasurer/settings/account" class="inline" data-confirm="Remove the {{ a }} account?"><input type="hidden" name="name" value="{{ a }}"><input type="hidden" name="remove" value="1"><button class="linkbtn" aria-label="Remove the {{ a }} account">Remove</button></form>{% endif %}</li>{% endfor %}</ul>
+  <p class="hint">Only an account with no money recorded and no fund can be removed, and one account always stays.</p>
+  {% else %}<p>{{ cfg.accounts|join(' · ') }}</p>{% endif %}
   {% if edit %}<form method="post" action="/treasurer/settings/account" class="modern"><div class="formrow">
     <label>New account<input name="name" required maxlength="60" placeholder="e.g. Emergency Fund"></label><button class="btn small">Add account</button></div></form>
-  <form method="post" action="/treasurer/settings/account" class="modern"><input type="hidden" name="remove" value="1"><div class="formrow">
-    <label>Remove an unused account<select name="name">{% for a in cfg.accounts %}<option>{{ a }}</option>{% endfor %}</select></label><button class="btn small ghost" data-confirm="Remove the account chosen in the list?">Remove account</button></div></form>{% endif %}
+{% endif %}
 </div>
 
 <div class="card sitesec"><h2>Spending categories</h2>

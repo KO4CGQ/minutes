@@ -1197,7 +1197,7 @@ def treasurer_page(request: Request, tab: str = "standing", error: str = "", eve
                 regular_all=s["regular"], every=treasurer.EVERY, cats=treasurer.categories(s), guess=lambda t: treasurer.guess(t, s), modes=treasurer.MODES, rates=rates,
                 labels=treasurer.labels(club), kinds=[k for k in (treasurer.KINDS if edit else treasurer.NO_MEMBER) if (k != "chow" or chow_on) and (k != "certificate" or club.certificate)], accounts=c["accounts"] if edit else kept,
                 rate=treasurer.rate, rate_step=treasurer.step, dues_text=treasurer.dues_text, saved_rates=treasurer.saved_rates(s), admins=' or '.join(sorted(club.name(a) for a in club.all_admins)),
-                money=treasurer.money, today=dt.date.today().isoformat(), fmt=lambda d: show_date(d, "day_year"))
+                money=treasurer.money, unused_accounts=treasurer.unused_accounts(s), today=dt.date.today().isoformat(), fmt=lambda d: show_date(d, "day_year"))
 
 
 def money_change(fn, tab: str):

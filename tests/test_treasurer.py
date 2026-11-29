@@ -225,6 +225,13 @@ def test_a_funds_keepers_record_only_its_account(club, tmp_path, monkeypatch):
     tre.post("/treasurer/settings/fund", data={"name": "Drinks fund", "account": "Drinks Checking", "keepers": "Bob Bloggs"})
     s = treasurer.load()
     assert treasurer.kept_accounts(club, s, "bob") == ["Drinks Checking"]
+    pg = tre.get("/treasurer?tab=settings").text  # a Remove button for each account the route allows: not the one with a fund
+    assert 'data-confirm="Remove the Drinks Checking account?"' not in pg
+    assert treasurer.unused_accounts(s) == [a for a in s["settings"]["accounts"] if a != "Drinks Checking"]
+    tre.post("/treasurer/settings/account", data={"name": "Spare"})
+    assert 'data-confirm="Remove the Spare account?"' in tre.get("/treasurer?tab=settings").text
+    tre.post("/treasurer/settings/account", data={"name": "Spare", "remove": "1"})
+    assert "Spare" not in treasurer.load()["settings"]["accounts"]
     bob = TestClient(web.app)
     bob.cookies.set(web.COOKIE, a.new_session("bob"))
     sale = {"kind": "income", "amount": "42", "date": "2026-11-12", "account": "Drinks Checking", "note": "can sales"}
