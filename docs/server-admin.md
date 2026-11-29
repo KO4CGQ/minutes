@@ -83,7 +83,7 @@ Members sign in with a passkey, or with a one-time link emailed to their roster 
 > [!TIP]
 > **Testing email?** While club.yaml has `email.only_to`, only those callsigns or addresses get mail; everyone else's is held and logged. The submit dialog says which mode is on.
 
-**Removing a test meeting:** `club-minutes delete-meeting 2026-12-31`, then `systemctl restart club-minutes`.
+**Removing a test meeting:** `club-minutes delete-meeting 2026-12-31`, then `systemctl restart club-minutes`. The same goes for `import` and `import-correction`: the website keeps minutes in memory, so each of these three commands ends by telling you to restart it.
 
 **A rename that stopped partway** (only from before 1.2, when a callsign change renamed the member everywhere; the app's log says so): the roster already has the new callsign. Stop the service, run `club-minutes rename-id OLD NEW` (the ids the log names; safe to run again), then start it.
 

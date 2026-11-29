@@ -3,6 +3,8 @@ import json
 import os
 from pathlib import Path
 
+RESTART = "Restart the web service (systemctl restart club-minutes) so it shows the change."  # it keeps minutes in memory
+
 
 def dt_date(s: str):
     import datetime as dt
@@ -73,7 +75,7 @@ def main() -> None:
     if a.cmd == "import":
         from .importer import import_archive
         ms = import_archive(a.src)
-        print(f"imported {len(ms)} meetings")
+        print(f"imported {len(ms)} meetings. {RESTART}")
     elif a.cmd == "import-correction":
         import datetime as dt
 
@@ -83,7 +85,7 @@ def main() -> None:
             m = import_correction(Archive(), dt.date.fromisoformat(a.date), a.pdf, a.by.lower(), a.reason, a.on)
         except ValueError as e:
             raise SystemExit(str(e)) from None
-        print(f"{m.slug}: now version {m.version}. Restart the web service so it picks it up.")
+        print(f"{m.slug}: now version {m.version}. {RESTART}")
     elif a.cmd == "backup":
         from . import backup
         from .club import Club
@@ -153,7 +155,7 @@ def main() -> None:
         if n := business.forget_meeting(s, d.name):
             print(f"Removed {n} business item(s) added at that meeting.")
         business.save(s)
-        print(f"Deleted {d}. Restart the web service so it drops it from memory.")
+        print(f"Deleted {d}. {RESTART}")
     elif a.cmd == "webhooks":
         from . import webhooks
         webhooks.deliver()
