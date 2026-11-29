@@ -21,7 +21,7 @@ What's next for you: the next meeting (and, on meeting night, a link to follow t
 Your name menu → **Your profile**:
 
 - 📇 **Contact details and birthday:** change your email (a link goes to the new address; it changes once you open it, and you're signed out everywhere, so sign in again), phone, address and birthday (a month alone is fine). Officers always see them; other members see only what you tick to share. A shared birthday, and each year you've been a member, gets a mention at the meeting that week.
-- ✉️ **Email:** turn each kind of email on or off: the minutes (with the PDF or as a link), the meeting-day reminder, reminders for business you're looking after, the chow list (with the PDF or as a link) and roster updates.
+- ✉️ **Email:** turn each kind of email on or off: the minutes (with the PDF or as a link), the meeting-day reminder, the email when a meeting is cancelled, moved or back on, reminders for business you're looking after, the chow list (with the PDF or as a link) and roster updates.
 - ⚙️ **Settings:** how the app shows things to you, like the first day of the week, and whether the menu shows **Support Club Minutes** (the Ko-fi link at its foot; hide it if you already give toward the app).
 
 ## 📝 Minutes and search

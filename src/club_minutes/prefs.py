@@ -25,6 +25,7 @@ KINDS = {
     "minutes": ("Meeting minutes", {"pdf": "Email them with the PDF attached", "link": "Email a link to read them online",
                                     "off": "Don't email them"}, "pdf"),
     "digest": ("Meeting-day reminder", {"on": "Send it", "off": "Don't send it"}, "on"),
+    "meetings": ("Meeting cancelled or moved", {"on": "Email me", "off": "Don't email me"}, "on"),
     "business": ("Club business you're looking after", {"now": "Remind me", "off": "Don't remind me"}, "now"),
     "chowlist": ("The chow list", {"pdf": "Email it with the PDF attached", "link": "Email a link to it online",
                                    "off": "Don't email it"}, "pdf"),
@@ -34,6 +35,7 @@ HELP = {
     "minutes": "Sent the night of the meeting, once they're finished.",
     "digest": "The morning of each meeting: when it starts, {chow}any club business you're looking after, upcoming events, "
               "and a link to last week's minutes.",
+    "meetings": "When a meeting is cancelled, moved to another date, or back on.",
     "business": "When something you took on at a meeting is due soon, or overdue.",
     "chowlist": "When the Secretary sends out the chow schedule: a new list, or one that has changed.",
     "roster": "Because you keep the roster: when someone's details change or a new member is added.",
