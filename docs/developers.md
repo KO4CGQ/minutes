@@ -43,7 +43,7 @@ PDF generation needs the system Pango library: `sudo apt install libpango-1.0-0 
 
 ## Writing the changelog
 It follows [Keep a Changelog](https://keepachangelog.com): each version's lines go under `### Added`, `### Changed`, `### Fixed`, `### Security` and `### Removed`, in that order (only those with something in them), then `### For server admins`. Members read the Unreleased section on the About page as What's new, so it's written for them, not for developers. About leaves out each release's `### Security` and `### For server admins` (a release with nothing else isn't listed there); admins see the whole section on Admin → Updates.
-- **What changed, not how to use it:** one short line per change, in plain words: what members can do now, or what works differently. No how-to, no where to set it up or how to turn it off, no list of options: that's the guides' job.
+- **What changed, not how to use it:** one short line per change, in plain words: what members can do now, or what works differently. No how-to, no where to find or set it up (no menu paths like Admin → Site, no button names) or how to turn it off, no list of options: that's the guides' job.
 - **No line for a fix to something new in this release:** members never saw the bug, so it's part of that feature's line. Development-only work (tests, checks, tooling) gets none either (the `no-changelog` label if the check asks).
 - **Biggest first** in each group. **Changed** holds only the few changes members will notice most; the rest needs no line.
 - **A security fix:** one short line, no how-to ("fixes a way a roster keeper could gain another member's access; update soon"); the details go in a GitHub security advisory published once the release is out.
