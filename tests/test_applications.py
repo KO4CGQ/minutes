@@ -181,6 +181,8 @@ def test_the_sponsor_confirms_or_declines(env):
     assert as_("n0aaaa").post(f"/applications/{aid}/sponsor", data={"answer": "yes"}).status_code == 404
     page = as_("n0cccc").get(f"/applications/{aid}/sponsor").text
     assert "I sponsor Pat Visitor" in page and "I can't sponsor them" in page
+    home = as_("n0cccc").get("/").text  # the request waits on the sponsor's Home too, and nobody else's
+    assert "has asked you to sponsor" in home and f"/applications/{aid}/sponsor" in home and f"/applications/{aid}/sponsor" not in as_("n0aaaa").get("/").text
     sent.clear()
     as_("n0cccc").post(f"/applications/{aid}/sponsor", data={"answer": "no"})
     a = applications.find(token)
@@ -191,6 +193,7 @@ def test_the_sponsor_confirms_or_declines(env):
     sent.clear()
     as_("n0cccc").post(f"/applications/{aid}/sponsor", data={"answer": "yes"})
     a = applications.find(new)
+    assert f"/applications/{aid}/sponsor" not in as_("n0cccc").get("/").text  # answered: gone from Home
     assert a["state"] == "candidate" and a["sponsor"]["answer"] == "yes" and a["sponsor"]["at"] and not sent[0]["files"] and "/guests" in sent[0]["body"]  # a link, not the PDF again
     assert send_link(as_, sent)[0].headers["location"].startswith("/guests?error=")  # applied already
 
@@ -233,7 +236,7 @@ def test_membership_settings_defaults_save_and_back_to_club_yaml(env, monkeypatc
     assert 'name="link_days" min="1" max="365" value="30"' in page and 'name="invite_after_visits" min="1" max="50" value="3"' in page
     assert "Changed here" not in page and "Back to club.yaml" not in page and "By signing, you confirm" in page
     assert as_("n0cccc").get("/admin/site/membership").status_code == 404
-    form = {"rows": "2", "invite_after_visits": "3", "link_days": "30", "listed_days": "0", "vote": "1", "vote_passes": "unanimous",
+    form = {"rows": "2", "invite_after_visits": "3", "link_days": "30", "listed_days": "0", "listed_by": "days", "vote": "1", "vote_passes": "unanimous",
             "reapply_months": "24", "keep_days": "90", "statement": club.membership["statement"], "invite": club.membership["invite"],
             "label0": "Bands", "type0": "grid", "qrows0": "20 m\n2 m", "qcols0": "Fixed\nMobile", "place0": "2",
             "label1": "Licensed?", "type1": "yesno", "place1": "1", "required1": "1"}  # yes or no starts ticked
@@ -241,12 +244,12 @@ def test_membership_settings_defaults_save_and_back_to_club_yaml(env, monkeypatc
     assert [{k: v for k, v in q.items() if k != "id"} for q in club.site_settings["membership"]["questions"]] == [
         {"label": "Licensed?", "type": "yesno"}, {"label": "Bands", "type": "grid", "rows": ["20 m", "2 m"], "cols": ["Fixed", "Mobile"]}]
     assert "invite_after_visits" not in club.site_settings.get("club", {})  # unchanged values aren't kept
-    assert "Saved" in admin.post("/admin/site/membership", data=form | {"invite_after_visits": "5", "link_days": "7", "vote": "", "vote_passes": "two_thirds",
+    assert "Saved" in admin.post("/admin/site/membership", data=form | {"invite_after_visits": "5", "link_days": "7", "vote": "", "vote_passes": "two_thirds", "listed_by": "meetings",
                                                                          "statement": "", "remove1": "1"}).text
     assert club.info["invite_after_visits"] == 5 and club.membership["link_days"] == 7 and not club.membership["vote"]
-    assert club.membership["vote_passes"] == "two_thirds" and club.membership["statement"] == "" and [q["label"] for q in club.membership["questions"]] == ["Bands"]
+    assert club.membership["vote_passes"] == "two_thirds" and club.membership["statement"] == "" and club.membership["listed_by"] == "meetings" and [q["label"] for q in club.membership["questions"]] == ["Bands"]
     before = club.site_settings
-    for bad, why in ((form | {"link_days": "0"}, "from 1 to 365"), (form | {"vote_passes": "coin"}, "pick one"),
+    for bad, why in ((form | {"link_days": "0"}, "from 1 to 365"), (form | {"vote_passes": "coin"}, "pick one"), (form | {"listed_by": "weeks"}, "days or meetings"),
                      (form | {"type0": "grid", "qcols0": ""}, "give cols"), (form | {"type1": "one"}, "give options"),
                      (form | {"invite": "Hello {guest}"}, "needs {link}"), (form | {"invite": "{link} {name}"}, "not {name}")):
         assert why in admin.post("/admin/site/membership", data=bad).text and club.site_settings == before, why
@@ -360,6 +363,7 @@ def test_a_near_sponsor_is_suggested_and_the_one_likely_member_may_claim_it(env)
     assert "Likely" in as_("n0aaaa").get("/guests").text and "asked Bob Member" in as_("n0aaaa").get("/guests").text
     assert as_("n0bbbb").get(f"/applications/{a['id']}/sponsor").status_code == 404
     assert "which may be you" in as_("n0cccc").get(f"/applications/{a['id']}/sponsor").text
+    assert "which may be you" in as_("n0cccc").get("/").text  # on the likely member's Home too
     sent.clear()
     as_("n0cccc").post(f"/applications/{a['id']}/sponsor", data={"answer": "no"})  # not them
     a = applications.find(token)
@@ -518,6 +522,64 @@ def test_paper_keeps_a_declined_online_application_and_needs_a_sponsor_to_ask(en
     monkeypatch.setattr(club.members["n0bbbb"], "email", "")
     assert "no%20email" in as_("n0aaaa").post("/applications/paper", data={"guest": "Pat Visitor", "sponsor": "n0bbbb"}, follow_redirects=False).headers["location"]
     assert "a%20candidate" in as_("n0aaaa").post("/applications/paper", data={"guest": "Pat Visitor", "sponsor": "n0bbbb", "signed": "1"}, follow_redirects=False).headers["location"]
+
+
+def test_leader_sends_from_the_console_counting_tonight(env, monkeypatch):
+    from types import SimpleNamespace
+    _, as_, sent, _ = env
+    draft = SimpleNamespace(status="draft", date="2026-10-15", guests=[{"name": "Pat Visitor"}, {"name": "New Face"}])
+    monkeypatch.setitem(web.archive.by_slug, "2026-10-15", draft)
+    url = "/api/meetings/2026-10-15/invite"
+    assert as_("n0cccc").post(url, json={"guest": "Pat Visitor", "email": "p@example.org"}).status_code == 403  # not a leader
+    assert "visited enough" in as_("n0aaaa").post(url, json={"guest": "New Face", "email": "n@example.org"}).json()["error"]  # 2nd visit
+    assert "isn't in tonight" in as_("n0aaaa").post(url, json={"guest": "Someone Else", "email": "s@example.org"}).json()["error"]
+    r = as_("n0aaaa").post(url, json={"guest": "Pat Visitor", "email": "pat@example.org"})
+    assert r.status_code == 200 and sent[-1]["to"] == "pat@example.org"
+    assert applications.for_guest(applications.load()["items"], "Pat Visitor")["state"] == "sent"
+
+
+def test_a_near_sponsor_is_suggested_and_the_one_likely_member_may_claim_it(env):
+    club, as_, sent, _ = env
+    assert applications.likely_sponsors(club, "B Member") == ["n0cccc"] and applications.likely_sponsors(club, "Robert M") == []  # no fit better than a letter
+    assert applications.likely_sponsors(club, "Bob") == ["n0cccc"] and applications.likely_sponsors(club, "N0CCCD") == ["n0cccc"]  # a callsign one letter off
+    assert applications.likely_sponsors(club, "T") == ["n0bbbb"] and applications.likely_sponsors(club, "Bob", skip="n0cccc") == []
+    assert set(applications.likely_sponsors(club, "J")) == {"n0aaaa"}  # Sam Gone isn't Active
+    _, token = send_link(as_, sent)
+    sent.clear()
+    as_(None).post(f"/apply/{token}", data=good(club, token, sponsor="Bobby M."))
+    a = applications.find(token)
+    assert a["sponsor"]["id"] is None and a["sponsor"]["likely"] == "n0cccc"
+    ask = next(m for m in sent if m["to"] == "bob@example.org")
+    assert "typed \"Bobby M.\"" in ask["body"] and f"/applications/{a['id']}/sponsor" in ask["body"]
+    assert "may be Bob Member" in next(m for m in sent if m["to"] == ["jane@example.org"])["body"]
+    assert "Likely" in as_("n0aaaa").get("/guests").text and "asked Bob Member" in as_("n0aaaa").get("/guests").text
+    assert as_("n0bbbb").get(f"/applications/{a['id']}/sponsor").status_code == 404
+    assert "which may be you" in as_("n0cccc").get(f"/applications/{a['id']}/sponsor").text
+    sent.clear()
+    as_("n0cccc").post(f"/applications/{a['id']}/sponsor", data={"answer": "no"})  # not them
+    a = applications.find(token)
+    assert a["state"] == "submitted" and a["sponsor"]["id"] is None and a["sponsor"]["not_me"] == "n0cccc" and "likely" not in a["sponsor"]
+    assert [m["to"] for m in sent] == [["jane@example.org"]] and "Pick a member" in sent[0]["body"]  # the applicant isn't told
+    assert "isn't you" in as_("n0cccc").get(f"/applications/{a['id']}/sponsor").text
+    assert "Likely" not in as_("n0aaaa").get("/guests").text  # Bob said no: not offered first again
+    with applications.edit() as items:  # the same, but this time it is them
+        next(x for x in items if x["id"] == a["id"])["sponsor"] = {"typed": "Bobby M.", "id": None, "asked": None, "answer": None, "at": None, "likely": "n0cccc"}
+    sent.clear()
+    as_("n0cccc").post(f"/applications/{a['id']}/sponsor", data={"answer": "yes"})
+    a = applications.find(token)
+    assert a["state"] == "candidate" and a["sponsor"]["id"] == "n0cccc" and a["sponsor"]["answer"] == "yes" and "is sponsored" in sent[0]["subject"]
+
+
+def test_two_likely_members_ask_no_one(env):
+    club, as_, sent, _ = env
+    _, token = send_link(as_, sent)
+    sent.clear()
+    import dataclasses
+    club.members["n0eeee"] = dataclasses.replace(club.members["n0cccc"], id="n0eeee", first="Bill", callsign="N0EEEE", email="bill@example.org")
+    assert applications.likely_sponsors(club, "B Member") == ["n0eeee", "n0cccc"]  # Bill and Bob Member: both fit
+    as_(None).post(f"/apply/{token}", data=good(club, token, sponsor="B Member"))
+    assert "likely" not in applications.find(token)["sponsor"] and not {"bob@example.org", "bill@example.org"} & {m["to"] for m in sent if isinstance(m["to"], str)}
+    assert "Likely" in as_("n0aaaa").get("/guests").text  # both offered first
 
 
 def test_license_classes_sponsor_words_and_the_clubs_lines_are_the_clubs_own(env):
