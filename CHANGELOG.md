@@ -8,12 +8,13 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 
 ### Added
 - **Guests apply to join:** a regular guest can be sent a private link to the club's membership application, or hand in a paper one. The club writes its own questions, statement and emails, which can include the dues and fees. The sponsor confirms in the app, the candidate is listed in the minutes, the vote is recorded at the meeting, and the new member's details come from the application. Each application has a PDF, kept as the club was when it was signed.
-- **Meetings on any schedule, cancelled or moved with a click:** every other week, the first Tuesday of the month, twice a week. When a meeting is cancelled or moved, members get an email and the chow night follows.
+- **Meetings on any schedule, cancelled or moved with a click:** every other week, the first Tuesday of the month, twice a week. When a meeting is cancelled or moved, members get an email (unless they've turned it off) and the chow night follows.
 - **Clubs that aren't amateur radio clubs:** callsigns and license classes can be left out everywhere, and emails end "Thanks," instead of "73,". Members no longer need a callsign to join the roster.
 - **Dues by the week, the month or the year**, with "behind" counted in that period. Meetings, cancellations and schedule changes never change what anyone owes.
 - **Event webhooks:** the app can tell another service (a chat bot, say) when a meeting starts, is cancelled, moved or back on, and when minutes are published.
 - **Plugins (experimental):** add-ons, each off until an admin turns it on, with what member data each uses and what it shares with outside services.
 - Admins can see how much space pictures take and how much the disk has free, with a warning when it's nearly full.
+- After a correction that removes private details from minutes, the business items from that meeting are listed, to check for the same details.
 
 ### Changed
 - **When a member leaves**, their email, phone, address, birthday, photo and calendar feed link are deleted 90 days after they're made Inactive or a Silent Key. Their name, callsign, years of membership and offices are kept, and nothing is lost if they're made Active again in time.
@@ -21,12 +22,15 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 - In minutes made from now on, a faint line separates the items in every section, as it did in Community Reports. Minutes already published look as they did.
 - **The leader console:** starting a meeting marks you present (in person or online), the minutes can only be submitted once they're on screen, members' comments on a business item are shortened to two lines, and the other reports stay folded away until needed.
 - A member who changes callsign keeps everything: links to their page use the new callsign, and old links still work.
+- A meeting's leader and recorder can correct its minutes while they still lead meetings, not for good.
 
 ### Fixed
 - Emoji show in the PDFs.
 - A correction to a meeting's attendance now updates the quorum line in its minutes, and the leader console checks the quorum again when a motion is added.
 - On iPhones, downloading a PDF opened it in place of the minutes (or, in Firefox, did nothing) instead of saving it.
 - Minutes from before 1.2 no longer show a line between community reports: they look as they did when they were made.
+- A page that needs admin mode now says so on a normal page, with a button to turn it on, instead of a line of code.
+- Turning automatic updates off can no longer be undone by an update check at the same moment.
 
 ### Security
 - Fixes the server's log keeping members' calendar feed addresses and sign-in link tokens.
@@ -36,9 +40,10 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 - An automatic ban no longer shows whether an email address is a member's.
 - Fixes a way a roster keeper could gain an admin's access; update soon.
 - Another website can no longer get a visitor's internet address banned.
+- A link to the calendar can no longer show a made-up message on it.
 
 ### For server admins
-- Each update now installs the system packages a version needs; a server updating from 1.2 gets the PDFs' emoji font at its next update. `meeting_day` and `meeting_time` in club.yaml are now optional. The server admin guide has the details.
+- Each update now installs the system packages a version needs; a server updating from 1.2 gets the PDFs' emoji font at its next update. `meeting_day` and `meeting_time` in club.yaml are now optional. Plugins are built as the app's own user, never as root, so a plugin's dependencies must come as wheels. The server admin guide has the details.
 
 ## 1.2.0 (2026-11-22)
 
