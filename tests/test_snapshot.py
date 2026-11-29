@@ -229,3 +229,37 @@ def test_published_minutes_keep_their_logo_and_colours_and_a_correction_takes_to
     corrections.correct(a, SLUG, "roe", "Typo", 1, edit(a.by_slug[SLUG], visitors=2), notice=False)
     assert a.by_slug[SLUG].shown["logo"] != kept and a.by_slug[SLUG].shown["colours"]["main"] == "#0044aa"
     assert corrections.load_version(a, SLUG, 1).shown["logo"] == kept  # version 1 keeps its own
+
+
+def test_a_never_record_name_is_in_none_of_the_outputs(tmp_path, monkeypatch):
+    """privacy.never_record ("Tiny Visitor" in the test club): minutes that came in naming them (as a guest and in a
+    report) keep the name out of the page, the PDF's HTML, the saved files, search and the email."""
+    import json
+
+    from test_console import FakeSMTP
+
+    from club_minutes import auth, importer
+    a, c = web_as(tmp_path, monkeypatch, "doe")
+    m = importer.parse("Date:5 Nov 2026\nMembers Present:\nDoe_x_, Kim_x_\nGuests:\nPat Guest N0YABC 2nd meeting\nTiny Visitor age 3\n"
+                       "Committee Reports:\nTiny Visitor fixed the rotator\n\nSam built a dipole\n", a.club)
+    m.status, m.leader = "published", "doe"
+    m.shown = snapshot.take(a.club, m)
+    m.save(a.root)
+    a.reload()
+    slug = m.slug
+    html = []
+    monkeypatch.setattr(pdf, "_write", lambda h, numbers=True: html.append(h) or b"%PDF")
+    pdf.render_pdf(a, a.by_slug[slug], None)
+    monkeypatch.setattr(auth.smtplib, "SMTP", FakeSMTP)
+    monkeypatch.setenv("CLUB_MINUTES_SMTP_USER", "club@example.org")
+    monkeypatch.setenv("CLUB_MINUTES_SMTP_PASSWORD", "abcd efgh")
+    FakeSMTP.outbox, a.club.email = [], {"only_to": ["doe"]}
+    console.email_minutes(a, slug, lambda: ("m.pdf", b"%PDF"), f"http://x/meetings/{slug}")
+    mail = "".join(str(x) + x.get_body(("plain",)).get_content() for x in FakeSMTP.outbox)
+    saved = "".join(p.read_text(errors="ignore") for p in (a.root / slug).rglob("*") if p.is_file())
+    found = json.dumps(a.search("Tiny Visitor") + a.search("Tiny") + a.search("rotator"))  # the name and a word of its report line
+    outputs = {"page": c.get(f"/meetings/{slug}").text, "pdf html": html[0], "snapshot": json.dumps(m.shown), "saved files": saved,
+               "search results": found, "email": mail}
+    assert "Pat Guest" in outputs["page"] and "rotator" not in outputs["page"] and mail  # the rest is recorded; the email was sent
+    for where, text in outputs.items():
+        assert "tiny" not in text.lower(), f"never_record name leaked into the {where}"
