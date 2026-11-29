@@ -42,8 +42,8 @@ PEOPLE = [  # callsign, first, last, license class; office (or None)
 ]
 today = dt.date.today()
 club = Club()
-sheet = roster.LocalSheet(roster._local())
-sheet.save({"Member Roster": [roster.PreviewSheet.HEADER], "Membership Log": [roster.PreviewSheet.LOG_HEADER]})
+sheet = roster.Sheet(roster._local())
+sheet.save({"Member Roster": [roster.HEADER], "Membership Log": [roster.LOG_HEADER]})
 readable = iter(c.lower() for c, *_ in PEOPLE)
 membership.new_id = lambda club: next(readable)  # the demo keeps readable ids (n0jane...), which its checks and screenshots name
 for i, (call, first, last, cls, _) in enumerate(PEOPLE):

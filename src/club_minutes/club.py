@@ -1,6 +1,6 @@
 """Club config and people.
 
-People come only from the roster (the Google Sheet, or the app's own copy once moved; synced to
+People come only from the roster (the app's own roster file, synced to
 data/roster.json by `club-minutes roster`). club.yaml (local only, never in git) holds app settings.
 """
 from __future__ import annotations

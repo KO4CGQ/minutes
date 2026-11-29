@@ -119,13 +119,13 @@ def main() -> None:
         from . import membership, roster
         from .auth import Auth
         from .club import Club
-        sheet = roster.LocalSheet(roster._local())
+        sheet = roster.Sheet(roster._local())
         if sheet.path.exists():  # never over a roster: a missing one on a running club means restore, not start again
             raise SystemExit(f"There's already a roster ({sheet.path}). Add members in the app: Roster → Add a member.")
         if not a.email:
             raise SystemExit("--email is needed: sign-in links go there.")
         club = Club()
-        sheet.save({"Member Roster": [roster.PreviewSheet.HEADER], "Membership Log": [roster.PreviewSheet.LOG_HEADER]})
+        sheet.save({"Member Roster": [roster.HEADER], "Membership Log": [roster.LOG_HEADER]})
         try:
             mid = membership.add_member(club, {"callsign": a.callsign, "first": a.first, "last": a.last, "email": a.email,
                                                "license_class": a.license_class}, by="first-member", admin_ok=True)

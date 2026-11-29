@@ -109,7 +109,7 @@ def test_the_original_pdf_is_only_served_for_a_real_meeting(app):
 
 
 def test_a_slow_profile_save_doesnt_hold_up_everyone_else(app, monkeypatch):
-    """Saving a profile writes the Google roster sheet, which can take seconds; other requests are answered meanwhile."""
+    """Saving a profile writes the roster file, which can take seconds; other requests are answered meanwhile."""
     import asyncio
     import time
 

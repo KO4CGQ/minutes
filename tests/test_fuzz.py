@@ -99,7 +99,7 @@ def test_roster_file_keeps_every_value_exactly(tmp_path, monkeypatch):
     monkeypatch.setattr(roster, "CACHE", tmp_path / "roster.json")
     monkeypatch.setattr(roster, "PREVIEW", None)
     header = ["callsign", "full_name", "email", "Phone", "Address", "aliases", "Title(s)"]
-    roster.LocalSheet(tmp_path / "roster-sheet.json").save({"Member Roster": [header, ["N0AAAA", "Amy Appleseed", "", "", "", "", ""]],
+    roster.Sheet(tmp_path / "roster-sheet.json").save({"Member Roster": [header, ["N0AAAA", "Amy Appleseed", "", "", "", "", ""]],
                                                              "Membership Log": [["callsign", "full_name", "date", "event", "note"]]})
     sheet = roster.Sheet()
     for _ in range(300):
