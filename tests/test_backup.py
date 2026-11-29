@@ -46,15 +46,6 @@ def test_backup_round_trip(data, tmp_path):
         backup.restore(blob, PW, out)
 
 
-def test_a_backup_from_before_1_0_says_so(monkeypatch):
-    """0.x backups (the app's earlier name) aren't read since 1.1.0: a 0.x install restores them."""
-    monkeypatch.setattr(backup, "MAGIC", b"W8LBZ-BACKUP-1\n")
-    old = backup.encrypt(b"data", PW)
-    monkeypatch.undo()
-    with pytest.raises(backup.BackupError, match="made before 1.0.0"):
-        backup.decrypt(old, PW)
-
-
 class FakeDrive:
     """Drive's upload, list and delete, in memory."""
     def __init__(self, quota=False):
@@ -98,8 +89,7 @@ def test_nightly_run_keeps_sends_and_reports(data, monkeypatch):
     monkeypatch.setattr("httpx.put", lambda url, content, headers, timeout: put.append((url, headers))
                         or type("R", (), {"status_code": 200, "text": ""})())
     monkeypatch.setattr(backup, "drive_session", lambda: drive)
-    # the first two named as before 1.0.0: still pruned oldest-first among the new names
-    names = iter(f"{'w8lbz' if d < 3 else 'club'}-minutes-2026-11-{d:02d}-0230.tar.gz.enc" for d in range(1, 30))
+    names = iter(f"club-minutes-2026-11-{d:02d}-0230.tar.gz.enc" for d in range(1, 30))
     real_make = backup.make
     monkeypatch.setattr(backup, "make", lambda: (next(names), *real_make()[1:]))
     for _ in range(backup.KEEP_LOCAL + 2):
@@ -123,13 +113,13 @@ def test_nightly_run_keeps_sends_and_reports(data, monkeypatch):
 
 
 def test_sigv4_matches_botocore():
-    """The same signature botocore's S3SigV4Auth gives for this request (computed once with boto3, 2026-11-08)."""
+    """The same signature botocore's S3SigV4Auth gives for this request (computed with botocore, 2026-11-29)."""
     import datetime as dt
     cfg = {"endpoint": "https://s3.us-west-004.backblazeb2.com", "bucket": "club-backups", "region": "us-west-004",
            "key_id": "keyid", "secret": "secret"}
-    url, h = backup.s3_request(cfg, "PUT", "minutes/w8lbz a.enc", b"x", now=dt.datetime(2026, 11, 9, 3, 6, 57, tzinfo=dt.UTC))
-    assert url == "https://s3.us-west-004.backblazeb2.com/club-backups/minutes/w8lbz%20a.enc"
-    assert h["authorization"].endswith("Signature=723393ff098d298c48a161b085e26c52035aabb0b57248f1fb2d6d1bc31051fb")
+    url, h = backup.s3_request(cfg, "PUT", "minutes/club a.enc", b"x", now=dt.datetime(2026, 11, 9, 3, 6, 57, tzinfo=dt.UTC))
+    assert url == "https://s3.us-west-004.backblazeb2.com/club-backups/minutes/club%20a.enc"
+    assert h["authorization"].endswith("Signature=e7cd741219332b91620495a9675df9a8d995d8560a96bacb0b0a663db19031e9")
 
 
 def test_schedule_and_page(data, tmp_path, monkeypatch):

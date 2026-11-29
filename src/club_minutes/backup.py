@@ -132,8 +132,6 @@ def encrypt(data: bytes, pw: str) -> bytes:
 def decrypt(blob: bytes, pw: str) -> bytes:
     from cryptography.exceptions import InvalidTag
     from cryptography.hazmat.primitives.ciphers.aead import AESGCM
-    if blob.startswith(b"W8LBZ-BACKUP-1\n"):  # 0.x, under the app's earlier name: dropped in 1.1.0
-        raise BackupError("That backup was made before 1.0.0: restore it with a 0.x install, then back up again.")
     if not blob.startswith(MAGIC):
         raise BackupError("That isn't a backup from this app.")
     b = blob[len(MAGIC):]
@@ -148,8 +146,6 @@ TAG = 16
 
 
 def _check_magic(head: bytes) -> None:
-    if head.startswith(b"W8LBZ-BACKUP-1\n"):  # 0.x, under the app's earlier name: dropped in 1.1.0
-        raise BackupError("That backup was made before 1.0.0: restore it with a 0.x install, then back up again.")
     if not head.startswith(MAGIC):
         raise BackupError("That isn't a backup from this app.")
 
@@ -479,13 +475,12 @@ def drive_upload(folder: str, name: str, blob: Path, keep: int = DRIVE_KEEP, ses
                data=body, headers={"Content-Type": f"multipart/related; boundary={boundary}"}, timeout=300)
     if r.status_code >= 300:
         raise _drive_error(r)
-    r = s.get(DRIVE, params={"q": f"'{folder}' in parents and (name contains 'club-minutes-' or name contains 'w8lbz-minutes-')"  # w8lbz-: before 1.0.0
-                                  " and trashed = false",
+    r = s.get(DRIVE, params={"q": f"'{folder}' in parents and name contains 'club-minutes-' and trashed = false",
                              "orderBy": "createdTime desc", "fields": "files(id,name)", "pageSize": 1000,
                              "supportsAllDrives": "true", "includeItemsFromAllDrives": "true"}, timeout=60)
     if r.status_code >= 300:
         raise _drive_error(r)
-    for f in r.json().get("files", [])[keep:]:  # newest first (names changed in 1.0.0, so not by name)
+    for f in r.json().get("files", [])[keep:]:  # newest first
         d = s.delete(f"{DRIVE}/{f['id']}", params={"supportsAllDrives": "true"}, timeout=60)
         if d.status_code >= 300:
             raise _drive_error(d)
@@ -501,7 +496,7 @@ def status() -> dict:
 
 def local_copies() -> list[Path]:
     d = DATA / "backups"
-    # newest first, by the date in the name (w8lbz-minutes-… before 1.0.0, club-minutes-… since)
+    # newest first, by the date in the name
     return sorted(d.glob("*.enc"), key=lambda p: p.name.rsplit("minutes-", 1)[-1], reverse=True) if d.exists() else []
 
 
