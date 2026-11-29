@@ -50,7 +50,7 @@ def test_details_go_at_90_days_not_before(env):
     calview.feed_token("n0aaaa")
     profile._append({"id": "1", "at": 1, "member": "n0bbbb", "by": "n0aaaa", "old": {}, "new": {}})
     profile._append({"id": "2", "at": 2, "member": "n0aaaa", "by": "n0aaaa", "old": {}, "new": {}})
-    roster.PreviewSheet()  # the sheet, made from the roster cache
+    roster.Sheet()  # the sheet, made from the roster cache
     club = load(cache)
     assert prefs.purge_removed(club, DAY0) == (0, 0)
     assert json.loads((tmp / "removed.json").read_text()) == {"n0bbbb": {"date": "2026-11-01"}}  # noted the first night
@@ -104,7 +104,7 @@ def test_the_countdown_shows_to_roster_keepers_only(env, monkeypatch):
 def test_made_active_after_the_job_read_the_roster_is_left_alone(env):
     """The job's roster can be a moment old: forget_member checks the roster again under its lock."""
     tmp, cache = env
-    roster.PreviewSheet()
+    roster.Sheet()
     stale = load(cache)()  # read while Bob was Inactive
     people = json.loads(cache.read_text())
     people[1]["status"] = "Active"
