@@ -3749,6 +3749,7 @@ def calendar_public(request: Request, view: str = "agenda", start: str = "", mon
     return _calendar(request, view, start, month, None, weeks)
 
 
+CALENDAR_NOTES = {"chow-busy": "Chow was already set for the new date, so the old date's chow stays where it was. Fix it on the Chow page."}  # codes, never text from the link
 AGENDA_WEEKS = {8: "8 weeks", 13: "3 months", 26: "6 months", 52: "a year"}
 
 
@@ -3770,15 +3771,15 @@ def _calendar(request: Request, view: str, start: str, month: str, mid: str | No
     else:
         view, lo, hi = "agenda", start_day, start_day + dt.timedelta(days=7 * weeks - 1)
     public = mid is None
-    items, note = calview.entries(archive.club, archive, mid, lo, hi, public=public)
+    items, _ = calview.entries(archive.club, archive, mid, lo, hi, public=public)
     by_day: dict[dt.date, list] = {}
     for e in items:
         for d in e.days(lo, hi):
             by_day.setdefault(d, []).append(e)
     kinds = {k: v for k, v in calview.kinds(archive.club).items() if not public or k in calview.public_kinds(archive.club)}
     repeats = {e["id"]: events.repeat_label(e["start"], e["repeat"]) for e in events.load() if e.get("repeat")}
-    return page(request, "calendar.html", view=view, lo=lo, hi=hi, first=first, today=today, by_day=by_day, note=note, public=public,
-                items=items, repeats=repeats, weekdays=[dt.date(2024, 1, 1 + (ws + i) % 7).strftime("%a") for i in range(7)],
+    return page(request, "calendar.html", view=view, lo=lo, hi=hi, first=first, today=today, by_day=by_day, note=CALENDAR_NOTES.get(request.query_params.get("note", ""), ""), public=public,
+                items=items, chat_cancel=webhooks.active("meeting_cancelled"), chat_move=webhooks.active("meeting_moved"), repeats=repeats, weekdays=[dt.date(2024, 1, 1 + (ws + i) % 7).strftime("%a") for i in range(7)],
                 kinds=kinds, base="/calendar/public" if public else "/calendar",
                 can_edit=not public and can_edit_calendar_now(request), can_moderate=not public and moderates(request),
                 prev_month=(first - dt.timedelta(days=1)).strftime("%Y-%m"), next_month=(first + dt.timedelta(days=32)).strftime("%Y-%m"),
@@ -3960,7 +3961,7 @@ def calendar_meeting(request: Request, what: str, id: str = Form(...), d: str = 
         raise HTTPException(404, "That event isn't on the calendar any more.")
     except ValueError as x:
         return RedirectResponse(f"/calendar?error={quote(str(x))}", status_code=303)
-    note = f"&note={quote(' '.join(notes))}" if notes else ""
+    note = f"&note={notes[0]}" if notes else ""  # a code from CALENDAR_NOTES
     return RedirectResponse(f"/calendar?start={dt.date.fromisoformat(d)}{note}", status_code=303)  # d is a real date: checked above
 
 

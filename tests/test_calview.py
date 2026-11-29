@@ -647,7 +647,11 @@ def test_cancel_and_reschedule_a_meeting_from_the_calendar(tmp_path, monkeypatch
     t.post("/calendar/meeting/restore", data=form_)
     assert events.load()[0]["changes"] == {}
     assert t.post("/calendar/meeting/cancel", data={"id": meet["id"], "d": "2026-11-20"}, follow_redirects=False).headers["location"].startswith("/calendar?error=")  # not a date of the series
-    assert "Cancel this meeting" in t.get("/calendar?start=2026-11-19").text
+    page = t.get("/calendar?start=2026-11-19").text
+    assert "Cancel this meeting" in page and "Cancel it and email members" in page and "Not on the public calendar" in page
+    assert "club&#39;s chat" not in page  # no webhooks set up
+    assert "Fix it on the Chow page" in t.get("/calendar?note=chow-busy").text  # a note is a code the app knows
+    assert "Free text" not in t.get("/calendar?note=Free+text").text  # anything else shows nothing
 
 
 def test_a_repeating_club_events_entry_can_be_ticked_as_a_club_meeting(tmp_path, monkeypatch):
