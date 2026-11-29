@@ -70,7 +70,7 @@ document.addEventListener("submit", (e) => {
     e.preventDefault(); e.stopImmediatePropagation(); document.getElementById("readonly").showModal(); }
 }, true);
 </script>{% endif %}
-{% if admin_until %}<div class="adminbar">Admin mode is on until {{ admin_until|clock }}: you can see and change what officers can.{% if update_available %} <a href="/admin/updates" class="updlink">Version {{ update_available }} is available</a>{% endif %}
+{% if admin_until %}<div class="adminbar">Admin mode is on until {{ 'you turn it off' if STAGE or PREVIEW else admin_until|clock }}: you can see and change what officers can.{% if update_available %} <a href="/admin/updates" class="updlink">Version {{ update_available }} is available</a>{% endif %}
 <form method="post" action="/admin/mode"><input type="hidden" name="on" value="0"><input type="hidden" name="next" value="{{ request.url.path }}"><button type="submit">Turn off</button></form></div>{% endif %}
 {% if update_available and not admin_until %}<div class="updbar">Version {{ update_available }} of the app is available. <a href="/admin/updates">Install it when you're ready</a> (you'll turn on admin mode first).</div>{% endif %}
 {% if STAGE %}<div class="preview stage"><b>STAGING</b> server: a test copy of the app{% if me %}, with prod's data from the last sync. Changes here never reach the live app, and email goes only to you{% endif %}{% if is_admin and admin_until %} (<a href="/admin/stage">sync</a> · <a href="/admin/email">email log</a>){% endif %}.</div>{% endif %}
