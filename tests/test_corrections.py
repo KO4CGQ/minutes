@@ -76,6 +76,14 @@ def test_who_may_correct(tmp_path):
     assert not may(draft, "roe", admin=True)                     # a draft is the console's
 
 
+def test_a_former_leader_may_no_longer_correct(tmp_path):
+    a = archive(tmp_path)
+    m = a.by_slug["2026-10-15"]
+    assert corrections.may_correct(a.club, m, "doe")
+    a.club.members["doe"].minutes_editor = False  # loses the lead permission, still named as the meeting's leader
+    assert not a.club.may("doe", "lead") and not corrections.may_correct(a.club, m, "doe")
+
+
 def edit(m: Meeting, **change) -> Meeting:
     new = Meeting(date=m.date, status=m.status, in_person=list(m.in_person), remote=list(m.remote),
                   guests=list(m.guests), visitors=m.visitors, sections={k: list(v) for k, v in m.sections.items()})
