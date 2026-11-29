@@ -544,3 +544,9 @@ def test_roster_skips_duplicate_malformed_and_callsign_ids(caplog):
     club = Club(FIX / "test-club.yaml", roster=rows)
     assert list(club.members) == ["jane"] and club.members["jane"].last == "Doe"
     assert "Roster row 2 skipped" in caplog.text and "Evil" not in caplog.text
+
+
+def test_adding_a_column_another_process_just_added_is_fine(a):
+    auth_mod._add_column(a.db, "passkeys", "aaguid text")  # already there: "duplicate column name", treated as done
+    with pytest.raises(auth_mod.sqlite3.OperationalError):
+        auth_mod._add_column(a.db, "no_such_table", "x text")
