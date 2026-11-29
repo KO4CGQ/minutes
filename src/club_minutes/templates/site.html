@@ -164,11 +164,11 @@
 <p class="hint">The leader console reminds the leader when a guest reaches that many visits, and the Guests page then offers to email them the application. An application is deleted, answers and all, that many days after its link ran out unused, after the sponsor said no, or after it was withdrawn; one the club turned down keeps only the name and email until the months are up, so they can't apply again sooner.</p></div>
 <div class="card sitesec"><h2>The vote</h2>
 <div class="fmtgrid">
-<label for="m-listed">Days a candidate is listed in the minutes before the vote</label><span><input id="m-listed" type="number" name="listed_days" min="0" max="365" value="{{ m.listed_days }}" required> days</span>{{ origin('membership.listed_days') }}
+<label for="m-listed">How long a candidate is listed in the minutes before the vote</label><span><input id="m-listed" type="number" name="listed_days" min="0" max="365" value="{{ m.listed_days }}" required> <select name="listed_by" aria-label="Counted in">{% for k, label in listed_by.items() %}<option value="{{ k }}"{{ ' selected' if m.listed_by == k }}>{{ label }}</option>{% endfor %}</select></span>{{ origin('membership.listed_by' if 'membership.listed_by' in set_here or 'membership.listed_by' in here_keys else 'membership.listed_days') }}
 <label for="m-vote">A vote</label><label class="check"><input id="m-vote" type="checkbox" name="vote" value="1"{{ ' checked' if m.vote }}> <span>Members vote on each candidate (unticked: the officers accept the application)</span></label>{{ origin('membership.vote') }}
 <label for="m-pass">What passes</label><select id="m-pass" name="vote_passes">{% for k, label in vote_passes.items() %}<option value="{{ k }}"{{ ' selected' if m.vote_passes == k }}>{{ label }}</option>{% endfor %}</select>{{ origin('membership.vote_passes') }}
 </div>
-<p class="hint">0 days: the vote is at the next meeting after they apply.</p></div>
+<p class="hint">Days count from the first meeting they're listed at; meetings, how many they're listed at before the one with the vote. 0: the vote is at the next meeting after they apply.</p></div>
 <div class="card sitesec"><h2>The invitation email {{ origin('membership.invite') }}</h2>
 <label class="sr" for="m-invite">The invitation email</label><textarea id="m-invite" name="invite" rows="8" maxlength="5000" required>{{ m.invite }}</textarea>
 <p class="hint">Plain text, sent when a guest is sent the application; the club's sign-off follows it.</p>{{ words(invite_words, 'invite', 'the invitation email') }}</div>
@@ -259,6 +259,12 @@
 {% set pub = club.info.get('public_calendars') or [] %}
 {% for k, label in public_cals.items() %}<label class="check"><input type="checkbox" name="public_{{ k }}" value="1"{{ ' checked' if k in pub }}> {{ label }}</label>{% endfor %}
 </div>
+<div class="card sitesec"><h2>Election days</h2>
+<div class="fmtgrid">
+<label for="f-ele">Election days</label><select id="f-ele" name="elections"><option value="">None</option>{% for code, about in regions.elections.items() %}<option value="{{ code }}"{{ ' selected' if club.calendar.get('elections') == code }}>{{ about }}</option>{% endfor %}</select>{{ origin('calendar.elections') }}
+</div>
+<p class="hint">On the Community calendar: the US general election (even years), or a state's own (primaries too). For a state that isn't listed, add its primaries as Community events.</p>
+</div>
 <div class="card sitesec"><h2>Holidays</h2>
 <div class="fmtgrid">
 <label for="f-hol">The country's</label><input id="f-hol" name="holidays" list="hol-regions" value="{{ regions.holidays.get(club.calendar.get('holidays') or '', '') }}" placeholder="None: type a country or state" autocomplete="off" spellcheck="false">{{ origin('calendar.holidays') }}
@@ -284,12 +290,6 @@
 </div>
 <p class="hint">Days the club keeps that aren't on the country's list, with or without a country above: a date (December 24) or a weekday (the last Friday of June). "Days after" moves it on: Black Friday is November, 4th Thursday, 1 day after. Remove takes one out when you save (Undo, before then, keeps it). All of them go on the Holidays calendar. A meeting night on a holiday still gets chow scheduled; an officer marks it No chow on the Chow page if the club skips it.</p>
 </div>
-<div class="card sitesec"><h2>Election days</h2>
-<div class="fmtgrid">
-<label for="f-ele">Election days</label><select id="f-ele" name="elections"><option value="">None</option>{% for code, about in regions.elections.items() %}<option value="{{ code }}"{{ ' selected' if club.calendar.get('elections') == code }}>{{ about }}</option>{% endfor %}</select>{{ origin('calendar.elections') }}
-</div>
-<p class="hint">On the Community calendar: the US general election (even years), or a state's own (primaries too). For a state that isn't listed, add its primaries as Community events.</p>
-</div>
 <p class="row"><button class="btn">Save</button> <button type="button" class="btn ghost" data-discard hidden>Discard changes</button></p>
 </form>
 {% if here_keys|select('in', ['club.public_calendars', 'calendar.holidays', 'calendar.extra_holidays', 'calendar.elections'])|list %}<form method="post" action="/admin/site/calendar" data-confirm="Go back to club.yaml's public calendars, holidays and election days?"><input type="hidden" name="back" value="1"><button class="btn small ghost">Back to club.yaml</button></form>{% endif %}
@@ -302,15 +302,21 @@
 <fieldset class="check-group"><legend class="small">Send when</legend>
 {% for k, name in wh_kind_names.items() %}<label class="check"><input type="checkbox" name="kind_{{ k }}" value="1"{{ ' checked' if k in wh_kinds }}> <span>{{ name }}</span></label>
 {% endfor %}</fieldset>
-<p class="hint">Nothing is sent without an address, a secret and at least one box ticked. Plain http works only for localhost.
-{% if wh_made %}The secret was made here {{ wh_made|listdate }}, and isn't shown again. If the service lost it, make a new one and give it that: the old one stops working.{% else %}<b>Not working yet:</b> there's no secret. Make one, then give it to the service.{% endif %}</p>
+<p class="hint">Nothing is sent without an address, a secret and at least one box ticked. Plain http works only for localhost.</p>
+{% if wh_made %}<dl class="evinfo">
+<dt>Secret made</dt><dd>{{ wh_made|tsfull }}{% if wh_made_by %} by {{ wh_made_by }}{% endif %}</dd>
+<dt>Last event sent</dt><dd>{% if wh_sent and wh_sent.at >= wh_made|int %}{{ wh_sent.kind }}, {{ wh_sent.at|tsfull }}{% else %}None yet with this secret{% endif %}</dd>
+</dl>
+<p class="hint">The secret isn't shown again. If the service lost it, make a new one and give it that: the old one stops working.</p>
+{% else %}<p class="hint"><b>Not working yet:</b> there's no secret. Make one, then give it to the service.</p>{% endif %}
 {% if wh_failure %}<p class="error" role="alert">The last event failed: {{ wh_failure.kind }}, {{ wh_failure.when }}, {{ wh_failure.error }}. This goes away after the next one is sent.</p>{% endif %}
 <p class="row"><button class="btn">Save</button>
 <button class="btn small{{ ' ghost' if wh_made }}" form="webhook-secret"{% if wh_made %} data-confirm="Make a new secret? The service stops accepting events until it has the new one."{% endif %}>{{ 'Make a new webhook secret' if wh_made else 'Make a webhook secret' }}</button>
-{% if wh_made and wh_url %}<button class="btn small ghost" form="webhook-test">Send a test event</button>{% endif %}</p>
+{% if wh_made and wh_url %}<button class="btn small ghost" form="webhook-test">Send a test event</button>{% endif %}
+{% if wh_made %}<button class="btn small ghost" form="webhook-secret-remove">Remove the secret</button>{% endif %}</p>
 </div>
 </form>
-<form id="webhook-secret" method="post" action="/admin/site/webhook-secret"></form><form id="webhook-test" method="post" action="/admin/site/webhook-test"></form>
+<form id="webhook-secret" method="post" action="/admin/site/webhook-secret"></form><form id="webhook-test" method="post" action="/admin/site/webhook-test"></form>{% if wh_made %}<form id="webhook-secret-remove" method="post" action="/admin/site/webhook-secret/remove" data-confirm="Remove the secret? No events are sent until you make a new one, and any waiting to be sent are dropped."></form>{% endif %}
 {% elif tab == 'bylaws' %}
 <p class="muted">What the app cites from the club's bylaws, and the certificate (bond) members buy, if the club has one. Each change is in the admin log; changes here win over club.yaml on the server.</p>
 <form method="post" action="/admin/site/bylaws" class="profile sitewide">

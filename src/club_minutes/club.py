@@ -280,11 +280,12 @@ INVITE_WORDS = {"guest": "the guest's name", "first_name": "the guest's first na
                 "next_meeting": "the next club meeting, e.g. Thursday, December 3 at 7:30 PM (empty if none)",
                 "visits": "how many times they have visited", "bylaws": "a link to the club's bylaws, which they can read without signing in", **FEE_WORDS}
 WELCOME_WORDS = {"guest": INVITE_WORDS["guest"], "first_name": INVITE_WORDS["first_name"], **STATEMENT_WORDS}  # the form's welcome text: only its guest sees it
-MEMBERSHIP_DEFAULTS = {"link_days": 30, "listed_days": 0, "vote": True, "vote_passes": "unanimous", "reapply_months": 24,
+MEMBERSHIP_DEFAULTS = {"link_days": 30, "listed_days": 0, "listed_by": "days", "vote": True, "vote_passes": "unanimous", "reapply_months": 24,
                        "keep_days": 90, "statement": DEFAULT_STATEMENT, "questions": [], "welcome": "", "fields": FIELD_DEFAULTS,
                        "hints": DEFAULT_HINTS, "accept": DEFAULT_ACCEPT,
                        "invite": DEFAULT_INVITE, "sponsor_confirms": DEFAULT_SPONSOR, "club_lines": []}
 FIELD_MODES = {"required": "Required", "optional": "Optional", "hidden": "Not asked"}  # name, email and the signature are always required
+LISTED_BY = {"days": "days", "meetings": "meetings"}
 VOTE_PASSES = {"unanimous": "Unanimous", "two_thirds": "Two thirds", "majority": "A majority"}
 QUESTION_TYPES = {"yesno": "Yes or no", "one": "Pick one", "several": "Pick several", "short": "Short text", "long": "Long text", "grid": "Grid of ticks"}
 _MEMBERSHIP_RANGES = {"link_days": (1, 365), "listed_days": (0, 365), "reapply_months": (0, 120), "keep_days": (1, 3650)}
@@ -381,6 +382,8 @@ def _membership(raw, classes: list[str] | None = None) -> dict:
     for k, (lo, hi) in _MEMBERSHIP_RANGES.items():
         if isinstance(out[k], bool) or not isinstance(out[k], int) or not lo <= out[k] <= hi:
             raise ValueError(f"club.yaml membership: {k}: {out[k]!r} isn't a whole number from {lo} to {hi}")
+    if out["listed_by"] not in LISTED_BY:
+        raise ValueError("club.yaml membership: listed_by is days or meetings")
     if not isinstance(out["vote"], bool) or out["vote_passes"] not in VOTE_PASSES:
         raise ValueError("club.yaml membership: vote is true or false, vote_passes one of " + ", ".join(VOTE_PASSES))
     if not isinstance(out["statement"], str) or len(out["statement"]) > 5000:

@@ -93,6 +93,7 @@ from .club import (
     FIELD_MODES,
     HINT_FIELDS,
     INVITE_WORDS,
+    LISTED_BY,
     MEMBERSHIP_DEFAULTS,
     PERMISSIONS,
     PREVIEW,
@@ -1429,7 +1430,8 @@ def _admin(mid: str) -> str:
 
 
 def _admin_on(request: Request, mid: str, how: str) -> None:
-    until = authn.set_admin(_session_token(request), ADMIN_MINUTES)
+    # a test server (stage, a preview): on until turned off or signed out, so testing isn't cut off every hour
+    until = authn.set_admin(_session_token(request), authn.session_days * 1440 if test_server() else ADMIN_MINUTES)
     _admin_log(request, on=True, until=until, confirmed_by=how)
     _log.info("admin mode on for %s (confirmed by %s)", one_line(mid), one_line(how))
 
@@ -2084,6 +2086,7 @@ def home(request: Request, error: str = "", mid: str = Depends(me)):
     return page(request, "home.html", dues=treasurer.standing(club, ts, mid) if treasurer.members_see(ts := treasurer.load()) else None, certificate_note=treasurer.certificate_note(club), money=treasurer.money, next_meeting=nights[0] if nights else None, chow_next=next((x for d, x in upcoming if nights and d == nights[0].isoformat()), None),  # that night's chow only (Jim, 2026-11-22)
                 my_chow=next(((d, x) for d, x in upcoming if x.get("member") == mid and x.get("status") != "none"), None),
                 swaps=[r for r in s["swaps"] if r["status"] == "pending" and r["with"] == mid],
+                sponsoring=applications.to_answer(applications.load()["items"], mid),
                 items=sorted(items, key=lambda x: x["due"] or "9999"), latest=latest, coming=coming, undated=undated,
                 today=today, no_nights=can_lead_now(request) and not meetings.has_nights(club), teams=next((ln for ln in club.links if (ln.get("icon") or link_icon(ln.get("url", ""))) == "video"), None),  # Teams, Zoom, Meet…
                 fmt=lambda d: show_date(d, "day"), error=error)
@@ -3034,7 +3037,7 @@ def site_page(request: Request, tab: str = "look", error: str = "", note: str = 
     fmts = {k: v for k, v in DATES.items() if k in ("list", "document", "short", "long")}
     sample = dt.date.today()  # the examples and the live preview show today
     return page(request, "site.html", tab=tab, error=error, note=note,
-                question_types=QUESTION_TYPES, vote_passes=VOTE_PASSES, field_modes=FIELD_MODES, default_accept=DEFAULT_ACCEPT, default_sponsor=DEFAULT_SPONSOR, detail_labels=DETAIL_LABELS,
+                question_types=QUESTION_TYPES, vote_passes=VOTE_PASSES, listed_by=LISTED_BY, field_modes=FIELD_MODES, default_accept=DEFAULT_ACCEPT, default_sponsor=DEFAULT_SPONSOR, detail_labels=DETAIL_LABELS,
                 q_details=question_details(club.membership["fields"], club.license_classes if club.ham else None), invite_words=INVITE_WORDS, statement_words=STATEMENT_WORDS, welcome_words=WELCOME_WORDS, may_money=is_treasurer(request), word_builtin=treasurer.fee_words(sample.isoformat(), builtin=True), word_values=dict.fromkeys(FEE_WORDS) | applications.club_words(club) | treasurer.fee_words(sample.isoformat()), membership_here=any(k == "club.invite_after_visits" or k.startswith("membership.") for k in [f"{sec}.{k}" for sec, keys in club.site_settings.items() for k in keys]),
                 presets=DATE_PRESETS, fmts=fmts, preset=next((k for k, (_, v) in DATE_PRESETS.items() if v == fmts), "custom"),
                 dates_here="date_formats" in club.site_settings.get("club", {}), sample=sample,
@@ -3046,7 +3049,7 @@ def site_page(request: Request, tab: str = "look", error: str = "", note: str = 
                 here_keys=[f"{sec}.{k}" for sec, keys in club.site_settings.items() for k in keys], zones=events.ZONES,
                 pictures=SITE_PICTURES, source=branding.source, plugin_rows=plugins.rows(club),
                 wh_url=webhooks._settings().get("url", ""), wh_kinds=webhooks._settings().get("kinds") or [], wh_kind_names=webhooks.KINDS,
-                wh_made=(m := webhooks.secret_made()) and dt.date.fromtimestamp(m), wh_failure=webhooks.failure(),
+                wh_made=webhooks.secret_made(), wh_made_by=_secret_maker(club) if tab == "connections" else None, wh_sent=webhooks.last_sent(), wh_failure=webhooks.failure(),
                 backings=branding.BACKINGS, backing_choice=branding._settings().get("backing", "auto"), backing_auto=branding.auto_backing(),
                 default_name=f"{archive.club.label} Minutes", upload_mb=limits.upload_mb(),
                 colours=(c := branding.colours()), colours_own=bool(branding._settings().get("theme")),
@@ -3180,15 +3183,30 @@ async def site_webhooks(request: Request):
 
 @app.post("/admin/site/webhook-secret", response_class=HTMLResponse)
 def site_webhook_secret(request: Request):
-    """Make a new signing secret for event webhooks and show it once. Needs a fresh confirmation, like making an admin."""
+    """Make a new signing secret for event webhooks and show it once. Admin mode is enough: the secret only signs events
+    to the club's own service, whose address an admin can change anyway."""
     _site_admin(request)
-    if redirect := fresh_confirm(request, "/admin/site/connections?note=" + quote("Confirmed. Make the secret now.")):
-        return redirect
     value = webhooks.new_secret()
     _admin_log(request, webhook_secret="made a new one")
     r = page(request, "webhook_secret.html", value=value)
     r.headers["Cache-Control"] = "no-store"  # shown once: never kept by the browser
     return r
+
+
+@app.post("/admin/site/webhook-secret/remove")
+def site_webhook_secret_remove(request: Request):
+    _site_admin(request)
+    webhooks.remove_secret()
+    _admin_log(request, webhook_secret="removed")
+    return RedirectResponse("/admin/site/connections?note=" + quote("Webhook secret removed: no events are sent."), status_code=303)
+
+
+def _secret_maker(club) -> str | None:
+    """Who made the webhook secret, from the admin log (shortcut: gone once the log drops it after 90 days; then not shown)."""
+    p = DATA / "admin-log.jsonl"
+    lines = p.read_text().splitlines() if p.exists() else []
+    e = next((json.loads(x) for x in reversed(lines) if '"webhook_secret": "made a new one"' in x), None)
+    return club.name(e["member"]) if e and e.get("member") in club.members else None
 
 
 @app.post("/admin/site/webhook-test")
@@ -3300,12 +3318,15 @@ def _membership_form(form, club) -> dict:
     """The Membership tab's settings as typed (ValueError says what's wrong): for Save, and for Preview the form."""
     v = {}
     for k, label, lo, hi in (("invite_after_visits", "Visits before a guest may apply", 1, 50), ("link_days", "Days the application link works", 1, 365),
-                             ("listed_days", "Days a candidate is listed", 0, 365), ("reapply_months", "Months before applying again", 0, 120),
+                             ("listed_days", "How long a candidate is listed", 0, 365), ("reapply_months", "Months before applying again", 0, 120),
                              ("keep_days", "Days an application is kept", 1, 3650)):
         n = num(form.get(k))
         if n is None or not lo <= n <= hi:
             raise ValueError(f"{label}: a whole number from {lo} to {hi}.")
         v[k] = n
+    v["listed_by"] = form.get("listed_by") or ""
+    if v["listed_by"] not in LISTED_BY:
+        raise ValueError("How long a candidate is listed: days or meetings.")
     v["vote"] = bool(form.get("vote"))
     v["vote_passes"] = form.get("vote_passes") or ""
     if v["vote_passes"] not in VOTE_PASSES:
