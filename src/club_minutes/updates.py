@@ -81,8 +81,9 @@ def set_source(value: str) -> None:
 
 def running_commit() -> str:
     """The commit this install is at ("" if it can't tell)."""
-    try:
-        return subprocess.run(["git", "-C", str(Path(__file__).resolve().parents[2]), "rev-parse", "HEAD"],
+    here = str(Path(__file__).resolve().parents[2])
+    try:  # root owns the code, the app runs as its own user: git reads someone else's folder only when told it's safe
+        return subprocess.run(["git", "-c", f"safe.directory={here}", "-C", here, "rev-parse", "HEAD"],
                               capture_output=True, text=True, timeout=10, check=True).stdout.strip()
     except Exception:  # noqa: BLE001
         return ""
