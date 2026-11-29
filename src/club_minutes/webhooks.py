@@ -208,11 +208,16 @@ def _send(url: str, key: str, due: list[dict]) -> None:
             _failure(e["kind"], err)
 
 
+def active(kind: str) -> bool:
+    """True if events of this kind would be sent: a receiver set up, a secret made, the kind ticked."""
+    s = _settings()
+    return kind in (s.get("kinds") or []) and valid_url(s.get("url") or "") and bool(secret())
+
+
 def fire(kind: str, data: dict) -> None:
     """Queue an event if the admin set up webhooks and ticked this kind, and send it in the background. Never raises."""
     try:
-        s = _settings()
-        if kind not in (s.get("kinds") or []) or not valid_url(s.get("url") or "") or not secret():
+        if not active(kind):
             return
         with _locked("webhook-queue.lock"):
             _save(_load() + [{**_event(kind, data), "tries": 0, "next": 0}])

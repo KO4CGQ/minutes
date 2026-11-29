@@ -505,7 +505,7 @@ def _carry(club: Club, src: dt.date, dst: dt.date, by: str, url: str, notes: lis
         if not (club.has("chow") and x.get("status") == "scheduled" and a != b):
             return
         if (s["nights"].get(b) or {}).get("member"):
-            notes.append(f"Chow was already set for {_day(b)}, so {_day(a)}'s chow stays where it was. Fix it on the Chow page.")
+            notes.append("chow-busy")  # web.CALENDAR_NOTES has the words
             return
         del s["nights"][a]
         s["nights"][b] = x

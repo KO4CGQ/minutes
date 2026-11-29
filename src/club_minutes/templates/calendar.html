@@ -1,7 +1,7 @@
 {% extends "base.html" %}{% from "_icons.html" import icon, emoji %}{% block title %}{{ club.label ~ ' events' if public else 'Calendar' }}{% endblock %}{% block body %}
 <div class="headrow"><h1>{{ club.info.name ~ ' events' if public else 'Calendar' }}</h1>{% if can_edit %}<p class="row"><a class="btn small" href="/calendar/edit">+ Add an event</a><a class="btn small ghost" href="/calendar/import">Import .ics</a></p>{% endif %}</div>
-{% if error %}<p class="msg err">{{ error }}</p>{% endif %}
-{% if request.query_params.get('note') %}<p class="msg ok" role="status">{{ request.query_params.get('note') }}</p>{% endif %}
+{% if error %}<p class="msg err" role="alert">{{ error }}</p>{% endif %}
+{% if note %}<p class="msg ok" role="status">{{ note }}</p>{% endif %}
 <nav class="tabs" aria-label="View">{% for v, label in (('agenda', 'Agenda'), ('month', 'Month')) %}<a href="{{ base }}?view={{ v }}{% if v == 'month' %}&month={{ first.strftime('%Y-%m') }}{% endif %}" class="{{ 'on' if view == v }}"{% if view == v %} aria-current="page"{% endif %}>{{ label }}</a>{% endfor %}</nav>
 <p class="callegend">{% for k, label in kinds.items() %}<button type="button" class="calkind" data-kind="{{ k }}" aria-pressed="true" title="Show or hide {{ label }}"><i class="dot k-{{ k }}"></i>{{ label }}</button>{% endfor %}<span class="muted small">tap to show or hide</span></p>
 
@@ -52,12 +52,14 @@
 {% if can_edit and can_lead and e.meeting and e.id and e.occ %}
 {% if e.change %}<form method="post" action="/calendar/meeting/restore" class="row"><input type="hidden" name="id" value="{{ e.id }}"><input type="hidden" name="d" value="{{ e.occ }}"><button class="btn small ghost">Put the meeting back as planned</button></form>{% endif %}
 {% if e.change != 'cancelled' %}<details class="edit"><summary>Cancel this meeting</summary><form method="post" action="/calendar/meeting/cancel"><input type="hidden" name="id" value="{{ e.id }}"><input type="hidden" name="d" value="{{ e.occ }}">
-  <label>Reason (optional) <input name="reason" maxlength="200"></label>
-  <button class="btn small" data-confirm="Cancel this meeting? Members get an email.">Cancel this meeting</button></form></details>{% endif %}
+  <label>Reason (optional) <input name="reason" maxlength="200" aria-describedby="rc{{ items.index(e) }}"></label>
+  <p class="hint" id="rc{{ items.index(e) }}">Every member sees it: in the email, on the calendar{% if chat_cancel %} and in the club's chat{% endif %}. Not on the public calendar.</p>
+  <button class="btn small" data-confirm="Send the cancellation email?">Cancel it and email members</button></form></details>{% endif %}
 <details class="edit"><summary>Reschedule</summary><form method="post" action="/calendar/meeting/move"><input type="hidden" name="id" value="{{ e.id }}"><input type="hidden" name="d" value="{{ e.occ }}">
   <div class="pairgrid"><label>New date <input type="date" name="date" required></label><label>Time <input type="time" name="time" value="{{ e.starts.strftime('%H:%M') if e.starts and not e.change == 'cancelled' else '' }}"></label></div>
-  <label>Reason (optional) <input name="reason" maxlength="200"></label>
-  <button class="btn small" data-confirm="Reschedule this meeting? Members get an email.">Reschedule</button></form></details>
+  <label>Reason (optional) <input name="reason" maxlength="200" aria-describedby="rm{{ items.index(e) }}"></label>
+  <p class="hint" id="rm{{ items.index(e) }}">Every member sees it in the email{% if chat_move %} and in the club's chat{% endif %}. The calendar doesn't show it.</p>
+  <button class="btn small" data-confirm="Send the new date by email?">Move it and email members</button></form></details>
 {% endif %}
 </template>{% endfor %}
 <dialog id="calmodal" aria-labelledby="calmodal-title"><form method="dialog"><button class="calclose" aria-label="Close">{{ emoji('✖️', 'x') }}</button></form><div class="body"></div></dialog>

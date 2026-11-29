@@ -458,7 +458,7 @@ def test_chow_goes_with_a_move_and_back_with_the_put_back_and_members_are_told(e
     assert chow.load()["nights"][nxt.isoformat()]["member"] == "bob" and to.isoformat() not in chow.load()["nights"]
     assert any("back on" in m for m in mail) and not notes
     meetings.move(club, e["id"], nxt.isoformat(), last.isoformat(), "", "", "sec", "", notes)  # Cal has that night
-    assert chow.load()["nights"][nxt.isoformat()]["member"] == "bob" and "Chow page" in notes[0]
+    assert chow.load()["nights"][nxt.isoformat()]["member"] == "bob" and notes == ["chow-busy"]
     mail.clear()
     meetings.restore(club, e["id"], nxt.isoformat(), "sec")
     assert any("back on" in m for m in mail)
