@@ -705,7 +705,7 @@ def test_the_pdfs_credit_shows_until_the_club_supports_the_app(env):
     club, *_ = env
     reader = pypdf.PdfReader(io.BytesIO(pdf := pdfmod.application(club, applications.sample(club, club.membership))))
     links = [a.get_object()["/A"]["/URI"] for p in reader.pages for a in p.get("/Annots", []) if "/A" in a.get_object()]
-    assert all("Made with Club Minutes" in p.extract_text() for p in reader.pages) and links.count(pdfmod.PROJECT_URL) >= len(reader.pages)
+    assert all("Made with Club Minutes\nby KO4CGQ" in p.extract_text() for p in reader.pages) and links.count(pdfmod.PROJECT_URL) >= len(reader.pages)
     if out := os.environ.get("APPLICATION_PDF"):  # to look at it
         Path(out).write_bytes(pdf)
     club.save_site_settings({("club", "supports_app"): True})
