@@ -111,6 +111,81 @@ def test_every_growing_log_is_trimmed_by_the_daily_job():
     assert not set(NOT_TRIMMED) & trimmed, "trimmed after all: drop it from NOT_TRIMMED"
 
 
+# What backup.py does with each name the app writes under the data folder. A new name fails the test until it's listed.
+BACKED_UP = {
+    "admin-log.jsonl": "who did what as admin", "api-log.jsonl": "API calls", "plugin-calls.jsonl": "add-on calls",
+    "calendar-log.jsonl": "calendar edits", "chow-log.jsonl": "chow changes", "treasurer-log.jsonl": "treasurer changes",
+    "profile-changes.jsonl": "roster changes", "email-log.jsonl": "the Email log", "preview-outbox.jsonl": "a preview's emails",
+    "auth.sqlite": "sign-ins: copied with SQLite's backup API",
+    "admins.json": "settings", "admins-suspended.json": "settings", "applications.json": "membership applications",
+    "ask-about.json": "members' settings", "branding.json": "the club's look", "business.json": "business items",
+    "calendar-feeds.json": "feed links", "chow.json": "the chow list", "email-prefs.json": "members' email choices",
+    "events.json": "club calendars", "limits.json": "upload limit", "links.json": "the club's links",
+    "preview-sheet.json": "a preview's sheet", "purge-hold.json": "the leavers' hold", "recovery.json": "admin recovery state",
+    "reminders-sent.json": "reminders already sent", "removed.json": "the leavers' clocks", "roles.json": "roles",
+    "roster-sheet.json": "the sheet itself", "roster.json": "the roster cache", "settings.json": "members' settings",
+    "site-settings.json": "club-wide settings", "treasurer.json": "the money records", "update-settings.json": "update times",
+    "update-status.json": "the updater's last result (a restored one only shows an old status)",
+    "stage-sync-status.json": "when stage last synced", "backup-status.json": "when the last backup ran",
+    "webhook-sent.json": "the last event sent", "webhook-secret": "the webhooks' signing secret: needed after a restore",
+    "bylaws.md": "the club's bylaws", "pdf-credit-from": "the first day the PDF credit was added",
+    "data-version": "which shape the files are in: a restore must bring it", "events-meeting-added": "a marker",
+    "upgrade-started": "a marker only there during an upgrade; without before-upgrade/ a restored one is ignored",
+    "stage-sync-request": "a stage-only marker", "stage-sync-paused": "a stage-only marker",
+    "jitsi-secret": "1.2's file, deleted by an upgrade step", "meet-rooms.json": "1.2's file, deleted by an upgrade step",
+    ".undo-new": "folders only there during an undo", ".undo-old": "folders only there during an undo",
+    "avatars": "pictures", "branding": "the club's logos", "pictures": "pictures", "plugins": "add-ons' own data",
+    "meetings": "the minutes",
+}
+LEFT_OUT = {
+    "backup-settings.json": "holds the S3 secret: re-enter it after a restore",
+    "update-request.json": "a restore must not start an update", "update-running.json": "a restore must not leave an update running",
+    "update-check.json": "a cache of GitHub", "update-check-next.json": "a cache of GitHub",
+    "webhook-queue.json": "a restore must never replay events already sent",
+    "webhook-failure.json": "a restore must never replay events already sent",
+    "backups": "the backups themselves", "before-upgrade": "a copy of the data taken before an upgrade",
+}
+# Names in the source that aren't files at the top of the data folder.
+NOT_IN_DATA = {"console.json", "emailed.json", "simple_icons.json", "google-service-account.json", "meet.json"}
+FOLDERS = {"avatars", "branding", "pictures", "plugins", "meetings", "backups", "before-upgrade", ".undo-new", ".undo-old"}
+
+
+def _data_file_names() -> set[str]:
+    pats = [r'\b[Dd][Aa][Tt][Aa] / "([\w.-]+)"', r'\b_(?:read|write|path)\("([\w.-]+)"', r'"([\w-]+\.(?:jsonl?|sqlite))"',
+            r'^(?:STARTED|COPY|SETTINGS|[A-Z_]*LOG) = "([\w.-]+)"', r'DATA / \("([\w.-]+)" if', r'"(webhook-secret)"']
+    found = {m for p in SRC for pat in pats for m in re.findall(pat, p.read_text(), re.MULTILINE)}
+    return {n for n in found if not n.endswith((".lock", ".tmp"))} - NOT_IN_DATA  # those endings are skipped by backup.py
+
+
+def test_every_data_file_is_backed_up_or_left_out_on_purpose(tmp_path):
+    """backup.py copies the whole data folder except what it skips: every name the app writes there is in BACKED_UP or
+    LEFT_OUT, and each is really copied or skipped as listed."""
+    import sqlite3
+    import tarfile
+
+    from club_minutes import backup
+    new = _data_file_names() - set(BACKED_UP) - set(LEFT_OUT)
+    assert not new, f"{sorted(new)}: decide whether backup.py should copy them, and list each in BACKED_UP or LEFT_OUT with a reason"
+    assert not set(BACKED_UP) & set(LEFT_OUT)
+    data = tmp_path / "data"
+    data.mkdir()
+    for n in [*BACKED_UP, *LEFT_OUT]:
+        if n in FOLDERS:
+            (data / n).mkdir()
+            (data / n / "x").write_text("x")
+        elif n.endswith(".sqlite"):
+            sqlite3.connect(data / n).close()
+        else:
+            (data / n).write_text("x")
+    out = tmp_path / "b.tar.gz"
+    with open(out, "wb") as f:
+        backup.archive_to(f, data)
+    with tarfile.open(out) as t:
+        top = {name.split("/")[0] for name in t.getnames()}
+    assert {n for n in BACKED_UP if n not in top} == set(), "listed BACKED_UP but backup.py skips it"
+    assert top & set(LEFT_OUT) == set(), "listed LEFT_OUT but backup.py copies it"
+
+
 def test_every_sql_insert_names_its_columns():
     """`insert into t values (...)` breaks when a new release adds a column to t: name the columns."""
     bad = [p.name for p in SRC if re.search(r"insert\s+(?:or\s+\w+\s+)?into\s+\w+\s+values", p.read_text(), re.IGNORECASE)]
