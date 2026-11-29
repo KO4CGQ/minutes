@@ -3193,6 +3193,8 @@ async def site_webhooks(request: Request):
     url, kinds = (form.get("webhook_url") or "").strip(), [k for k in webhooks.KINDS if form.get(f"kind_{k}")]
     if url and not webhooks.valid_url(url):
         return RedirectResponse("/admin/site/connections?error=" + quote("Event webhooks: the address must start with https:// (http:// only for localhost)."), status_code=303)
+    if url != webhooks._settings().get("url", "") and (again := fresh_confirm(request, "/admin/site/connections")):
+        return again  # a new address gets every event: confirm it's really them first, then they save again
     archive.club.save_site_settings({("webhooks", "url"): url, ("webhooks", "kinds"): kinds})
     _admin_log(request, site_webhooks=f"{urlsplit(url).hostname or 'no address'}: {', '.join(kinds) or 'none'}")
     return RedirectResponse("/admin/site/connections?note=" + quote("Saved."), status_code=303)
@@ -3200,9 +3202,11 @@ async def site_webhooks(request: Request):
 
 @app.post("/admin/site/webhook-secret", response_class=HTMLResponse)
 def site_webhook_secret(request: Request):
-    """Make a new signing secret for event webhooks and show it once. Admin mode is enough: the secret only signs events
-    to the club's own service, whose address an admin can change anyway."""
+    """Make a new signing secret for event webhooks and show it once. Needs a fresh confirmation, like a changed address:
+    whoever holds the secret can sign events the service will believe."""
     _site_admin(request)
+    if again := fresh_confirm(request, "/admin/site/connections"):
+        return again
     value = webhooks.new_secret()
     _admin_log(request, webhook_secret="made a new one")
     r = page(request, "webhook_secret.html", value=value)
