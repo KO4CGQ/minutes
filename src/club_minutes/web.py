@@ -2137,14 +2137,16 @@ def _original_hidden(request: Request, m) -> bool:
 
 
 @app.get("/meetings/{slug}", response_class=HTMLResponse)
-def view(request: Request, slug: str, v: str = "", sent: str = ""):
+def view(request: Request, slug: str, v: str = "", sent: str = "", check: str = ""):
     current, m = get_meeting(slug), _version(request, slug, v)
     has_original = (bool(m.source) and (archive.root / slug / "original.pdf").exists()  # only minutes imported from before the app
                     and not _original_hidden(request, current))
-    return page(request, "meeting.html", m=m, current=current, has_original=has_original,
+    can_correct = corrections.may_correct(archive.club, current, request.state.member, admin_mode(request))
+    to_check = business.from_meeting(business.load(), current.slug) if check and can_correct else []
+    return page(request, "meeting.html", m=m, current=current, has_original=has_original, to_check=to_check,
                 emailed=console.email_status(archive, slug), unsent=console.unsent(archive, slug), sent_note=SENT_NOTES.get(sent),
                 notice=console.email_status(archive, slug, f"emailed.v{current.version}.json") if current.version > 1 else None,
-                can_correct=corrections.may_correct(archive.club, current, request.state.member, admin_mode(request)),
+                can_correct=can_correct,
                 prev_hidden=m.version > 1 and corrections.hidden_version(current, m.version - 1) and not _may_see_hidden(request, current))
 
 
@@ -2218,7 +2220,7 @@ async def correct_save(request: Request, background: BackgroundTasks, slug: str)
     if notice:
         background.add_task(corrections.email_notice, archive, slug, what, lambda: render_pdf(archive.by_slug[slug]),
                             f"{base_url(request)}/meetings/{slug}")
-    return RedirectResponse(f"/meetings/{m.slug}", status_code=303)
+    return RedirectResponse(f"/meetings/{m.slug}" + ("?check=business" if private else ""), status_code=303)
 
 
 @app.post("/meetings/{slug}/reviewed")
