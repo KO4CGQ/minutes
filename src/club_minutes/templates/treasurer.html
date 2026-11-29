@@ -122,18 +122,18 @@
 <div class="card sitesec"><h2>Amounts</h2>
   <p class="hint">The club's amounts{{ cite('dues') }}. When they change, add the new amount with the date it takes effect: earlier weeks keep the old one{% if cert() %}, and the {{ cert().short }}'s price is the one in effect when a member joined{% endif %}.</p>
   <table class="list"><thead><tr><th>What</th><th>From</th><th class="n">Amount</th>{% if edit %}<th></th>{% endif %}</tr></thead><tbody>
-  {% for k, label in rates.items() %}{% for x in cfg.rates[k] %}<tr><td>{{ label }}</td><td>{{ fmt(x['from']) if x['from'] > '2000-01-01' else 'always' }}</td><td class="n">{{ dues_text(x) if k == 'dues' else money(x.cents) }}{% if k not in saved_rates %}<br><span class="muted small">built-in, not saved</span>{% endif %}</td>
+  {% for k, label in rates.items() %}{% for x in cfg.rates[k] %}<tr{% if edit %} data-kind="{{ k }}"{% if k == 'dues' %} data-period="{{ x.period }}"{% endif %} title="Pick it in the form below"{% endif %}><td>{{ label }}</td><td>{{ fmt(x['from']) if x['from'] > '2000-01-01' else 'always' }}</td><td class="n">{{ dues_text(x) if k == 'dues' else money(x.cents) }}{% if k not in saved_rates %}<br><span class="muted small">built-in, not saved</span>{% endif %}</td>
     {% if edit %}<td>{% if k not in saved_rates %}<form method="post" action="/treasurer/settings/rate" class="inline"><input type="hidden" name="kind" value="{{ k }}"><input type="hidden" name="start" value="{{ x['from'] }}"><input type="hidden" name="amount" value="{{ '%.2f'|format(x.cents / 100) }}"><input type="hidden" name="period" value="{{ x.period or 'week' }}"><button class="linkbtn" aria-label="Save the {{ label|lower }} as is">Save it as is</button></form>{% elif cfg.rates[k]|length > 1 %}<form method="post" action="/treasurer/settings/rate" class="inline" data-confirm="Remove the {{ label|lower }} amount of {{ money(x.cents) }} from {{ fmt(x['from']) if x['from'] > '2000-01-01' else 'always' }}?"><input type="hidden" name="kind" value="{{ k }}"><input type="hidden" name="start" value="{{ x['from'] }}"><input type="hidden" name="remove" value="1"><button class="linkbtn" aria-label="Remove the {{ label|lower }} amount from {{ fmt(x['from']) }}">Remove</button></form>{% endif %}</td>{% endif %}</tr>{% endfor %}{% endfor %}
   </tbody></table>
-  {% if edit %}<form method="post" action="/treasurer/settings/rate" class="modern"><div class="formrow">
+  {% if edit %}<form method="post" action="/treasurer/settings/rate" class="modern rateform"><div class="formrow">
     <label>What<select name="kind">{% for k, label in rates.items() %}<option value="{{ k }}">{{ label }}</option>{% endfor %}</select></label>
     <label>Takes effect<input type="date" name="start" required></label>
     <label>Amount<input name="amount" inputmode="decimal" required placeholder="4.00"></label>
     <label>Dues period<select name="period"><option value="week">week</option><option value="month">month</option><option value="year">year</option></select></label>
-    <label>Yearly dues are due in<select name="due_month"><option value="0">month…</option>{% for n in range(1, 13) %}<option value="{{ n }}">{{ ['January','February','March','April','May','June','July','August','September','October','November','December'][n - 1] }}</option>{% endfor %}</select></label>
+    <label>Due each year in<select name="due_month"><option value="0">month…</option>{% for n in range(1, 13) %}<option value="{{ n }}">{{ ['January','February','March','April','May','June','July','August','September','October','November','December'][n - 1] }}</option>{% endfor %}</select></label>
     <label>Day<input type="number" name="due_day" min="1" max="31" placeholder="1"></label>
     <button class="btn small">Add the change</button></div>
-    <p class="hint">The week, month and day are for dues only (a week's dues fall due on each meeting night, a month's on the 1st, a year's on the day picked) and are ignored for the other amounts.</p></form>{% endif %}
+    <p class="hint">Dues fall due on each meeting night when they're by the week, on the 1st when by the month, and on the day picked when by the year.</p></form>{% endif %}
 </div>
 
 <div class="card sitesec"><h2>Accounts</h2>
@@ -170,4 +170,12 @@
 <datalist id="no-certificate-names">{% for x in standings if not x.certificate %}<option value="{{ club.name(x.member) }}"></option>{% endfor %}</datalist>
 <datalist id="roster-names">{% for m in members %}<option value="{{ m.name }}">{{ m.callsign if club.ham and m.callsign }}</option>{% endfor %}</datalist>
 <script src="/static/combo.js?v={{ ASSETS }}"></script>
+{% if edit %}<script nonce="{{ csp_nonce }}">/* Amounts: a click on a row picks that amount (and a dues row's period) in the form under the table */
+document.querySelectorAll("tr[data-kind]").forEach((tr) => tr.addEventListener("click", (e) => {
+  const f = document.querySelector("form.rateform");
+  if (!f || e.target.closest("form, button, a")) return;
+  f.kind.value = tr.dataset.kind;
+  if (tr.dataset.period) f.period.value = tr.dataset.period;
+  f.kind.focus();
+}));</script>{% endif %}
 {% endblock %}
