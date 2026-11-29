@@ -760,7 +760,7 @@ def test_the_public_routes_are_a_fixed_list(app):
 def test_a_sign_in_link_request_answers_and_counts_the_same_for_a_stranger_and_a_member(app, tmp_path):
     """Same redirect, and the same effect on bans, so neither the reply nor getting banned tells whether an address is on the roster."""
     seen = set()
-    for address, ip in (("amy@example.org", "8.8.8.8"), ("stranger@example.org", "1.1.1.1")):
+    for address, ip in (("amy@example.org", "198.51.100.8"), ("stranger@example.org", "198.51.100.11")):
         c = TestClient(web.app, client=(ip, 5000))
         replies = {(r.status_code, r.headers["location"], r.text) for r in
                    (c.post("/login/email", data={"email": address}, follow_redirects=False) for _ in range(BAN_AFTER + 3))}

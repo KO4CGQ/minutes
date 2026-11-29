@@ -206,6 +206,7 @@ def test_recorded_by_shows_only_when_someone_else_led(tmp_path, monkeypatch):
 
 
 def test_the_recorder_starts_present_in_person_or_online(tmp_path):
+    # public resolvers' addresses here: this checks internet-only behaviour, and every address reserved for examples counts as not on the internet
     from club_minutes.web import lan
     a = archive_with_prev(tmp_path)
     m = console.start(a, dt.date(2026, 11, 12), "doe", recorder="kim")
