@@ -226,3 +226,26 @@ def test_the_kept_copy_goes_a_week_after_a_good_update(tmp_path, steps):
     assert not upgrade.forget_copy(tmp_path)  # an upgrade under way keeps it
     (tmp_path / upgrade.STARTED).unlink()
     assert upgrade.forget_copy(tmp_path) and not copy.exists()
+
+
+def test_step_8_rerun_after_a_crash_keeps_what_the_plugin_file_has(tmp_path, monkeypatch):
+    cfg = tmp_path / "club.yaml"
+    cfg.write_text("jitsi: {domain: old.example.org}\n")
+    monkeypatch.setenv("CLUB_MINUTES_CONFIG", str(cfg))
+    data = tmp_path / "data"
+    data.mkdir()
+    (data / "site-settings.json").write_text(json.dumps({"jitsi": {"domain": "meet.example.org"}}))
+    upgrade._v8(data)
+    # the crash state: the Site file saved without jitsi, but the old files not yet removed
+    (data / "site-settings.json").write_text("{}")
+    (data / "jitsi-secret").write_text("old-secret\n")
+    (data / "meet-rooms.json").write_text('{"room:y": {"by": "m2", "at": 2}}')
+    upgrade._v8(data)
+    plugin = json.loads((data / "plugins" / "meet.json").read_text())
+    assert plugin["domain"] == "meet.example.org"
+
+
+def test_step_7_keeps_the_events_files_other_keys(tmp_path):
+    (tmp_path / "events.json").write_text(json.dumps({"events": [], "extra": 1}))
+    upgrade._v7(tmp_path)
+    assert json.loads((tmp_path / "events.json").read_text()) == {"events": [], "extra": 1}

@@ -7,6 +7,7 @@ from __future__ import annotations
 import contextvars
 import json
 import logging
+import os
 import re
 import tempfile
 import threading
@@ -42,6 +43,16 @@ CALLS_LOG = "plugin-calls.jsonl"  # one line per api.send; trimmed with the othe
 
 def _entry_points():
     return entry_points(group=GROUP)
+
+
+def drop_stale_temp_files() -> int:
+    """The daily job: temp files a crash left between Storage's write and replace (they may hold a secret), over an hour old."""
+    n = 0
+    for f in (clubmod.DATA / "plugins").glob("*.tmp"):
+        if f.stat().st_mtime < time.time() - 3600:
+            f.unlink(missing_ok=True)
+            n += 1
+    return n
 
 
 class Storage:
@@ -189,10 +200,15 @@ class Api:
             status = r.status_code
             return r
         finally:
-            with (clubmod.DATA / CALLS_LOG).open("a") as f:
-                f.write(json.dumps({"at": int(time.time()), "plugin": self._p.name, "method": method.upper(),
-                                    "host": u.hostname.lower(), "path": "/" + u.path.split("/")[1], "status": status}) + "\n")
-            (clubmod.DATA / CALLS_LOG).chmod(0o600)
+            from .auth import (
+                _log_locked,  # the daily trim holds this lock: no line lost while it rewrites
+            )
+            line = json.dumps({"at": int(time.time()), "plugin": self._p.name, "method": method.upper(),
+                               "host": u.hostname.lower(), "path": "/" + u.path.split("/")[1], "status": status}) + "\n"
+            with _log_locked():
+                fd = os.open(clubmod.DATA / CALLS_LOG, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)  # 0600 from the start
+                with os.fdopen(fd, "a") as f:
+                    f.write(line)
 
     def fresh(self, request, next: str):
         """Before a sensitive change: None if the admin confirmed it's them (passkey or emailed link) in the last few

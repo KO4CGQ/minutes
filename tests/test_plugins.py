@@ -350,3 +350,31 @@ def test_a_torn_opened_file_counts_as_now(tmp_path):
     f = tmp_path / "2026-11-10" / "opened"
     f.write_text("")
     assert abs(console.open_meeting(arch)["opened"] - time.time()) < 5 and f.read_text().isdigit()
+
+
+def test_the_calls_log_is_private_from_the_start_and_trimmed_to_a_cap(env, monkeypatch):
+    import json
+    import time
+
+    from club_minutes import auth
+    monkeypatch.setattr(plugins.httpx, "request", lambda m, u, **kw: types.SimpleNamespace(status_code=204))
+    plugins.LOADED["hello"].api.send("POST", "https://api.example.org/x")
+    log = clubmod.DATA / plugins.CALLS_LOG
+    assert log.stat().st_mode & 0o777 == 0o600
+    monkeypatch.setattr(auth, "LOG_MAX_LINES", 3)
+    monkeypatch.setattr(auth, "DATA", clubmod.DATA)
+    log.write_text("".join(json.dumps({"at": int(time.time()), "n": i}) + "\n" for i in range(5)))
+    auth.prune_old_lines(plugins.CALLS_LOG)
+    assert [json.loads(x)["n"] for x in log.read_text().splitlines()] == [2, 3, 4]  # the newest kept
+
+
+def test_old_leftover_temp_files_are_deleted(env):
+    import os
+    import time
+    d = clubmod.DATA / "plugins"
+    d.mkdir(exist_ok=True)
+    old, new = d / "a.tmp", d / "b.tmp"
+    old.write_text("secret")
+    new.write_text("x")
+    os.utime(old, (time.time() - 7200,) * 2)
+    assert plugins.drop_stale_temp_files() == 1 and not old.exists() and new.exists()

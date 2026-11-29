@@ -562,6 +562,7 @@ def _preview_outbox(recipients, subject, body, attachments, only_to, reply_to) -
 EMAIL_LOG_KEEP = 1000  # entries kept in email-log.jsonl
 EMAIL_LOG_DAYS = 90  # and none older
 LOG_DAYS = 90  # admin-log.jsonl and api-log.jsonl
+LOG_MAX_LINES = 20000  # about 2 MB at ~100 bytes a line: a busy add-on can't fill the disk inside the 90 days
 
 
 def hide_tokens(text: str) -> str:
@@ -638,14 +639,15 @@ def prune_email_log() -> None:
 
 
 def prune_old_lines(name: str) -> None:
-    """Drop lines older than LOG_DAYS from a log that only grows (admin-log.jsonl, api-log.jsonl), in the daily job."""
+    """Drop lines older than LOG_DAYS, and all but the newest LOG_MAX_LINES, from a log that only grows (admin-log.jsonl,
+    api-log.jsonl, plugin-calls.jsonl), in the daily job. Under the log lock, which the add-on call log's appends also take."""
     p = DATA / name
-    if not p.exists():
-        return
-    lines, cutoff = p.read_text().splitlines(), time.time() - LOG_DAYS * 86400
-    if any(_logged_at(line) < cutoff for line in lines):
-        # shortcut: an append during this rewrite could be lost; rare in a daily job, lock like the email log if it matters
-        _rewrite_email_log(p, [line for line in lines if _logged_at(line) >= cutoff])
+    with _log_locked():
+        if not p.exists():
+            return
+        lines, cutoff = p.read_text().splitlines(), time.time() - LOG_DAYS * 86400
+        if len(lines) > LOG_MAX_LINES or any(_logged_at(line) < cutoff for line in lines):
+            _rewrite_email_log(p, [line for line in lines if _logged_at(line) >= cutoff][-LOG_MAX_LINES:])
 
 
 def forget_email_log(addresses: set[str]) -> None:

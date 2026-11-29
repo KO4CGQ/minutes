@@ -136,7 +136,7 @@ def test_a_big_night_holds_the_clocks_until_an_admin_confirms(env):
     prefs.purge_removed(load(cache), DAY0 + dt.timedelta(days=2))  # still held, not counted as new again
     assert prefs.purge_hold() == ["n0cccc", "n0dddd"]
     assert prefs.confirm_hold(DAY0 + dt.timedelta(days=5)) == 2 and prefs.purge_hold() == []
-    assert json.loads((tmp / "removed.json").read_text())["n0cccc"] == {"date": "2026-11-06"}  # from the confirmation
+    assert json.loads((tmp / "removed.json").read_text())["n0cccc"] == {"date": "2026-11-06", "confirmed": True}  # from the confirmation
 
 
 def test_the_roster_coming_back_drops_the_hold(env):

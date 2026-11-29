@@ -188,3 +188,31 @@ def test_a_roster_missing_most_members_purges_nothing(tmp_path, monkeypatch):
         prefs.save(m, {"minutes": "link"})
     assert prefs.purge_removed(lambda: Club(FIX / "test-club.yaml", roster=[{"id": "n0aaaa", "first": "Amy", "last": "A"}]))[0] == 0
     assert prefs.get("n0bbbb")["minutes"] == "link"
+
+
+def _big_club(inactive):
+    rows = [{"id": f"m{i:03d}", "first": "Jane", "last": f"D{i}", "email": f"j{i}@example.org",
+             "status": "Inactive" if i in inactive else "Active"} for i in range(80)]
+    return lambda: Club(FIX / "test-club.yaml", roster=rows)
+
+
+def test_a_damaged_leaver_file_skips_the_pass_and_is_left_alone(tmp_path, monkeypatch, caplog):
+    from club_minutes import auth
+    monkeypatch.setattr(auth, "DATA", tmp_path)
+    prefs.save("n0gone", {"minutes": "link"})
+    (prefs.DATA / "removed.json").write_text("{torn")
+    assert prefs.purge_removed(club) == (0, 0)
+    assert (prefs.DATA / "removed.json").read_text() == "{torn" and prefs.get("n0gone")["minutes"] == "link"
+    assert "Restore it from a backup" in caplog.text
+
+
+def test_leavers_over_a_week_trip_the_hold_not_just_one_night(tmp_path, monkeypatch):
+    from club_minutes import auth
+    monkeypatch.setattr(auth, "DATA", tmp_path)
+    day = dt.date(2026, 3, 1)
+    for n in range(2):
+        prefs.purge_removed(_big_club(set(range(15 * (n + 1)))), day + dt.timedelta(days=n))
+    assert len(prefs._read("removed.json")) == 15 and len(prefs.purge_hold()) == 15  # night 2: 30 of 80 is over a quarter
+    prefs.confirm_hold(day + dt.timedelta(days=1))  # the admin confirms the held ones
+    prefs.purge_removed(_big_club(set(range(31))), day + dt.timedelta(days=2))  # one more leaver the next night
+    assert prefs.purge_hold() == [] and len(prefs._read("removed.json")) == 31  # not held again for the confirmed batch
