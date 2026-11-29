@@ -186,6 +186,47 @@ def test_every_data_file_is_backed_up_or_left_out_on_purpose(tmp_path):
     assert top & set(LEFT_OUT) == set(), "listed LEFT_OUT but backup.py copies it"
 
 
+# A fixed temp-file name (two writers would share it) is fine only under a lock that holds across processes (the website
+# and the daily jobs): (file, function) -> that lock. Everything else uses atomic.write (a unique name), or a pid/random name.
+FIXED_TMP_UNDER_LOCK = {
+    ("applications.py", "edit"): "applications.lock (flock, held around the read and this write)",
+    ("calview.py", "_feeds"): "calendar-feeds.lock (flock, held around the read and this write)",
+    ("upgrade.py", "_roles_file"): "upgrade.lock (flock held by run() across all the steps)",
+    ("upgrade.py", "_v5"): "upgrade.lock (flock held by run() across all the steps)",
+    ("upgrade.py", "_save"): "upgrade.lock (flock held by run() across all the steps)",
+    ("upgrade.py", "_set"): "upgrade.lock (flock held by run() and undo())",
+}
+
+
+def test_a_fixed_temp_file_name_is_only_used_under_a_lock():
+    """`x.with_suffix(".tmp")` and the like name one temp file for every writer: a second writer truncates the first's
+    half-written file, which the first then renames into place. Use atomic.write, or list the (file, function) with its lock."""
+    bad, seen = [], set()
+    for p in SRC:
+        fn = ""
+        for i, line in enumerate(p.read_text().splitlines(), 1):
+            if m := re.match(r"\s*(?:async )?def (\w+)", line):
+                fn = m.group(1)
+            code = line.split("#")[0]
+            if re.search(r'\.tmp["\')]|with_suffix\(', code) and "tmp" in code and "=" in code and not re.search(
+                    r"getpid|token_hex|get_ident|NamedTemporaryFile|mkstemp|SKIP_SUFFIXES|glob|\.stem", code):
+                seen.add((p.name, fn))
+                if (p.name, fn) not in FIXED_TMP_UNDER_LOCK:
+                    bad.append(f"{p.name}:{i} {fn}")
+    assert not bad, f"{bad}: write with atomic.write(), or list (file, function) in FIXED_TMP_UNDER_LOCK with its cross-process lock"
+    assert set(FIXED_TMP_UNDER_LOCK) <= seen, f"{set(FIXED_TMP_UNDER_LOCK) - seen}: no longer a fixed temp name, drop it from the list"
+
+
+def test_atomic_write_keeps_its_mode_and_leaves_no_temp_file(tmp_path):
+    from club_minutes import atomic
+    (tmp_path / "w").mkdir()
+    p = tmp_path / "w" / "x.json"
+    atomic.write(p, "one", 0o600)
+    atomic.write(p, "two", 0o600)
+    assert p.read_text() == "two" and (p.stat().st_mode & 0o777) == 0o600
+    assert [f.name for f in p.parent.iterdir()] == ["x.json"]
+
+
 def test_every_sql_insert_names_its_columns():
     """`insert into t values (...)` breaks when a new release adds a column to t: name the columns."""
     bad = [p.name for p in SRC if re.search(r"insert\s+(?:or\s+\w+\s+)?into\s+\w+\s+values", p.read_text(), re.IGNORECASE)]

@@ -19,7 +19,7 @@ import logging
 import secrets
 import time
 
-from . import auth, branding
+from . import atomic, auth, branding
 from .club import DATA, Club, show_date
 
 log = logging.getLogger(__name__)
@@ -73,10 +73,7 @@ def _save(r: dict | None) -> None:
     if r is None:
         p.unlink(missing_ok=True)
         return
-    tmp = p.with_suffix(".tmp")
-    tmp.write_text(json.dumps(r, indent=1))
-    tmp.chmod(0o600)
-    tmp.replace(p)
+    atomic.write(p, json.dumps(r, indent=1), 0o600)
 
 
 def officers(club: Club) -> list[str]:

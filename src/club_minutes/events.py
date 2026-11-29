@@ -26,6 +26,7 @@ import time
 from contextlib import contextmanager
 from zoneinfo import ZoneInfo, available_timezones
 
+from . import atomic
 from .club import DATA, show_date
 
 CALS = {"events": "Club events", "planning": "Planning", "community": "Community"}
@@ -57,9 +58,7 @@ def load() -> list[dict]:
 
 
 def save(evs: list[dict]) -> None:
-    tmp = _path().with_suffix(".tmp")
-    tmp.write_text(json.dumps({"events": evs}, indent=1))
-    tmp.replace(_path())
+    atomic.write(_path(), json.dumps({"events": evs}, indent=1))
 
 
 def ensure_meeting(club) -> None:

@@ -22,7 +22,7 @@ import threading
 import time
 from pathlib import Path
 
-from . import auth, branding, meetings, regions
+from . import atomic, auth, branding, meetings, regions
 from .club import DATA, WEEKDAYS, Club, show_date  # noqa: F401  (WEEKDAYS: others import it from here)
 
 log = logging.getLogger("club_minutes.chow")
@@ -45,10 +45,7 @@ def load() -> dict:
 def save(s: dict) -> None:
     p = _path()
     p.parent.mkdir(parents=True, exist_ok=True)
-    tmp = p.with_suffix(".tmp")
-    tmp.write_text(json.dumps(s, indent=1, sort_keys=True))
-    os.chmod(tmp, 0o600)
-    tmp.replace(p)
+    atomic.write(p, json.dumps(s, indent=1, sort_keys=True), 0o600)
 
 
 def history(limit: int = 500) -> list[dict]:

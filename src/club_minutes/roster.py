@@ -18,6 +18,7 @@ import json
 import re
 from pathlib import Path
 
+from . import atomic
 from .club import DATA, PREVIEW, roster_locked
 from .club import ROSTER_CACHE as CACHE
 
@@ -77,10 +78,7 @@ class Sheet:
     def save(self, tabs: dict) -> None:
         """Atomic, and readable only by the app: this file is the only copy of the roster."""
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = self.path.with_suffix(".tmp")
-        tmp.write_text(json.dumps(tabs))
-        tmp.chmod(0o600)
-        tmp.replace(self.path)
+        atomic.write(self.path, json.dumps(tabs), 0o600)
 
     def read(self, tab: str | None = None) -> list[list[str]]:
         return [[str(x) for x in row] for row in self._tabs().get(tab or self.tab, [])]
@@ -228,10 +226,7 @@ def sync() -> list[dict]:
     except Exception as e:  # the log is optional  # noqa: BLE001
         print(f"Membership Log not read: {e}")
     CACHE.parent.mkdir(parents=True, exist_ok=True)
-    tmp = CACHE.with_suffix(".tmp")
-    tmp.write_text(json.dumps(members, indent=1))
-    tmp.chmod(0o600)
-    tmp.replace(CACHE)
+    atomic.write(CACHE, json.dumps(members, indent=1), 0o600)
     return members
 
 

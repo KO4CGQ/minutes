@@ -22,8 +22,8 @@ from urllib.parse import urlsplit
 
 import httpx
 
+from . import atomic, events, meetings
 from . import club as clubmod
-from . import events, meetings
 
 log = logging.getLogger("club_minutes")
 KINDS = {"meeting_started": "Meeting started", "meeting_cancelled": "Meeting cancelled", "meeting_moved": "Meeting moved",
@@ -107,10 +107,7 @@ def _load() -> list[dict]:
 
 def _save(q: list[dict]) -> None:
     p = clubmod.DATA / "webhook-queue.json"
-    tmp = p.with_suffix(".tmp")
-    tmp.write_text(json.dumps(q))
-    tmp.chmod(0o600)
-    tmp.replace(p)
+    atomic.write(p, json.dumps(q), 0o600)
 
 
 def _failure(kind: str | None = None, error: str | None = None) -> None:

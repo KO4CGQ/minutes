@@ -20,7 +20,7 @@ import time
 from importlib.metadata import version as installed_version
 from pathlib import Path
 
-from . import branding
+from . import atomic, branding
 from .club import DATA, PREVIEW, STAGE
 
 log = logging.getLogger("club_minutes.updates")
@@ -232,9 +232,7 @@ def request(by: str, target: str, notes_confirmed: bool) -> None:
     if rel and rel.get("deploy_notes") and not notes_confirmed:
         raise ValueError("This release needs the steps under Deploy notes first. Tick the box once they're done.")
     p = DATA / "update-request.json"
-    tmp = p.with_suffix(".tmp")
-    tmp.write_text(json.dumps({"at": int(time.time()), "by": by, "from": running(), "to": target}))
-    tmp.replace(p)  # the path unit fires on the file appearing
+    atomic.write(p, json.dumps({"at": int(time.time()), "by": by, "from": running(), "to": target}))  # the path unit fires on the file appearing
 
 
 # ---------------- automatic updates (club-minutes-autoupdate.timer: hourly; runs at the hour set on the Updates page) ----------------

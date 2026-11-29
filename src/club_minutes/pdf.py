@@ -9,7 +9,7 @@ from pathlib import Path
 import jinja2
 from markupsafe import Markup, escape
 
-from . import branding, corrections, pictures, richtext, snapshot, theme
+from . import atomic, branding, corrections, pictures, richtext, snapshot, theme
 from .club import DATA, DATES, show_date
 
 HERE = Path(__file__).parent
@@ -59,8 +59,7 @@ def credit_from() -> str:
         return p.read_text().strip()
     except FileNotFoundError:
         p.parent.mkdir(parents=True, exist_ok=True)
-        (tmp := p.with_suffix(".tmp")).write_text(today := dt.date.today().isoformat())
-        tmp.replace(p)
+        atomic.write(p, today := dt.date.today().isoformat())
         return today
 
 
