@@ -32,7 +32,7 @@ import time
 from contextlib import contextmanager
 from pathlib import Path
 
-from . import chow, meetings
+from . import atomic, chow, meetings
 from .club import DATA, Club, show_date
 
 PAYMENTS = ("dues", "initiation", "chow", "certificate")
@@ -245,10 +245,7 @@ def load() -> dict:
 def save(s: dict) -> None:
     p = _path()
     p.parent.mkdir(parents=True, exist_ok=True)
-    tmp = p.with_suffix(".tmp")
-    tmp.write_text(json.dumps(s, indent=1, sort_keys=True))
-    os.chmod(tmp, 0o600)
-    tmp.replace(p)
+    atomic.write(p, json.dumps(s, indent=1, sort_keys=True), 0o600)
 
 
 def _log(action: str, by: str, **details) -> None:

@@ -13,7 +13,7 @@ import json
 import time
 from pathlib import Path
 
-from . import limits
+from . import atomic, limits
 from .club import DATA
 
 HERE = Path(__file__).parent
@@ -44,9 +44,7 @@ def name(club) -> str:
 def set_name(text: str, by: str) -> None:
     text = " ".join((text or "").split())[:60]
     s = _settings() | {"name": text, "by": by, "at": int(time.time())}
-    tmp = DATA / "branding.json.tmp"
-    tmp.write_text(json.dumps(s))
-    tmp.replace(DATA / "branding.json")
+    atomic.write(DATA / "branding.json", json.dumps(s))
 
 
 def colours() -> dict:
@@ -63,17 +61,13 @@ def set_colours(main: str, bar: str | None, by: str) -> None:
         raise ValueError("Pick colours with the colour boxes (they're #rrggbb).")
     s = _settings()
     s["theme"] = {"main": theme.valid(main), "bar": theme.valid(bar), "by": by, "at": int(time.time())}
-    tmp = DATA / "branding.json.tmp"
-    tmp.write_text(json.dumps(s))
-    tmp.replace(DATA / "branding.json")
+    atomic.write(DATA / "branding.json", json.dumps(s))
 
 
 def reset_colours() -> None:
     s = _settings()
     s.pop("theme", None)
-    tmp = DATA / "branding.json.tmp"
-    tmp.write_text(json.dumps(s))
-    tmp.replace(DATA / "branding.json")
+    atomic.write(DATA / "branding.json", json.dumps(s))
 
 
 def path(kind: str) -> Path:
@@ -133,9 +127,7 @@ def _pick(p: Path) -> str:
 def set_backing(value: str) -> None:
     s = _settings()
     s["backing"] = value if value in BACKINGS else "auto"
-    tmp = DATA / "branding.json.tmp"
-    tmp.write_text(json.dumps(s))
-    tmp.replace(DATA / "branding.json")
+    atomic.write(DATA / "branding.json", json.dumps(s))
     _icons_from_logo()  # a tab icon made from the logo gets the same "behind it"
 
 
@@ -149,9 +141,7 @@ def keep_logo() -> str:
     kid = hashlib.sha256(data).hexdigest()[:16]
     if not (p := kept_logo(kid)).exists():
         p.parent.mkdir(exist_ok=True)
-        tmp = p.with_suffix(".tmp")
-        tmp.write_bytes(data)
-        tmp.replace(p)
+        atomic.write(p, data)
     return kid
 
 
@@ -228,17 +218,13 @@ def _write(kind: str, img) -> None:
     d.mkdir(parents=True, exist_ok=True)
     buf = io.BytesIO()
     img.save(buf, "PNG", optimize=True)  # a fresh file: nothing from the original but the pixels
-    tmp = d / (FILES[kind] + ".tmp")
-    tmp.write_bytes(buf.getvalue())
-    tmp.replace(d / FILES[kind])
+    atomic.write(d / FILES[kind], buf.getvalue())
 
 
 def _set_own(kind: str, own: bool) -> None:
     s = _settings()
     s["own"] = {**s.get("own", {}), kind: own}
-    tmp = DATA / "branding.json.tmp"
-    tmp.write_text(json.dumps(s))
-    tmp.replace(DATA / "branding.json")
+    atomic.write(DATA / "branding.json", json.dumps(s))
 
 
 def save(kind: str, data: bytes) -> None:

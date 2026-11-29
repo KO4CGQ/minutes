@@ -839,6 +839,43 @@ def test_access_log_hides_tokens():
         assert web._hide_tokens(r) and r.getMessage() == f'10.0.0.1:5 - "GET {shown} HTTP/1.1" 200', path
 
 
+# Path parameters that carry a secret (the access log must hide them), and every other one with why it doesn't.
+SECRET_PATH_PARAMS = {"token"}  # a calendar feed's address, an application link
+SECRET_QUERY_PARAMS = {"t", "token", "key", "secret", "feed"}  # a sign-in or confirm link's token
+PLAIN_PATH_PARAMS = {
+    "kid": "a logo's content hash", "name": "a file name (picture, avatar, backup, help image)", "sid": "a suggestion's id",
+    "iid": "a business item's id", "pid": "a picture's or passkey's id", "cid": "a comment's, change's or request's id",
+    "nid": "a note's id", "status": "a note's new status", "tab": "a page's tab", "eid": "an entry's id", "rid": "a request's id",
+    "who": "a member's id", "slug": "a meeting's date", "guide": "a help guide's name", "aid": "an application's id (not its link's token)",
+    "kind": "which site picture", "what": "which meeting kind",
+}
+
+
+def test_access_log_hides_every_secret_in_a_route():
+    """Every route with a secret in its path or query shows it as … in the access log; a new path parameter must be
+    named a secret (and then hidden) or listed with why it isn't."""
+    import logging
+    secret, seen, undecided = "S3cr3t-Val_ue9", set(), set()
+    for route in web.app.routes:
+        path = getattr(route, "path", "")
+        params = set(re.findall(r"{(\w+)(?::\w+)?}", path))
+        qparams = {q.name for q in route.dependant.query_params} if hasattr(route, "dependant") else set()
+        undecided |= params - SECRET_PATH_PARAMS - set(PLAIN_PATH_PARAMS)
+        samples = []
+        if params & SECRET_PATH_PARAMS:
+            samples.append(re.sub(r"{(\w+)(?::\w+)?}", lambda m: secret if m[1] in SECRET_PATH_PARAMS else "x", path))
+        for q in qparams & SECRET_QUERY_PARAMS:
+            plain = re.sub(r"{(\w+)(?::\w+)?}", "x", path)
+            samples += [f"{plain}?{q}={secret}", f"{plain}?next=%2Fx&{q}={secret}"]
+        for sample in samples:
+            seen.add(path)
+            r = logging.LogRecord("uvicorn.access", 20, "", 0, '%s - "%s %s HTTP/%s" %d', ("203.0.113.5:5", "GET", sample, "1.1", 200), None)
+            assert web._hide_tokens(r)
+            assert secret not in r.getMessage(), f"{sample} reaches the access log whole: extend web._SECRET_IN_PATH"
+    assert not undecided, f"{sorted(undecided)}: a new path parameter: is it a secret (SECRET_PATH_PARAMS) or plain (PLAIN_PATH_PARAMS, with why)?"
+    assert {"/calendar/feed/{token}.ics", "/apply/{token}", "/login/link", "/email/confirm"} <= seen, seen
+
+
 def test_no_admin_page_answers_a_browser_with_json_without_admin_mode(tmp_path, monkeypatch):
     """A form POST opened in a new tab without admin mode gets the app's error page, with a way to turn admin mode on."""
     club = Club(FIX / "test-club.yaml", roster=PEOPLE)

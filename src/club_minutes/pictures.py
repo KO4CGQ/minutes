@@ -19,7 +19,7 @@ import shutil
 import threading
 import time
 
-from . import limits
+from . import atomic, limits
 from .club import DATA, inside
 
 MAX_EACH = 4  # pictures on one report, item or comment
@@ -180,10 +180,7 @@ def _save(data: bytes) -> str:
         out = io.BytesIO()
         copy.save(out, "JPEG", quality=85, optimize=True)  # a new file: no EXIF, no location
         p = path(pid, small)
-        tmp = p.with_suffix(".tmp")
-        tmp.write_bytes(out.getvalue())
-        tmp.chmod(0o600)
-        tmp.replace(p)
+        atomic.write(p, out.getvalue(), 0o600)
     return pid
 
 

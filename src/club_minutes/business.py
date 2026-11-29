@@ -17,12 +17,11 @@ import contextlib
 import datetime as dt
 import fcntl
 import json
-import os
 import re
 import secrets
 import time
 
-from . import branding
+from . import atomic, branding
 from .club import DATA, Club, show_date
 from .richtext import plain, render
 
@@ -51,10 +50,7 @@ def load() -> dict:
 def save(s: dict) -> None:
     p = _path()
     p.parent.mkdir(parents=True, exist_ok=True)
-    tmp = p.with_suffix(".tmp")
-    tmp.write_text(json.dumps(s, indent=1))
-    os.chmod(tmp, 0o600)
-    tmp.replace(p)
+    atomic.write(p, json.dumps(s, indent=1), 0o600)
 
 
 @contextlib.contextmanager

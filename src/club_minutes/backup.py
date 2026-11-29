@@ -30,7 +30,7 @@ import tempfile
 import time
 from pathlib import Path
 
-from . import branding
+from . import atomic, branding
 from .club import DATA, ROOT, Club
 
 KEY_FILE = Path(os.environ.get("CLUB_MINUTES_GOOGLE_KEY", ROOT / "private" / "google-service-account.json"))  # Drive backups only
@@ -361,10 +361,7 @@ def save_settings(form: dict) -> dict:
         raise BackupError("Paste the Google Drive folder's link or ID.")
     s = {"s3": s3, "drive": drive, "schedule": schedule, "keep_local": _int(form.get("keep_local"), 1, 60, KEEP_LOCAL)}
     p = DATA / SETTINGS
-    tmp = p.with_suffix(".tmp")
-    tmp.write_text(json.dumps(s, indent=1))
-    os.chmod(tmp, 0o600)
-    tmp.replace(p)
+    atomic.write(p, json.dumps(s, indent=1), 0o600)
     return s
 
 
@@ -532,7 +529,7 @@ def run(club: Club, url: str = "") -> dict:
     if not st["ok"]:
         _tell_admins(club, st, url)
     p = DATA / "backup-status.json"
-    p.write_text(json.dumps(st))
+    atomic.write(p, json.dumps(st))
     return st
 
 

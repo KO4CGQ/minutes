@@ -22,8 +22,8 @@ from urllib.parse import urlsplit
 
 import httpx
 
+from . import atomic, events, meetings
 from . import club as clubmod
-from . import events, meetings
 
 log = logging.getLogger("club_minutes")
 KINDS = {"meeting_started": "Meeting started", "meeting_cancelled": "Meeting cancelled", "meeting_moved": "Meeting moved",
@@ -107,18 +107,14 @@ def _load() -> list[dict]:
 
 def _save(q: list[dict]) -> None:
     p = clubmod.DATA / "webhook-queue.json"
-    tmp = p.with_suffix(".tmp")
-    tmp.write_text(json.dumps(q))
-    tmp.chmod(0o600)
-    tmp.replace(p)
+    atomic.write(p, json.dumps(q), 0o600)
 
 
 def _failure(kind: str | None = None, error: str | None = None) -> None:
     """Remember the last failure (shown on the card), or clear it."""
     p = clubmod.DATA / "webhook-failure.json"
     if error:
-        p.write_text(json.dumps({"at": int(time.time()), "kind": kind, "error": error}))
-        p.chmod(0o600)
+        atomic.write(p, json.dumps({"at": int(time.time()), "kind": kind, "error": error}), 0o600)
     else:
         p.unlink(missing_ok=True)
 
@@ -126,8 +122,7 @@ def _failure(kind: str | None = None, error: str | None = None) -> None:
 def _sent(kind: str) -> None:
     """Remember the last event the service took (shown on the card)."""
     p = clubmod.DATA / "webhook-sent.json"
-    p.write_text(json.dumps({"at": int(time.time()), "kind": kind}))
-    p.chmod(0o600)
+    atomic.write(p, json.dumps({"at": int(time.time()), "kind": kind}), 0o600)
 
 
 def last_sent() -> dict | None:

@@ -339,9 +339,10 @@ async def require_login(request: Request, call_next):
             if not request.state.acting_as:
                 return HTMLResponse("You're viewing the app as another member, which is read-only. "
                                     "Stop viewing as them (banner at the top) to make changes.", status_code=403)
-            _admin_log(request, acted_as=request.state.viewing_as, did=f"{request.method} {path}"[:200])
+            shown = _SECRET_IN_PATH.sub(lambda m: (m[1] or m[2]) + "…", path)  # an application link's token stays out of the logs
+            _admin_log(request, acted_as=request.state.viewing_as, did=f"{request.method} {shown}"[:200])
             _log.info("%s acting as %s: %s %s", one_line(real), one_line(request.state.viewing_as), request.method,
-                      one_line(path))
+                      one_line(shown))
     if plugin and real and plugins.is_admin_path(plugin, path):  # a plugin's settings: admin mode only
         if not request.state.admin_until:
             if not archive.club.is_admin(real):

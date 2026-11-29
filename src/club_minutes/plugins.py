@@ -21,6 +21,7 @@ import httpx
 from jinja2 import ChoiceLoader, FileSystemLoader, PrefixLoader
 from starlette.routing import compile_path
 
+from . import atomic
 from . import club as clubmod
 from .meeting import one_line
 
@@ -351,9 +352,7 @@ def _check() -> int:
         print(f"Plugin {n} has no release for this version yet ({why}), so it was turned off. Tick it on again on Site → Features once it has one.")
         site.setdefault("plugins", {})[n] = False
     if bad:
-        tmp = p.with_suffix(".tmp")
-        tmp.write_text(json.dumps(site, indent=1))
-        tmp.replace(p)
+        atomic.write(p, json.dumps(site, indent=1))
     return 0
 
 
