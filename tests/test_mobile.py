@@ -239,6 +239,7 @@ def test_every_page_fits_a_phone(tmp_path, monkeypatch, engine):
         dim = {}
         for path in seen:
             dark.goto("http://testserver" + path)
+            dark.add_style_tag(content="*, *::before, *::after { transition: none !important; }")  # the colours as they settle, not mid-fade (a button's .15s background)
             if low := dark.evaluate(LOW_CONTRAST):
                 dim[path] = low[:4]
             if dark.evaluate("getComputedStyle(document.body).backgroundColor.match(/[\\d.]+/g).slice(0, 3).some((v) => +v > 80)"):
