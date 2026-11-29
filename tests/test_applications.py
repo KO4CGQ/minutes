@@ -127,6 +127,12 @@ def test_the_form_is_checked_and_each_kind_of_question_is_stored(env):
     assert not any(m["files"] for m in sent) and "/guests" in by["jane@example.org"]["body"]  # no PDF by email: it stays in the app
     from club_minutes import pdf
     assert pdf.application(club, a).startswith(b"%PDF")
+    said = a["accepted"]  # the sentence as worded that day: a later rewording leaves it, and the PDF shows it
+    assert said == clubmod.DEFAULT_ACCEPT
+    club.membership["accept"] = "I agree to something else."
+    assert applications.find(token)["accepted"] == said
+    text = " ".join("".join(p.extract_text() for p in pypdf.PdfReader(io.BytesIO(pdf.application(club, a))).pages).split())
+    assert "Agreed to: " + said in text and "something else" not in text
 
 
 def test_fields_hidden_are_ignored_required_are_enforced_and_bad_settings_refused(env):
@@ -501,7 +507,7 @@ def test_a_paper_application_follows_the_online_path(env):
     assert a["state"] == "candidate" and a["sponsor"]["answer"] == "yes" and "On paper" in as_("n0aaaa").get("/guests").text
     from club_minutes import pdf
     text = "".join(p.extract_text() for p in pypdf.PdfReader(io.BytesIO(pdf.application(club, a))).pages)
-    assert "Handed in on paper; recorded by Jane Doe" in text and "signed the paper form (as recorded by Jane Doe)" in text and "Signed electronically" not in text
+    assert "Handed in on paper; recorded by Jane Doe" in text and "signed the paper form (as recorded by Jane Doe)" in text and "Signed electronically" not in text and "Agreed to" not in text
     assert applications.prefill(a)["address"] == "" and applications.prefill(a)["first"] == "Pat"  # typed in from the paper at Add a member
     send_link(as_, sent)  # a candidate: no new link
     assert "applied%20already" in as_("n0aaaa").post("/guests/apply", data={"guest": "Pat Visitor", "email": "p@example.org"}, follow_redirects=False).headers["location"]
