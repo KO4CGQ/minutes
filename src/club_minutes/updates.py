@@ -10,6 +10,7 @@
 """
 from __future__ import annotations
 
+import fcntl
 import json
 import logging
 import os
@@ -76,7 +77,7 @@ def source() -> str:
 def set_source(value: str) -> None:
     if not STAGE or value not in SOURCES:
         raise ValueError("Only a staging server chooses what to update from.")
-    _save_auto({**auto_settings(), "from": value})
+    _change_auto(lambda s: {"from": value})
 
 
 def running_commit() -> str:
@@ -247,14 +248,18 @@ def auto_settings() -> dict:
     return {"on": False, "hour": AUTO_HOUR, "told": [], "from": "releases", **_read(p)}
 
 
-def _save_auto(s: dict) -> None:
-    p = DATA / "update-settings.json"
-    _write(p, s)
+def _change_auto(change) -> None:
+    """Read-modify-write update-settings.json under a file lock: the web app and the hourly job are separate processes.
+    change(settings) returns the fields to set."""
+    DATA.mkdir(parents=True, exist_ok=True)
+    with open(DATA / "update-settings.lock", "w") as f:
+        fcntl.flock(f, fcntl.LOCK_EX)  # released when the file closes
+        s = auto_settings()
+        _write(DATA / "update-settings.json", {**s, **change(s)})
 
 
 def set_auto(on: bool, hour: int | None = None) -> None:
-    s = auto_settings()
-    _save_auto({**s, "on": bool(on), "hour": hour if hour in range(24) else s["hour"]})
+    _change_auto(lambda s: {"on": bool(on), "hour": hour if hour in range(24) else s["hour"]})
 
 
 def _tell_admins(club, subject: str, body: str) -> None:
@@ -288,7 +293,7 @@ def auto(club, url: str, wait: float = 900, poll: float = 10, now=None) -> str:
         if v not in s["told"]:
             _tell_admins(club, f"version {v} needs you", f"Version {v} is out, but it needs steps by hand on the server "
                          f"first, so it wasn't installed automatically:\n\n{rel['deploy_notes']}\n\nThen update from {page}")
-            _save_auto({**s, "told": [*s["told"], v][-20:]})
+            _change_auto(lambda s: {"told": [*s["told"], v][-20:]})
         return f"{v} needs steps by hand"
     st = status()
     if "requested" in st or "running" in st:

@@ -264,7 +264,7 @@ def test_update_from(env, monkeypatch):
             {"tag_name": "v1.1.0-rc.2", "body": "", "draft": True}, {"tag_name": "v1.0.2", "body": "", "prerelease": True}]
     monkeypatch.setattr(updates, "running", lambda: "1.0.0")
     monkeypatch.setattr(updates, "STAGE", True)
-    updates._save_auto({"from": "rc"})
+    updates._change_auto(lambda s: {"from": "rc"})
     assert updates.latest(lambda: data, force=True)["version"] == "1.1.0-rc.1"
     updates.set_source("releases")
     assert updates.latest()["version"] == "1.0.1"                           # the cache holds both; "releases" hides the rc
@@ -334,3 +334,12 @@ def test_stale_running_file_and_torn_caches(env):
     assert updates.auto_settings()["on"] is False
     assert updates.latest(lambda: [{"tag_name": "v0.7.0", "body": ""}], force=True)["version"] == "0.7.0"
     assert json.loads((env / "update-check.json").read_text())["releases"]
+
+
+def test_settings_changes_merge_instead_of_overwriting(env):
+    """The admin's on/off and the updater's "told" are separate read-modify-writes: both survive."""
+    updates.set_auto(True, 5)
+    updates._change_auto(lambda s: {"told": [*s["told"], "1.2.0"]})
+    updates.set_auto(False)
+    s = updates.auto_settings()
+    assert s["told"] == ["1.2.0"] and s["on"] is False and s["hour"] == 5
