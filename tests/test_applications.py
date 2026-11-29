@@ -180,7 +180,7 @@ def test_the_sponsor_confirms_or_declines(env):
     assert as_("n0aaaa").get(f"/applications/{aid}/sponsor").status_code == 404  # only the sponsor
     assert as_("n0aaaa").post(f"/applications/{aid}/sponsor", data={"answer": "yes"}).status_code == 404
     page = as_("n0cccc").get(f"/applications/{aid}/sponsor").text
-    assert "I sponsor Pat Visitor" in page and "I can't sponsor them" in page
+    assert "I sponsor Pat Visitor" in page and "I can't sponsor them" in page and "What happens next" not in page
     home = as_("n0cccc").get("/").text  # the request waits on the sponsor's Home too, and nobody else's
     assert "has asked you to sponsor" in home and f"/applications/{aid}/sponsor" in home and f"/applications/{aid}/sponsor" not in as_("n0aaaa").get("/").text
     sent.clear()
@@ -194,6 +194,7 @@ def test_the_sponsor_confirms_or_declines(env):
     as_("n0cccc").post(f"/applications/{aid}/sponsor", data={"answer": "yes"})
     a = applications.find(new)
     assert f"/applications/{aid}/sponsor" not in as_("n0cccc").get("/").text  # answered: gone from Home
+    assert "What happens next" in as_("n0cccc").get(f"/applications/{aid}/sponsor").text
     assert a["state"] == "candidate" and a["sponsor"]["answer"] == "yes" and a["sponsor"]["at"] and not sent[0]["files"] and "/guests" in sent[0]["body"]  # a link, not the PDF again
     assert send_link(as_, sent)[0].headers["location"].startswith("/guests?error=")  # applied already
 

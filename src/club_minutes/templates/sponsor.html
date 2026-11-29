@@ -1,7 +1,9 @@
 {% extends "base.html" %}{% block title %}Sponsor an applicant{% endblock %}{% block body %}
-<h1>Sponsor {{ a.form.name }}</h1>
+<h1>Sponsor {{ a.form.name }} for {{ club.info.get('name') or club.label }}</h1>
 {% if a.sponsor.id and a.sponsor.id != me.id %}<p>This application doesn't need your answer.</p>
 {% elif a.sponsor.answer == 'yes' %}<p class="msg ok">You confirmed you sponsor {{ a.form.name }}. Thank you.</p>
+<h2>What happens next</h2>
+<p>Nothing more is needed from you. {{ a.form.name }}'s application is listed in the minutes of the club's next meeting, and the members vote on it.</p>
 {% elif a.sponsor.answer == 'no' %}<p class="msg">You said you can't sponsor {{ a.form.name }}. The club has been told.</p>
 {% elif a.sponsor.not_me == me.id and not a.sponsor.id %}<p class="msg">You said it isn't you, or you can't sponsor {{ a.form.name }}. The club has been told.</p>
 {% elif a.state != 'submitted' %}<p>This application doesn't need your answer.</p>
