@@ -131,7 +131,11 @@ def test_admin_routes(env, monkeypatch):
     as_("pres").post("/admin/site/webhooks", data={**form, "kind_meeting_cancelled": "1"})  # same address: no confirmation
     assert webhooks._settings()["kinds"] == ["meeting_cancelled", "meeting_moved"]
     assert "None yet" not in as_("pres").get("/admin/site/connections").text  # no secret: no facts
-    r = as_("pres").post("/admin/site/webhook-secret")  # one click in admin mode, no second confirmation
+    r = as_("pres").post("/admin/site/webhook-secret", follow_redirects=False)  # no fresh confirmation
+    assert r.headers["location"].startswith("/admin/confirm?next=") and not webhooks.secret()
+    monkeypatch.setattr(web, "fresh_confirm", lambda request, next: None)
+    r = as_("pres").post("/admin/site/webhook-secret")
+    monkeypatch.setattr(web, "fresh_confirm", real)
     value = webhooks.secret()
     assert len(value) == 64 and value in r.text and r.headers["cache-control"] == "no-store"
     assert stat.S_IMODE((clubmod.DATA / "webhook-secret").stat().st_mode) == 0o600

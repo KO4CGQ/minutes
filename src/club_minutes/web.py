@@ -3185,9 +3185,11 @@ async def site_webhooks(request: Request):
 
 @app.post("/admin/site/webhook-secret", response_class=HTMLResponse)
 def site_webhook_secret(request: Request):
-    """Make a new signing secret for event webhooks and show it once. Admin mode is enough: the secret only signs events
-    to the club's own service, whose address an admin can change anyway."""
+    """Make a new signing secret for event webhooks and show it once. Needs a fresh confirmation, like a changed address:
+    whoever holds the secret can sign events the service will believe."""
     _site_admin(request)
+    if again := fresh_confirm(request, "/admin/site/connections"):
+        return again
     value = webhooks.new_secret()
     _admin_log(request, webhook_secret="made a new one")
     r = page(request, "webhook_secret.html", value=value)
