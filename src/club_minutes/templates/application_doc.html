@@ -57,7 +57,7 @@ table.grid th:first-child { text-align: left; }
 
 {% if a.statement %}<h2>Statement</h2><div class="statement">{{ statement }}</div>{% endif %}
 {% if a.paper %}<p><b>Handed in on paper; recorded by {{ recorder }} on {{ when(a.signed.at) }}. The details are on the paper form.</b></p>
-{% else %}<div class="sig"><span class="x">✗</span><span class="name">{{ a.signed.name }}</span></div>
+{% else %}{% if a.accepted %}<p class="statement"><b>Agreed to:</b> {{ a.accepted }}</p>{% endif %}<div class="sig"><span class="x">✗</span><span class="name">{{ a.signed.name }}</span></div>
 <p class="siglabel">Signature of the applicant, signed electronically on {{ when(a.signed.at) }}</p>{% endif %}
 
 <div class="sponsor"><h2>Sponsor</h2>
