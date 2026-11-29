@@ -544,3 +544,19 @@ def test_roster_skips_duplicate_malformed_and_callsign_ids(caplog):
     club = Club(FIX / "test-club.yaml", roster=rows)
     assert list(club.members) == ["jane"] and club.members["jane"].last == "Doe"
     assert "Roster row 2 skipped" in caplog.text and "Evil" not in caplog.text
+
+
+def test_changing_the_session_cookie_or_its_lookup_needs_a_whats_new_line():
+    """Members stay signed in because the browser's cookie still finds its row. Rename the cookie, or change how a
+    token finds its session (the table's key, the lookup, the hash), and every member is signed out."""
+    import inspect
+
+    from club_minutes import auth as authmod
+    from club_minutes import web
+    now = {"cookie": web.COOKIE, "key": "token_hash text primary key" in authmod.SCHEMA.split("create table if not exists sessions")[1].split(";")[0],
+           "lookup": "select member, expires from sessions where token_hash=?" in inspect.getsource(authmod.Auth.member_for),
+           "hash": authmod._hash("abc")}
+    assert now == {"cookie": "club_minutes_session", "key": True, "lookup": True,
+                   "hash": "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"}, (
+        "This signs every member out once: add a What's new line under Unreleased in CHANGELOG.md "
+        "('you'll be asked to sign in again once'), then update this test.")
