@@ -278,8 +278,10 @@ def test_update_from(env, monkeypatch):
     fake = {"commit": {"sha": "abc1234def", "commit": {"message": "Add a thing\n\nmore"}}}
     rel = updates.latest(lambda: fake, force=True)
     assert rel["version"] == "next" and rel["commit"] == "abc1234" and rel["notes"] == "Add a thing"
-    monkeypatch.setattr(updates, "running_commit", lambda: "abc1234def")
-    assert updates.available() is None
+    ran = []
+    with monkeypatch.context() as mp:
+        mp.setattr(updates.subprocess, "run", lambda cmd, **kw: ran.append(cmd) or type("R", (), {"stdout": "abc1234def\n"})())
+        assert updates.available() is None and ran[0][1:3] == ["-c", f"safe.directory={ran[0][4]}"]  # root owns the code, not the app's user
     monkeypatch.setattr(updates, "running_commit", lambda: "")
     assert updates.available()["commit"] == "abc1234"
     updates.request("n0admn", "next", True)
