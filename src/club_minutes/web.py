@@ -348,7 +348,7 @@ async def require_login(request: Request, call_next):
                 return HTMLResponse("Not Found", status_code=404)
             if request.method == "GET":
                 return RedirectResponse("/admin/confirm?next=" + quote(path), status_code=303)
-            return HTMLResponse("Turn on admin mode first.", status_code=403)
+            return refused_page(request, 403, ADMIN_FIRST)
         if request.method not in ("GET", "HEAD"):  # every change on a plugin's settings, as for the app's own
             _admin_log(request, plugin_admin=f"{request.method} {path}"[:200])
     if request.state.member or path.startswith(PUBLIC_PATHS) or plugins.is_public(path):  # every other plugin path needs sign-in
@@ -463,16 +463,33 @@ def passkey_here(request: Request, response: Response, member: str) -> Response:
     return response
 
 
+ADMIN_FIRST = "Turn on admin mode first."
+
+
+def refused_page(request: Request, code: int, detail: str) -> Response:
+    """The error page for a browser (any method). For "turn on admin mode first" it carries a link to the admin-mode
+    page that comes back to where the admin was: the page itself, or for a form's POST the page the form was on
+    (the form isn't resent: they press the button again)."""
+    if "text/html" not in request.headers.get("accept", ""):
+        return JSONResponse({"detail": detail}, status_code=code)
+    back = None
+    if detail == ADMIN_FIRST:
+        ref = urlsplit(request.headers.get("referer", ""))
+        back = _safe_next(request.url.path + (f"?{request.url.query}" if request.url.query else "")
+                          if request.method == "GET" else (ref.path + (f"?{ref.query}" if ref.query else "")) or "/admin")
+    r = page(request, "error.html", code=code, detail=detail, admin_back=back)
+    r.status_code = code
+    return r
+
+
 @app.exception_handler(StarletteHTTPException)
 async def http_error(request: Request, exc: StarletteHTTPException):
     """A page, not a line of JSON, when a browser opens an address that isn't there (or isn't allowed); the
     app's own scripts ask for JSON and still get it."""
     if exc.status_code == 403 and request.method not in ("GET", "HEAD") and getattr(request.state, "real_member", None):
         _security_event(request, "refused")  # a member trying something their role doesn't allow
-    if request.method == "GET" and "text/html" in request.headers.get("accept", "") and exc.status_code in (403, 404):
-        r = page(request, "error.html", code=exc.status_code, detail=exc.detail if exc.status_code == 403 else "")
-        r.status_code = exc.status_code
-        return r
+    if exc.status_code in (403, 404) and "text/html" in request.headers.get("accept", ""):
+        return refused_page(request, exc.status_code, exc.detail if exc.status_code == 403 else "")
     return await http_exception_handler(request, exc)
 
 

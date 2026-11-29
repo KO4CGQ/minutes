@@ -837,3 +837,27 @@ def test_access_log_hides_tokens():
                         ("/minutes?tab=open", "/minutes?tab=open")):
         r = rec(path)
         assert web._hide_tokens(r) and r.getMessage() == f'10.0.0.1:5 - "GET {shown} HTTP/1.1" 200', path
+
+
+def test_no_admin_page_answers_a_browser_with_json_without_admin_mode(tmp_path, monkeypatch):
+    """A form POST opened in a new tab without admin mode gets the app's error page, with a way to turn admin mode on."""
+    club = Club(FIX / "test-club.yaml", roster=PEOPLE)
+    club.admins = {"n0offc"}
+    a = Auth(club, tmp_path / "auth.sqlite")
+    monkeypatch.setattr(web, "authn", a)
+    monkeypatch.setattr(web.archive, "club", club)
+    monkeypatch.setattr(chow, "DATA", tmp_path)
+    t = TestClient(web.app, client=("203.0.113.6", 5000), raise_server_exceptions=False, follow_redirects=False)
+    t.cookies.set(web.COOKIE, a.new_session("n0offc"))
+    bad = []
+    for m, path in routes():
+        if path.startswith("/admin"):
+            r = t.request(m, path, headers={"accept": "text/html"})
+            if "application/json" in r.headers.get("content-type", ""):
+                bad.append((m, path, r.status_code))
+    assert bad == [("POST", "/admin/confirm/verify", 400)]  # the passkey check: a script's call (it turns admin mode on)
+    r = t.post("/admin/site/membership/preview", headers={"accept": "text/html", "referer": "http://testserver/admin/site?tab=membership"})
+    assert r.status_code == 403 and "Turn on admin mode first." in r.text
+    assert 'href="/admin/confirm?next=/admin/site%3Ftab%3Dmembership"' in r.text
+    r = t.post("/admin/site/membership/preview", headers={"accept": "application/json"})
+    assert r.status_code == 403 and r.json() == {"detail": "Turn on admin mode first."}
