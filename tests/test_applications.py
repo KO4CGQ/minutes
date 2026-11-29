@@ -607,6 +607,21 @@ def test_the_pdf_is_compact_with_the_clubs_details_and_the_amounts_in_its_box(en
         Path(out).write_bytes(pdf)
 
 
+def test_a_page_break_never_splits_a_question_from_its_answer(env):
+    from club_minutes import pdf as pdfmod
+    club, *_ = env
+    a = applications.sample(club, club.membership)
+    a["answers"] = [{"label": f"Question {i}?", "type": "long", "value": "\n".join(["more"] * (i * 5 % 13 + 3) + [f"Done {i}."])} for i in range(20)]
+    pages = [" ".join(p.extract_text().split()) for p in pypdf.PdfReader(io.BytesIO(pdfmod.application(club, a))).pages]
+    assert len(pages) > 2  # long enough to break somewhere
+    for i in range(20):
+        assert [f"Question {i}?" in t for t in pages] == [f"Done {i}." in t for t in pages], i  # its last line too
+    assert [t for t in pages if "Jane Doe Signature of the applicant" in t]  # the signature with its label
+    a["answers"] = [{"label": "Long one?", "type": "long", "value": "\n".join(f"Line {n}." for n in range(130))}]  # over a page: it flows on
+    pages = [" ".join(p.extract_text().split()) for p in pypdf.PdfReader(io.BytesIO(pdfmod.application(club, a))).pages]
+    assert "Questions Long one? Line 0." in pages[0] and all(f"Line {n}." in " ".join(pages) for n in range(130))
+    assert [t for t in pages if "Sponsor No sponsor named" in t]
+
 def test_a_question_shown_for_any_of_several_answers_or_a_license_class(env):
     club, as_, sent, _ = env
     club.save_site_settings({("membership", "fields"): {**club.membership["fields"], "license_class": "optional"}, ("membership", "questions"): [

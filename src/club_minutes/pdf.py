@@ -40,7 +40,8 @@ def _env(club, rp_id: str | None) -> jinja2.Environment:
 
 def credit_from() -> str:
     """The first day this app put its credit on PDFs (pdf-credit-from, written the first time it's asked): minutes of
-    meetings before it never get one, so minutes from before the update look as they always did."""
+    meetings before it never get one, nor the page-break rules that came with it (minutes.css, body.keep), so minutes
+    from before the update look as they always did."""
     p = DATA / "pdf-credit-from"
     try:
         return p.read_text().strip()
@@ -55,8 +56,9 @@ def render_pdf(archive, m, rp_id: str | None) -> tuple[str, bytes]:
     """(file name, PDF bytes) for submitted minutes: 15-oct-26-minutes.pdf, or -v2.pdf for a corrected version.
     rp_id: the site's address (club.yaml auth: rp_id), for the app's own links in the minutes."""
     from weasyprint import HTML
-    html = _env(archive.club, rp_id).get_template("minutes_doc.html").render(m=m, current=archive.by_slug.get(m.slug, m),
-                                                                                credit=str(m.date) >= credit_from() and not archive.club.info.get("supports_app"))
+    new = str(m.date) >= credit_from()
+    html = _env(archive.club, rp_id).get_template("minutes_doc.html").render(m=m, current=archive.by_slug.get(m.slug, m), keep=new,
+                                                                                credit=new and not archive.club.info.get("supports_app"))
     return corrections.pdf_name(m), HTML(string=html, base_url=str(HERE)).write_pdf()
 
 
