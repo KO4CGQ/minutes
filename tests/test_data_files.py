@@ -89,6 +89,28 @@ def test_every_data_file_write_is_atomic_or_listed():
     assert not bad, bad
 
 
+# Append-only logs the daily job doesn't trim, and why.
+NOT_TRIMMED = {
+    "chow-log.jsonl": "an audit trail of the chow list, one line per human change: kept",
+    "treasurer-log.jsonl": "an audit trail of the money records, one line per human change: kept",
+    "calendar-log.jsonl": "an audit trail of calendar edits, one line per human change: kept",
+    "profile-changes.jsonl": "the roster's change log: a leaver's lines go with prefs.purge_removed, the rest are kept",
+    "preview-outbox.jsonl": "a preview server's emails only (never a live site)",
+}
+
+
+def test_every_growing_log_is_trimmed_by_the_daily_job():
+    """Every .jsonl log the app appends to is trimmed by the daily job (__init__.py), or is on NOT_TRIMMED with a reason."""
+    logs = {m for p in SRC for m in re.findall(r'"([\w-]+\.jsonl)"', p.read_text())}
+    daily = (SRC[0].parent / "__init__.py").read_text()
+    trimmed = set(re.findall(r'"([\w-]+\.jsonl)"', daily))  # the prune_old_lines tuple
+    if "auth.prune_email_log()" in daily:
+        trimmed.add("email-log.jsonl")
+    left = logs - trimmed - set(NOT_TRIMMED)
+    assert not left, f"{sorted(left)} grow forever: trim in the daily job (auth.prune_old_lines), or add to NOT_TRIMMED with a reason"
+    assert not set(NOT_TRIMMED) & trimmed, "trimmed after all: drop it from NOT_TRIMMED"
+
+
 def test_every_sql_insert_names_its_columns():
     """`insert into t values (...)` breaks when a new release adds a column to t: name the columns."""
     bad = [p.name for p in SRC if re.search(r"insert\s+(?:or\s+\w+\s+)?into\s+\w+\s+values", p.read_text(), re.IGNORECASE)]
