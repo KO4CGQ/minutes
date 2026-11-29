@@ -529,7 +529,7 @@ def run(club: Club, url: str = "") -> dict:
     if not st["ok"]:
         _tell_admins(club, st, url)
     p = DATA / "backup-status.json"
-    p.write_text(json.dumps(st))
+    atomic.write(p, json.dumps(st))
     return st
 
 

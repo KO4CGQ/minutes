@@ -39,54 +39,75 @@ def test_every_data_file_with_member_ids_follows_a_callsign_change():
     assert not set(callsign.STATE_FILES) & set(NO_MEMBER_IDS)
 
 
-# Writes that aren't a temporary file then .replace(): "not atomic yet", except the locks and markers (nothing to tear).
+# Writes that aren't a temporary file then .replace(), by (source file, the data file written): locks and markers have
+# nothing to tear; the rest are "not atomic yet". A write whose target the scan can't name is keyed by its expression.
 NOT_ATOMIC = {
-    ("webhooks.py", 'open(clubmod.DATA / name, "w")'): "an empty lock file",
-    ("webhooks.py", "p"): "webhook-failure.json, webhook-sent.json: a torn one only hides the last failure or send",
-    ("auth.py", "p"): "the email log trimmed to its last lines",
-    ("console.py", "state_path(archive, slug)"): "a console's saved state",
-    ("console.py", "(archive.root / slug / name)"): "a console status file",
-    ("backup.py", "(d / name)"): "a backup file being fetched",
-    ("backup.py", "p"): "backup-status.json",
-    ("events.py", "marker"): "a marker file",
+    ("applications.py", "applications.lock"): "a lock",
+    ("auth.py", "email-log.lock"): "a lock",
+    ("business.py", "business.lock"): "a lock",
+    ("calview.py", "calendar-feeds.lock"): "a lock",
+    ("club.py", "roster.lock"): "a lock",
+    ("events.py", "events.lock"): "a lock",
+    ("prefs.py", "prefs.lock"): "a lock",
+    ("recovery.py", "recovery.lock"): "a lock",
+    ("treasurer.py", "treasurer.lock"): "a lock",
+    ("updates.py", "update-settings.lock"): "a lock",
+    ("upgrade.py", "upgrade.lock"): "a lock",
+    ("corrections.py", ".send.lock"): "a lock",
+    ("webhooks.py", "clubmod.DATA / name"): "webhook-queue.lock, webhook-send.lock: empty lock files",
+    ("events.py", "events-meeting-added"): "a marker file",
+    ("upgrade.py", "upgrade-started"): "a marker file (only that it exists counts; written after the copy is whole)",
+    ("web.py", "stage-sync-request"): "a request file the sync timer reads",
+    ("web.py", "stage-sync-paused"): "the stage sync's pause marker",
     ("console.py", "opened"): "when the console opened the meeting: one number, written once",
-    ("testing.py", '(_tmp / "club.yaml")'): "a throwaway club.yaml for plugins' tests, in a temp folder",
-    ("events.py", '(DATA / "events-meeting-added")'): "a marker file",
-    ("updates.py", "cache"): "the release check's cache",
-    ("calview.py", "p"): "calendar-feeds.json",
-    ("web.py", '(DATA / "stage-sync-request")'): "a request file the sync timer reads",
-    ("web.py", "f"): "the stage sync's pause marker",
-    ("club.py", 'open(DATA / "roster.lock", "w")'): "a lock",
-    ("events.py", 'open(DATA / "events.lock", "w")'): "a lock",
-    ("business.py", 'open(DATA / "business.lock", "w")'): "a lock",
-    ("recovery.py", 'open(DATA / "recovery.lock", "w")'): "a lock",
-    ("prefs.py", 'open(DATA / "prefs.lock", "w")'): "a lock",
-    ("updates.py", 'open(DATA / "update-settings.lock", "w")'): "a lock",
-    ("calview.py", 'open(DATA / "calendar-feeds.lock", "w")'): "a lock",
-    ("applications.py", 'open(DATA / "applications.lock", "w")'): "a lock",
-    ("auth.py", 'open(DATA / "email-log.lock", "w")'): "a lock",
-    ("corrections.py", 'open(archive.root / s / ".send.lock", "w")'): "a lock",
-    ("treasurer.py", 'open(DATA / "treasurer.lock", "w")'): "a lock",
-    ("upgrade.py", 'open(data / "upgrade.lock", "w")'): "a lock",
-    ("upgrade.py", "marker"): "a marker file (only that it exists counts; written after the copy is whole)",
+    ("console.py", "state_path(archive, slug)"): "a console's saved state",
+    ("testing.py", "club.yaml"): "a throwaway club.yaml for plugins' tests, in a temp folder",
 }
+DATA_NAME = re.compile(r'["\']([\w.-]+\.(?:jsonl?|sqlite|lock|md|txt|yaml)|webhook-secret|upgrade-started|events-meeting-added|'
+                       r'stage-sync-\w+|pdf-credit-from|data-version|plugins)["\']')
+
+
+def _write_sites():
+    """(file, line, target, atomic) for each place the app writes a file whole: .write_text/.write_bytes, open(…, "w"),
+    os.fdopen(os.open(…), "w") and NamedTemporaryFile. Appends ("a") are fine and aren't looked at. `target` is the data
+    file named nearest before the write in its function (constants resolved), else the expression written to."""
+    for p in SRC:
+        if p.name == "atomic.py":  # the atomic writer itself
+            continue
+        text = p.read_text()
+        consts = dict(re.findall(r'^([A-Z_]+) = "([\w.-]+)"', text, re.MULTILINE))
+        lines = text.splitlines()
+        for i, line in enumerate(lines):
+            code = line.split("  #")[0]
+            if m := re.search(r"(\S.*?)\.write_(?:text|bytes)\(", code):
+                what = m.group(1).removeprefix("with ").strip()
+            elif m := re.search(r'fdopen\(os\.open\(([^,]+),.*"wb?"\)', code) or re.search(r'\bopen\(([^)]*), "wb?"\)', code):
+                what = m.group(1).strip()
+            elif "NamedTemporaryFile(" in code:
+                what = "tmp"
+            else:
+                continue
+            start = next((j for j in range(i, -1, -1) if re.match(r"\s*(?:async )?def ", lines[j])), 0)
+            body = "\n".join(lines[start:i + 1])
+            for const, value in consts.items():
+                body = re.sub(rf"\b{const}\b", f'"{value}"', body)
+            names = DATA_NAME.findall(body)
+            atomic = "tmp" in what.lower() and ".replace(" in "\n".join(lines[i + 1:i + 7])
+            yield p.name, i + 1, (names[-1] if names else what), atomic
 
 
 def test_every_data_file_write_is_atomic_or_listed():
-    """A crash mid-write leaves half a file: write to a .tmp path and .replace() it, or be on NOT_ATOMIC with a reason."""
-    bad = []
-    for p in SRC:
-        lines = p.read_text().splitlines()
-        for i, line in enumerate(lines):
-            m = re.search(r"(\S.*?)\.write_(?:text|bytes)\(", line) or re.search(r'(?:with )?(open\([^)]*, "w"\))', line)
-            if not m:
-                continue
-            what = m.group(1).removeprefix("with ").strip()
-            if "tmp" in what and ".replace(" in "\n".join(lines[i + 1:i + 5]):
-                continue
-            if (p.name, what) not in NOT_ATOMIC:
-                bad.append(f"{p.name}:{i + 1} {what}")
+    """A crash mid-write leaves half a file: write to a .tmp path and .replace() it (or use atomic.write), or be on
+    NOT_ATOMIC, by the file written, with a reason."""
+    sites = list(_write_sites())
+    bad = [f"{f}:{n} {target}" for f, n, target, atomic in sites if not atomic and (f, target) not in NOT_ATOMIC]
     assert not bad, bad
+    listed = {(f, t) for f, _, t, atomic in sites if not atomic}
+    assert set(NOT_ATOMIC) <= listed, f"{set(NOT_ATOMIC) - listed}: no longer written like that, drop them from NOT_ATOMIC"
+    # the scan reaches the kinds of write it once missed: a secret, a marker, add-on files (NamedTemporaryFile: plugins.py), logs rewritten
+    seen = {(f, t) for f, _, t, _ in sites}
+    assert {("webhooks.py", "webhook-secret"), ("upgrade.py", "upgrade-started"), ("plugins.py", "tmp")} <= seen, seen
+    assert any(f == "auth.py" and atomic for f, _, _, atomic in sites), "the email log's rewrite (a .jsonl)"
 
 
 # Append-only logs the daily job doesn't trim, and why.

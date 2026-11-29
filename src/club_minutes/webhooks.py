@@ -114,8 +114,7 @@ def _failure(kind: str | None = None, error: str | None = None) -> None:
     """Remember the last failure (shown on the card), or clear it."""
     p = clubmod.DATA / "webhook-failure.json"
     if error:
-        p.write_text(json.dumps({"at": int(time.time()), "kind": kind, "error": error}))
-        p.chmod(0o600)
+        atomic.write(p, json.dumps({"at": int(time.time()), "kind": kind, "error": error}), 0o600)
     else:
         p.unlink(missing_ok=True)
 
@@ -123,8 +122,7 @@ def _failure(kind: str | None = None, error: str | None = None) -> None:
 def _sent(kind: str) -> None:
     """Remember the last event the service took (shown on the card)."""
     p = clubmod.DATA / "webhook-sent.json"
-    p.write_text(json.dumps({"at": int(time.time()), "kind": kind}))
-    p.chmod(0o600)
+    atomic.write(p, json.dumps({"at": int(time.time()), "kind": kind}), 0o600)
 
 
 def last_sent() -> dict | None:
