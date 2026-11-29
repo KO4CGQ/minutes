@@ -205,6 +205,26 @@ def day(v: str, latest: dt.date | None = None) -> str:
     return d.isoformat()
 
 
+def fee_words(day: str, builtin: bool = False) -> dict:
+    """{dues, initiation_fee, certificate_fee}: the amounts in effect on a day, each only when the club saved it (Settings,
+    even with the pages off), for the membership statement, the invitation email and the application's PDF. Dues in
+    words with their period ("$3.50 a week", "$150.00 a year, due July 1"), so a change of either needs no new text.
+    builtin: every amount, the app's built-in ones too (what Settings shows before the club saves its own)."""
+    s = load()
+    saved, c = s.get("settings", {}).get("rates", {}), config(s)
+    if builtin:
+        saved = RATES
+    out = {w: money(rate(c, k, day)) for w, k in (("initiation_fee", "initiation"), ("certificate_fee", "certificate")) if k in saved}
+    if "dues" in saved or "dues_weekly" in saved:  # dues_weekly: the old key, until upgraded
+        out["dues"] = dues_text(step(c, "dues", day))
+    return out
+
+
+def saved_rates(s: dict) -> set:
+    """The amounts the club has saved; the others are the app's built-in ones."""
+    return {"dues" if k == "dues_weekly" else k for k in s.get("settings", {}).get("rates", {})}  # dues_weekly: the old key
+
+
 def money(c: int) -> str:
     return f"{'−' if c < 0 else ''}${abs(c) // 100:,}.{abs(c) % 100:02d}"
 
@@ -499,7 +519,7 @@ def standings(club: Club, s: dict, today: dt.date | None = None) -> list[dict]:
 
 def _settings(s: dict) -> dict:
     s.setdefault("settings", {})
-    for k in ("rates", "accounts", "funds", "categories"):  # copy the defaults in before changing them
+    for k in ("accounts", "funds", "categories"):  # copy the defaults in before changing them; an amount, only when it's changed (saved_rates)
         s["settings"].setdefault(k, config(s)[k])
     return s["settings"]
 
@@ -539,13 +559,14 @@ def add_rate(s: dict, by: str, kind: str, start: str, amount: str, period: str =
             except ValueError:
                 raise ValueError("Pick the month and day dues fall due each year (not February 29).") from None
             new["due"] = f"{m:02d}-{d:02d}"
-    steps = [x for x in _settings(s)["rates"][kind] if x["from"] != start] + [new]
-    s["settings"]["rates"][kind] = sorted(steps, key=lambda x: x["from"])
+    rates = _settings(s).setdefault("rates", {})
+    steps = [x for x in rates.get(kind) or config(s)["rates"][kind] if x["from"] != start] + [new]
+    rates[kind] = sorted(steps, key=lambda x: x["from"])
     _log("rate", by, kind=kind, start=start, cents=c, **{k: v for k, v in new.items() if k in ("period", "due")})
 
 
 def remove_rate(s: dict, by: str, kind: str, start: str) -> None:
-    steps = _settings(s)["rates"].get(kind) or []
+    steps = _settings(s).get("rates", {}).get(kind) or []
     if len(steps) < 2:
         raise ValueError("Keep at least one amount.")
     s["settings"]["rates"][kind] = [x for x in steps if x["from"] != start]

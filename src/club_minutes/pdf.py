@@ -10,7 +10,7 @@ import jinja2
 from markupsafe import Markup, escape
 
 from . import branding, corrections, pictures, richtext, snapshot, theme
-from .club import DATES, show_date
+from .club import DATA, DATES, show_date
 
 HERE = Path(__file__).parent
 URL_RE = re.compile(r"(https?://[^\s<]+[^\s<.,)])")
@@ -18,6 +18,9 @@ URL_RE = re.compile(r"(https?://[^\s<]+[^\s<.,)])")
 
 def linkify(text: str) -> Markup:
     return Markup(URL_RE.sub(r'<a href="\1">\1</a>', str(escape(text))))
+
+
+PROJECT_URL = "https://github.com/KO4CGQ/minutes"  # the PDFs' credit (_pdf_credit.html)
 
 
 def _env(club, rp_id: str | None) -> jinja2.Environment:
@@ -31,15 +34,31 @@ def _env(club, rp_id: str | None) -> jinja2.Environment:
         club=club, pdf=True, module=club.has, minutes_view=snapshot.View, app_name=lambda: branding.name(club),
         theme_light=lambda: "; ".join(f"{k}: {v}" for k, v in theme.palette(**branding.colours())[0].items()),
         brand=lambda kind="logo", pdf=False: branding.path(kind).as_uri() if pdf else f"/brand/{branding.FILES[kind]}?v={branding.stamp()}",
-        logo_class=lambda: f"logo bg-{branding.backing()}", picture_src=pictures.src)
+        logo_class=lambda: f"logo bg-{branding.backing()}", picture_src=pictures.src, project_url=PROJECT_URL, project_qr=richtext.qr_svg(PROJECT_URL))
     return env
+
+
+def credit_from() -> str:
+    """The first day this app put its credit on PDFs (pdf-credit-from, written the first time it's asked): minutes of
+    meetings before it never get one, nor the page-break rules that came with it (minutes.css, body.keep), so minutes
+    from before the update look as they always did."""
+    p = DATA / "pdf-credit-from"
+    try:
+        return p.read_text().strip()
+    except FileNotFoundError:
+        p.parent.mkdir(parents=True, exist_ok=True)
+        (tmp := p.with_suffix(".tmp")).write_text(today := dt.date.today().isoformat())
+        tmp.replace(p)
+        return today
 
 
 def render_pdf(archive, m, rp_id: str | None) -> tuple[str, bytes]:
     """(file name, PDF bytes) for submitted minutes: 15-oct-26-minutes.pdf, or -v2.pdf for a corrected version.
     rp_id: the site's address (club.yaml auth: rp_id), for the app's own links in the minutes."""
     from weasyprint import HTML
-    html = _env(archive.club, rp_id).get_template("minutes_doc.html").render(m=m, current=archive.by_slug.get(m.slug, m))
+    new = str(m.date) >= credit_from()
+    html = _env(archive.club, rp_id).get_template("minutes_doc.html").render(m=m, current=archive.by_slug.get(m.slug, m), keep=new,
+                                                                                credit=new and not archive.club.info.get("supports_app"))
     return corrections.pdf_name(m), HTML(string=html, base_url=str(HERE)).write_pdf()
 
 
@@ -49,11 +68,27 @@ def application(club, rec: dict, rp_id: str | None = None) -> bytes:
     from weasyprint import HTML
 
     from . import applications
+    sponsor = rec.get("sponsor") or {}
+    # the club as it was when it was signed (doc); one from before doc was kept follows today's settings
+    doc = rec.get("doc") or applications._doc(club, (rec.get("signed") or {}).get("at") or 0, keep=False)
+
     def when(t):
-        return dt.datetime.fromtimestamp(t).strftime(DATES["list"] + ", %-I:%M %p") if t else ""
+        return dt.datetime.fromtimestamp(t).strftime(doc["dates"] + ", %-I:%M %p") if t else ""
     html = _env(club, rp_id).get_template("application_doc.html").render(
-        a=rec, sponsor=club.name((rec.get("sponsor") or {}).get("id")), when=when, fees=applications.fees(rec))
+        a=rec, doc=doc, logo=_kept_logo(doc["logo"]), statement=richtext.render(rec.get("statement") or "", True),
+        sponsor=sponsor.get("name") or club.name(sponsor.get("id")), recorder=rec.get("paper_by_name") or club.name(rec.get("paper_by")),
+        when=when, fees=applications.fees(rec), confirmed=richtext.render(sponsor.get("confirmed") or "", True), credit=doc["credit"],
+        sheet=doc.get("sheet") or applications.sheet_colour())  # one signed before the colour was kept: today's
     return HTML(string=html, base_url=str(HERE)).write_pdf()
+
+
+def _kept_logo(kid: str | None) -> str:
+    """The logo kept with an application (branding.keep_logo: "" the plain one), or today's (None, or its file is gone)."""
+    if kid == "":
+        return (branding.HERE / "static" / branding.FILES["logo"]).as_uri()
+    if kid and (p := branding.kept_logo(kid)).exists():
+        return p.as_uri()
+    return branding.path("logo").as_uri()
 
 
 def kept(archive, m, rp_id: str | None) -> tuple[str, bytes]:
