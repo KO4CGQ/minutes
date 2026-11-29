@@ -33,13 +33,13 @@ def test_minutes_from_before_the_update_are_never_numbered(tmp_path, monkeypatch
     got = []
     monkeypatch.setattr(pdf, "_write", lambda html, numbers=True: got.append(numbers) or b"%PDF")
     a = archive(tmp_path / "m")
-    (tmp_path / "pdf-pages-from").write_text("2026-10-16")  # the update came the day after these minutes
+    (tmp_path / "pdf-credit-from").write_text("2026-10-16")  # the update came the day after these minutes
     pdf.render_pdf(a, a.by_slug["2026-10-15"], None)
-    (tmp_path / "pdf-pages-from").write_text("2026-10-15")  # minutes of that day or later: numbered
+    (tmp_path / "pdf-credit-from").write_text("2026-10-15")  # minutes of that day or later: numbered
     pdf.render_pdf(a, a.by_slug["2026-10-15"], None)
-    (tmp_path / "pdf-pages-from").unlink()
+    (tmp_path / "pdf-credit-from").unlink()
     pdf.render_pdf(a, a.by_slug["2026-10-15"], None)
-    assert got == [False, True, False] and pdf.numbers_from() == dt.date.today().isoformat()  # written on first use
+    assert got == [False, True, False] and pdf.credit_from() == dt.date.today().isoformat()  # written on first use
 
 
 def test_an_unnumbered_pdf_stays_unnumbered_past_one_page():

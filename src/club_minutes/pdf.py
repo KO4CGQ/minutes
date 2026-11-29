@@ -42,18 +42,6 @@ def _env(club, rp_id: str | None) -> jinja2.Environment:
 PAGE_NUMBERS = '@page { @bottom-center { content: "Page " counter(page) " of " counter(pages); font: 9pt sans-serif; color: #666; } }'
 
 
-def numbers_from() -> str:
-    """The first day this app numbered PDF pages (pdf-pages-from, written the first time it's asked)."""
-    p = DATA / "pdf-pages-from"
-    try:
-        return p.read_text().strip()
-    except FileNotFoundError:
-        p.parent.mkdir(parents=True, exist_ok=True)
-        (tmp := p.with_suffix(".tmp")).write_text(today := dt.date.today().isoformat())
-        tmp.replace(p)
-        return today
-
-
 def _write(html: str, numbers: bool = True) -> bytes:
     from weasyprint import CSS, HTML
     doc = HTML(string=html, base_url=str(HERE)).render()
@@ -64,8 +52,8 @@ def _write(html: str, numbers: bool = True) -> bytes:
 
 def credit_from() -> str:
     """The first day this app put its credit on PDFs (pdf-credit-from, written the first time it's asked): minutes of
-    meetings before it never get one, nor the page-break rules that came with it (minutes.css, body.keep), so minutes
-    from before the update look as they always did."""
+    meetings before it never get one, nor the page-break rules and page numbers that came with it (minutes.css,
+    body.keep), so minutes from before the update look as they always did."""
     p = DATA / "pdf-credit-from"
     try:
         return p.read_text().strip()
@@ -82,7 +70,7 @@ def render_pdf(archive, m, rp_id: str | None) -> tuple[str, bytes]:
     new = str(m.date) >= credit_from()
     html = _env(archive.club, rp_id).get_template("minutes_doc.html").render(m=m, current=archive.by_slug.get(m.slug, m), keep=new,
                                                                                 credit=new and not archive.club.info.get("supports_app"))
-    return corrections.pdf_name(m), _write(html, str(m.date) >= numbers_from())
+    return corrections.pdf_name(m), _write(html, str(m.date) >= credit_from())
 
 
 def application(club, rec: dict, rp_id: str | None = None) -> bytes:
