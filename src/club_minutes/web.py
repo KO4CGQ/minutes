@@ -1413,7 +1413,8 @@ def _admin(mid: str) -> str:
 
 
 def _admin_on(request: Request, mid: str, how: str) -> None:
-    until = authn.set_admin(_session_token(request), ADMIN_MINUTES)
+    # a test server (stage, a preview): on until turned off or signed out, so testing isn't cut off every hour
+    until = authn.set_admin(_session_token(request), authn.session_days * 1440 if test_server() else ADMIN_MINUTES)
     _admin_log(request, on=True, until=until, confirmed_by=how)
     _log.info("admin mode on for %s (confirmed by %s)", one_line(mid), one_line(how))
 
