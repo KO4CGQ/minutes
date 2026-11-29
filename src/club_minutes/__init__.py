@@ -188,6 +188,12 @@ def main() -> None:
                 except Exception as e:  # noqa: BLE001
                     print(f"couldn't prune {name}: {e}")
             try:
+                from . import plugins
+                if n := plugins.drop_stale_temp_files():
+                    print(f"deleted {n} leftover add-on temp file(s)")
+            except Exception as e:  # noqa: BLE001
+                print(f"couldn't clear the add-on temp files: {e}")
+            try:
                 n, purged = prefs.purge_removed()
                 if n:
                     print(f"dropped the settings and sign-ins of {n} member(s) now Inactive, a Silent Key or off the roster")

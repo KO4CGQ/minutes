@@ -43,7 +43,8 @@ RECOMMENDED = {"every": "daily", "hour": 2, "keep_local": 7, "drive_keep": 30, "
 SKIP_SUFFIXES = (".lock", ".tmp")
 SKIP_DIRS = ("backups", "before-upgrade")  # the second: a copy of the data, taken before an upgrade (upgrade.py)
 SKIP_FILES = ("backup-settings.json",  # holds the S3 secret: re-enter it after a restore
-              "update-request.json", "update-running.json", "update-check.json", "update-check-next.json")  # a restore must not start or leave an update
+              "update-request.json", "update-running.json", "update-check.json", "update-check-next.json",  # a restore must not start or leave an update
+              "webhook-queue.json", "webhook-failure.json")  # a restore must never replay events already sent
 
 
 class BackupError(Exception):

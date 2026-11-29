@@ -116,10 +116,7 @@ def _v6(data: Path) -> None:
         row += [""] * (len(header) - len(row))
         if not str(row[i]).strip() and str(row[name]).strip():
             row[i] = derived_id(str(row[name]), str(row[call]))
-    tmp = p.with_suffix(".tmp")
-    tmp.write_text(json.dumps(tabs))
-    tmp.chmod(0o600)
-    tmp.replace(p)
+    _save(p, tabs, 0o600, indent=None)
 
 
 def _v7(data: Path) -> None:
@@ -136,7 +133,8 @@ def _v7(data: Path) -> None:
     p = data / "events.json"
     if not p.exists():
         return
-    evs = json.loads(p.read_text())["events"]
+    doc = json.loads(p.read_text())
+    evs = doc["events"]
     series = [e for e in evs if e.get("meeting")]
     for e in series:
         e.setdefault("changes", {})
@@ -157,18 +155,17 @@ def _v7(data: Path) -> None:
                     hit = True
         gone += [x] if hit else []
     evs = [x for x in evs if not any(x is g for g in gone)]
-    tmp = p.with_suffix(".tmp")
-    tmp.write_text(json.dumps({"events": evs}, indent=1))
-    tmp.replace(p)
+    _save(p, {**doc, "events": evs})  # the file's other top-level keys stay
 
 
-def _save(p: Path, obj, mode: int | None = None) -> None:
+def _save(p: Path, obj, mode: int = 0o600, indent: int | None = 1) -> None:
+    """Write by temp file + replace; the temp file is created with its mode (only the app can read it, unless given), never open then chmod."""
     import json
     import os
     tmp = p.with_suffix(".tmp")
-    tmp.write_text(json.dumps(obj, indent=1))
-    if mode:
-        os.chmod(tmp, mode)
+    tmp.unlink(missing_ok=True)  # a leftover keeps its old mode: os.open's mode applies only to a new file
+    with os.fdopen(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, mode), "w") as f:
+        f.write(json.dumps(obj, indent=indent))
     tmp.replace(p)
 
 
@@ -197,10 +194,11 @@ def _v8(data: Path) -> None:
         return
     out = data / "plugins" / "meet.json"
     plugin = json.loads(out.read_text()) if out.exists() else {}
-    plugin |= {k: block[k] for k in ("domain", "app_id", "room", "rooms", "adhoc") if block.get(k) is not None}
+    # what the plugin file already holds wins: after a crash and a re-run, the old places may be older than it
+    plugin = {k: block[k] for k in ("domain", "app_id", "room", "rooms", "adhoc") if block.get(k) is not None} | plugin
     if rp.exists():
-        plugin["openers"] = json.loads(rp.read_text() or "{}")
-    if op.exists() and op.read_text().strip():
+        plugin.setdefault("openers", json.loads(rp.read_text() or "{}"))
+    if op.exists() and op.read_text().strip() and "secret" not in plugin:
         plugin |= {"secret": op.read_text().strip(), "secret_made": op.stat().st_mtime}
     out.parent.mkdir(exist_ok=True)
     _save(out, plugin, 0o600)  # the plugin's file first: what's left of the old places is only removed after it
