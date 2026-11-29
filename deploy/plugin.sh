@@ -22,6 +22,10 @@ main() {
   retry() {  # the network steps: three tries, a short pause between
     local n; for n in 1 2 3; do "$@" && return 0; echo "Try $n of 3 failed." >&2; [ "$n" = 3 ] || sleep 5; done; return 1
   }
+  # shellcheck disable=SC2317,SC2329  # called through retry
+  fresh_clone() {  # $1 repo, $2 TAG, $3 folder: each try starts from an empty folder (a failed try leaves one behind)
+    rm -rf "$3" && timeout 120 git clone -q --depth 1 --branch "$2" -- "$1" "$3"
+  }
   git_env() {  # $1 NAME: its key, if it has one; host keys kept beside the keys (the first connection, at add, sets
     # them; a changed one is refused). Never a prompt: the nightly update runs with no one there.
     local key=""; [ -f "$KEYS/$1" ] && key="-i $KEYS/$1 -o IdentitiesOnly=yes"
@@ -33,17 +37,46 @@ main() {
     local repo=${2#git+}; repo=${repo%%#*}
     timeout 120 git ls-remote --tags --refs "$repo" | sed -n 's|.*refs/tags/\(v[0-9]*\.[0-9]*\.[0-9]*\)$|\1|p' | sort -V | tail -1
   }
-  put() {  # $1 NAME, $2 URL, $3 TAG: install that release into the app's environment
+  put() {  # $1 NAME, $2 URL, $3 TAG: install that release into the app's environment. Nothing from the plugin's repo
+    # runs as root: root only clones it (git runs no plugin code; root keeps the deploy key), the app's own user builds
+    # the wheel (the build backend runs as that user, which can write only the throwaway folder), and root installs that
+    # wheel alone with building off (--no-build), so a dependency that ships only source fails the install, not built as root.
     git_env "$1"
-    local at=${2%%#*}@$3
-    [[ "$2" == *#* ]] && at+="#${2#*#}"
+    local repo=${2%%#*} sub=""; repo=${repo#git+}
+    if [[ "$2" == *#subdirectory=* ]]; then sub=${2##*#subdirectory=}; sub=${sub%%&*}; fi
+    case "/$sub/" in */../*|//*) echo "URL: subdirectory must be a folder inside the repository" >&2; return 1 ;; esac
+    local pins w; pins=$(mktemp) && w=$(mktemp -d) || return 1
+    chmod 755 "$w"; mkdir "$w/wheel" "$w/work"  # work: the unprivileged user's; wheel: root's, where the built file is copied
+    local rc=0; build_install "$repo" "$sub" "$3" "$pins" "$w" || rc=$?
+    rm -rf "$pins" "$w"; return "$rc"
+  }
+  build_install() {  # $1 repo, $2 subdirectory, $3 TAG, $4 pins file, $5 throwaway folder (put removes it)
     # never moving the app's own packages from the versions it was tested with (its uv.lock)
     # and the app itself pinned too, so a plugin that depends on club-minutes can't pull another copy from PyPI
-    local pins; pins=$(mktemp)
-    { (cd "$APP" && uv export -q --frozen --no-dev --no-hashes --no-emit-project -o "$pins") &&
-      "$APP/.venv/bin/python" -c 'from importlib.metadata import version; print("club-minutes==" + version("club-minutes"))' >>"$pins"; } || { rm -f "$pins"; return 1; }
-    retry timeout 600 uv pip install -q --python "$APP/.venv/bin/python" -c "$pins" "$at" || { rm -f "$pins"; return 1; }
-    rm -f "$pins"
+    { (cd "$APP" && uv export -q --frozen --no-dev --no-hashes --no-emit-project -o "$4") &&
+      "$APP/.venv/bin/python" -c 'from importlib.metadata import version; print("club-minutes==" + version("club-minutes"))' >>"$4"; } || return 1
+    retry fresh_clone "$repo" "$3" "$5/work/src" || return 1
+    chown -R minutes:minutes "$5/work" || return 1
+    # as the app's own user (it exists, runs the app's Python, reaches the network): no groups, no new privileges, none
+    # of root's environment; its home and uv cache are in the throwaway folder
+    retry timeout 600 setpriv --reuid=minutes --regid=minutes --clear-groups --no-new-privs \
+      env -i PATH="$PATH" HOME="$5/work" UV_CACHE_DIR="$5/work/cache" UV_PYTHON_INSTALL_DIR="$APP/.uv-python" \
+      uv build -q --no-config --directory "$5/work" --wheel --python "$APP/.venv/bin/python" --out-dir "$5/work/out" "$5/work/src/$2" || return 1
+    local whl=("$5"/work/out/*.whl)  # written by the unprivileged build: exactly one, copied out of its reach before root reads it
+    { [ "${#whl[@]}" = 1 ] && [ -f "${whl[0]}" ] && [ ! -L "${whl[0]}" ]; } || { echo "The build made no single wheel" >&2; return 1; }
+    timeout 60 cp -P -- "${whl[0]}" "$5/wheel/" || return 1  # -P: never follows a link the build left; timeout: nor waits on a pipe
+    # Root runs the app's Python later (this script, update.sh's health check), and Python runs any .pth or
+    # sitecustomize in its site-packages at start: refuse a wheel that brings one, or scripts/data that land outside
+    # site-packages (.data/, e.g. over .venv/bin/python). Read as a zip by the system's Python, no site: no plugin code runs.
+    /usr/bin/python3 -I -S - "$5"/wheel/*.whl <<'PY' || { echo "The plugin's package holds files that would run outside the app (.pth, sitecustomize, .data): refused." >&2; return 1; }
+import sys, zipfile
+names = zipfile.ZipFile(sys.argv[1]).namelist()
+bad = [n for n in names if n.endswith(".pth") or n.rsplit("/", 1)[-1] in ("sitecustomize.py", "usercustomize.py")
+       or n.split("/", 1)[0].endswith(".data")]
+sys.exit(1 if bad else 0)
+PY
+    retry timeout 600 uv pip install -q --no-build --python "$APP/.venv/bin/python" -c "$4" "$5"/wheel/*.whl ||
+      { echo "Install failed. Dependencies must come as wheels: a package that ships only source isn't built as root." >&2; return 1; }
   }
   dist_of() {  # $1 NAME: the installed package whose entry point is NAME
     "$APP/.venv/bin/python" -c 'import sys
