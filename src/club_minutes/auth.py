@@ -595,9 +595,10 @@ def read_log(p: Path, last: int | None = None) -> list[dict]:
 
 def _logged_at(line: str) -> float:
     try:
-        return json.loads(line).get("at", 0)
+        at = json.loads(line).get("at", 0)
     except (ValueError, AttributeError):
         return 0  # a torn line: dropped at the next prune
+    return at if isinstance(at, int | float) else 0  # a date that isn't a number: dropped too, not a crash in the comparison
 
 
 @contextlib.contextmanager
