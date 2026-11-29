@@ -51,18 +51,18 @@ def test_link_limits_per_address_and_overall(a, monkeypatch):
             clock[0] += gap
             a.send_link("jane@example.org", ip=ip)
 
-    ask("9.9.9.9", 8)                                     # someone else asks again and again
+    ask("198.51.100.9", 8)                                     # someone else asks again and again
     assert len(a.sent) == auth_mod.EMAILS_PER_HOUR
-    ask("8.8.8.8")                                        # the member's own request still gets through
+    ask("198.51.100.8")                                        # the member's own request still gets through
     assert len(a.sent) == auth_mod.EMAILS_PER_HOUR + 1
-    ask("8.8.8.8", 3, gap=5)                              # quick repeats: nothing sent, nothing counted
+    ask("198.51.100.8", 3, gap=5)                              # quick repeats: nothing sent, nothing counted
     assert len(a.sent) == auth_mod.EMAILS_PER_HOUR + 1
-    assert [e["ip"] for e in a.events() if e["kind"] == "link_limit"] == ["9.9.9.9"] * 3
-    for ip in ("1.1.1.1", "1.0.0.1", "4.4.4.4", "4.2.2.2"):  # many addresses: 15 an hour in all
+    assert [e["ip"] for e in a.events() if e["kind"] == "link_limit"] == ["198.51.100.9"] * 3
+    for ip in ("198.51.100.11", "198.51.100.10", "4.4.4.4", "4.2.2.2"):  # many addresses: 15 an hour in all
         ask(ip, 5)
     assert len(a.sent) == auth_mod.LINKS_PER_HOUR_ALL
     clock[0] += 3600                                      # an hour later, links again
-    ask("8.8.8.8")
+    ask("198.51.100.8")
     assert len(a.sent) == auth_mod.LINKS_PER_HOUR_ALL + 1
 
 
@@ -172,9 +172,9 @@ def test_a_ban_cant_tell_a_members_address_from_an_unknown_one(a, monkeypatch):
     monkeypatch.setattr(auth_mod, "REPEAT_SECONDS", 0)  # a script waits out the double-click guard
     for _ in range(auth_mod.BAN_AFTER * 3):  # well past the member's link cap: the extra asks hit link_limit
         a.send_link("jane@example.org", ip="9.9.9.8")
-        a.send_link("stranger@example.org", ip="9.9.9.9")
+        a.send_link("stranger@example.org", ip="198.51.100.9")
     assert a.db.execute("select count(*) from events where kind='link_limit'").fetchone()[0]  # the cap was reached
-    assert not a.banned("9.9.9.8") and not a.banned("9.9.9.9")
+    assert not a.banned("9.9.9.8") and not a.banned("198.51.100.9")
 
 
 def test_one_address_cant_mail_the_whole_roster(a, monkeypatch):
@@ -186,6 +186,7 @@ def test_one_address_cant_mail_the_whole_roster(a, monkeypatch):
 
 
 def test_failed_attempts_ban_internet_addresses_only(a):
+    # public resolvers' addresses here: this checks internet-only behaviour, and every address reserved for examples counts as not on the internet
     for _ in range(auth_mod.BAN_AFTER * 2):  # links asked for unknown addresses: logged, never counted (a member's
         a.send_link("stranger@example.org", ip="9.9.9.9")  # address isn't, so a ban would tell them apart)
     assert not a.banned("9.9.9.9")
@@ -212,6 +213,7 @@ def test_failed_attempts_ban_internet_addresses_only(a):
 
 
 def test_banned_address_is_blocked_and_security_page_is_admins_only(tmp_path, monkeypatch):
+    # public resolvers' addresses here: this checks internet-only behaviour, and every address reserved for examples counts as not on the internet
     from fastapi.testclient import TestClient
 
     from club_minutes import web
@@ -256,16 +258,16 @@ def test_security_page_tabs(tmp_path, monkeypatch):
     monkeypatch.setattr(web.archive, "club", club)
     tok = a.new_session("n0admn", "Mozilla/5.0 (Windows NT 10.0) Chrome/130.0", "192.168.1.10", "passkey")
     a.set_admin(tok, 60)
-    a.ban("9.9.9.9", 24, "test", "automatic")
+    a.ban("198.51.100.9", 24, "test", "automatic")
     c = TestClient(web.app)
     c.cookies.set(web.COOKIE, tok)
     assert "Chrome on Windows" in c.get("/admin/security").text
     for t in ("devices", "failed", "bans", "admin", "uploads"):
         assert c.get(f"/admin/security/{t}").status_code == 200
-    assert "9.9.9.9" in c.get("/admin/security/bans").text and "9.9.9.9" not in c.get("/admin/security/uploads").text
+    assert "198.51.100.9" in c.get("/admin/security/bans").text and "198.51.100.9" not in c.get("/admin/security/uploads").text
     assert c.get("/admin/security/nope").status_code == 404
-    r = c.post("/admin/security/unban", data={"ip": "9.9.9.9"}, follow_redirects=False)
-    assert r.headers["location"] == "/admin/security/bans" and not a.banned("9.9.9.9")
+    r = c.post("/admin/security/unban", data={"ip": "198.51.100.9"}, follow_redirects=False)
+    assert r.headers["location"] == "/admin/security/bans" and not a.banned("198.51.100.9")
     # failed attempts: the browser is recorded, Details shows it (escaped) and the attempt's note; a banned address
     # says so and links to the bans; this admin's own address says "You" (it can't be banned from here)
     c.get("/login/link?t=nope", headers={"user-agent": "Mozilla/5.0 (X11; Linux) Firefox/150 <script>x</script>"}, follow_redirects=False)
@@ -415,7 +417,7 @@ def test_ipv6_bans_cover_the_64_and_old_bans_still_hold(a):
     assert not a.banned("2001:4860:9:9::77")
     a.db.execute("insert into bans values ('2001:4860:7:7::1', 0, null, 'from 1.0', 'automatic')")  # 1.0 kept the address
     assert a.banned("2001:4860:7:7::1")
-    assert auth_mod.ban_key("9.9.9.9") == "9.9.9.9"
+    assert auth_mod.ban_key("198.51.100.9") == "198.51.100.9"
 
 
 def test_old_links_dont_count_toward_a_ban_made_up_ones_do(a, tmp_path, monkeypatch):
@@ -435,6 +437,7 @@ def test_old_links_dont_count_toward_a_ban_made_up_ones_do(a, tmp_path, monkeypa
 
 
 def test_hostile_requests_are_logged_and_only_probes_count_toward_a_ban(a, tmp_path, monkeypatch):
+    # public resolvers' addresses here: this checks internet-only behaviour, and every address reserved for examples counts as not on the internet
     from fastapi.testclient import TestClient
 
     from club_minutes import web
@@ -500,8 +503,8 @@ def test_known_browser_links_have_their_own_cap(a, monkeypatch):
     for i in range(auth_mod.LINKS_PER_HOUR_ALL):          # strangers use up the all-addresses cap
         assert ask(f"7.7.{i}.1")
     assert not ask("7.7.99.1")
-    assert not ask("8.8.8.8", browser="forged")           # a made-up cookie is a stranger
-    assert not ask("8.8.8.8", browser=a.mark_known("n0bbbb", None))  # another member's cookie doesn't help
+    assert not ask("198.51.100.8", browser="forged")           # a made-up cookie is a stranger
+    assert not ask("198.51.100.8", browser=a.mark_known("n0bbbb", None))  # another member's cookie doesn't help
     for i in range(auth_mod.KNOWN_PER_HOUR):              # the known browser still gets links, up to its own cap
         assert ask(f"8.8.{i}.1", browser=mine)
     assert not ask("8.8.99.1", browser=mine)
@@ -517,7 +520,7 @@ def test_known_browser_links_have_their_own_cap(a, monkeypatch):
 def test_cli_links_count_toward_no_cap(a):
     for _ in range(20):
         a.create_link("n0aaaa")
-    a.send_link("jane@example.org", ip="9.9.9.9")
+    a.send_link("jane@example.org", ip="198.51.100.9")
     assert len(a.sent) == 1
 
 
