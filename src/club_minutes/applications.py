@@ -6,7 +6,7 @@ Kept in applications.json in the data folder ({"items": [...]}, mode 0600), read
   id, guest (the name on the Guests page), email, state, updated (when it last changed),
   token_hash, sent, expires, used     the link: only a hash is kept; it works until `expires` and once
   form {name, callsign, first_licensed, license_class, expires, street, city, state, zip, phone, email, occupation}
-  answers [{label, type, value}]      the club's questions as they were asked, so a later edit of them changes nothing
+  answers [{label, type, value, half}]  the club's questions as they were asked, so a later edit of them changes nothing
   statement, accepted, signed {name, at}  the club's statement shown above the signature, the sentence beside the box they ticked (none on paper), and the typed signature (name and time; no address is kept)
   sponsor {typed, id, asked, answer, at}  what the applicant typed; the member id (None until it matched exactly one
                                       Active member, or someone on the Guests page picked one); answer None, "yes" or "no";
@@ -15,7 +15,7 @@ Kept in applications.json in the data folder ({"items": [...]}, mode 0600), read
                                       (the fees are read from the Treasurer's records when the PDF is made); ballot: the
                                       vote recorded in a meeting's console {meeting, yes, no, passed} or {meeting, accepted,
                                       passed}, settled when those minutes are submitted (`settle`)
-  doc {club, contact, logo, ham, certificate, club_lines, amounts, dates, credit}   what the PDF shows of the club, as
+  doc {club, contact, logo, second, ham, certificate, requirements, order, size, headings, club_lines, amounts, dates, credit}   what the PDF shows of the club, as
                                       it stood when the application was signed (`_doc`), so later changes to Site or the
                                       Treasurer's amounts leave it as it was; sponsor.name and paper_by_name likewise
   ended, member                       when it was turned down or withdrawn; the member id it led to
@@ -47,6 +47,7 @@ from .club import (
     DETAIL_LABELS,
     INVITE_WORDS,
     NO_LICENSE,
+    PDF_HEADINGS,
     STATEMENT_WORDS,
     VOTE_PASSES,
     WELCOME_WORDS,
@@ -161,14 +162,18 @@ def statement(club: Club, text: str, now: float | None = None, guest: str | None
     return fill(text, words | {"guest": guest, "first_name": split_name(guest)[0]}, WELCOME_WORDS)
 
 
-def _doc(club: Club, now: float, keep: bool = True) -> dict:
+def _doc(club: Club, now: float, keep: bool = True, m: dict | None = None) -> dict:
     """The club's side of the application's PDF as it is now, kept with the application (the docstring's `doc`).
-    keep=False: for a PDF never stored (the preview), today's logo rather than a kept copy of it."""
+    keep=False: for a PDF never stored (the preview), today's pictures rather than kept copies; m: its settings as typed."""
     from . import treasurer
+    m = m or club.membership
     w = treasurer.fee_words(dt.date.fromtimestamp(now).isoformat())
     return {"club": club_name(club), "contact": [v for k in ("address", "phone", "website") if (v := club.info.get(k))],
-            "logo": branding.keep_logo() if keep else None, "ham": club.ham, "certificate": club.certificate["name"] if club.certificate else "",
-            "club_lines": list(club.membership["club_lines"]), "amounts": {"initiation": w.get("initiation_fee"), "certificate": w.get("certificate_fee")},
+            "logo": branding.keep_logo() if keep else None, "second": branding.keep_logo("second") if keep else None,
+            "ham": club.ham, "certificate": club.certificate["name"] if club.certificate else "",
+            "requirements": statement(club, m["requirements"], now) if m["requirements_pdf"] else "", "order": m["pdf_order"], "size": m["pdf_size"],
+            "headings": {k: m["pdf_headings"][k] or v for k, v in PDF_HEADINGS.items()},
+            "club_lines": list(m["club_lines"]), "amounts": {"initiation": w.get("initiation_fee"), "certificate": w.get("certificate_fee")},
             "dates": DATES["list"], "credit": not club.info.get("supports_app"), "sheet": sheet_colour()}
 
 
@@ -308,7 +313,7 @@ def _answers(form, f: dict, questions: list[dict]) -> list[dict]:
         if must and not (any(value["rows"].values()) if q["type"] == "grid" else value):
             raise ValueError(f"Please answer: {q['label']}")
         asked[q["id"]] = value
-        out.append({"label": q["label"], "type": q["type"], "value": value})
+        out.append({"label": q["label"], "type": q["type"], "value": value, **({"half": True} if q.get("half") else {})})
     return out
 
 
@@ -748,8 +753,8 @@ def sample(club: Club, m: dict, now: float | None = None) -> dict:
                  "long": "A longer sample answer.\nIt can run over several lines.",
                  "grid": {"cols": q.get("cols", []), "rows": {r: q.get("cols", [])[:1] for r in q.get("rows", [])}}}[q["type"]]
         asked[q["id"]] = value
-        answers.append({"label": q["label"], "type": q["type"], "value": value})
+        answers.append({"label": q["label"], "type": q["type"], "value": value, **({"half": True} if q.get("half") else {})})
     now = int(now or time.time())
     return {"form": f, "answers": answers, "statement": statement(club, m["statement"], now), "accepted": m["accept"], "signed": {"name": "Jane Doe", "at": now},
             "sponsor": {"typed": "", "id": None, "asked": None, "answer": None, "at": None, "confirmed": statement(club, m["sponsor_confirms"], now)},
-            "club": dict.fromkeys(("voted", "initiated", "fee_paid", "bond_paid"), ""), "doc": _doc(club, now, False) | {"club_lines": m["club_lines"]}}
+            "club": dict.fromkeys(("voted", "initiated", "fee_paid", "bond_paid"), ""), "doc": _doc(club, now, False, m)}

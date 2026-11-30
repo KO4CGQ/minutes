@@ -12,6 +12,7 @@
 {% else %}
 <h1>Apply to join {{ club.info.get('name') or club.label }}</h1>
 {% if welcome %}<div>{{ welcome }}</div>{% else %}<p>Thank you for your interest in joining {{ club.info.get('name') or club.label }}. Please fill in the form below; the club will be in touch.</p>{% endif %}
+{% if requirements %}<div>{{ requirements }}</div>{% endif %}
 {% if error %}<p class="msg err" role="alert">{{ error }}</p>{% endif %}
 <p class="hint"><span class="req" aria-hidden="true">*</span> Required</p>
 <form method="post" action="/apply/{{ token }}" class="profile">

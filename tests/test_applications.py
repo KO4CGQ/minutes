@@ -648,6 +648,53 @@ def test_a_question_shown_only_when_an_earlier_one_has_an_answer(env, monkeypatc
     assert "<h2>Built-in fields" in page and 'value="license_class:General"' in page  # License class can be picked too
 
 
+def test_the_pdfs_look_is_the_clubs_own_and_a_signed_one_keeps_it(env, monkeypatch, tmp_path):
+    from PIL import Image
+
+    from club_minutes import branding
+    from club_minutes import pdf as pdfmod
+    club, as_, sent, _ = env
+    monkeypatch.setattr(branding, "DATA", tmp_path)
+    monkeypatch.setattr(web, "admin_mode", lambda request: True)
+    club.save_app_admins({"n0bbbb"})
+    admin = as_("n0bbbb")
+
+    def read(a):
+        return " ".join("".join(p.extract_text() for p in pypdf.PdfReader(io.BytesIO(pdfmod.application(club, a))).pages).split())
+    text = read(applications.sample(club, club.membership))  # as it ships
+    assert text.index("Questions") < text.index("Signature of the applicant") and "21 or older" not in text
+    form = {"invite_after_visits": "3", "link_days": "30", "listed_days": "0", "listed_by": "days", "reapply_months": "24", "keep_days": "90",
+            "vote": "1", "vote_passes": "unanimous", "statement": "We agree.", "invite": "Hi {link}", "rows": "3", "requirements": "Be **21 or older**.",
+            "requirements_pdf": "1", "pdf_order": "after", "pdf_size": "small", "heading_questions": " Background  information ",
+            "label0": "One?", "type0": "yesno", "half0": "1", "label1": "Two?", "type1": "short", "half1": "1", "label2": "Tell us", "type2": "long", "half2": "1"}
+    assert "pick the questions" in admin.post("/admin/site/membership", data=form | {"pdf_order": "sideways"}).text
+    assert "heading is too long" in admin.post("/admin/site/membership", data=form | {"heading_club": "x" * 61}).text
+    assert "can use only" in admin.post("/admin/site/membership", data=form | {"requirements": "{guest}"}).text
+    admin.post("/admin/site/membership", data=form)
+    m = club.membership
+    assert m["pdf_headings"]["questions"] == "Background information" and [bool(q.get("half")) for q in m["questions"]] == [True, True, False]  # never a long one
+    page = admin.get("/admin/site/membership").text
+    assert 'name="half0" value="1" checked' in page and 'value="Background information"' in page
+    _, token = send_link(as_, sent)
+    assert "<strong>21 or older</strong>" in as_(None).get(f"/apply/{token}").text
+    b = io.BytesIO()
+    Image.new("RGB", (40, 40)).save(b, "PNG")
+    branding.save("second", b.getvalue())
+    answers = {k: v for k, v in good(club, token).items() if not k.startswith("q") or k == "qh"} | {"q0": "Yes", "q1": "Two here", "q2": "Long"}
+    as_(None).post(f"/apply/{token}", data=answers)
+    a = applications.find(token)
+    assert [len(r) for r in pdfmod._rows(a["answers"])] == [2, 1] and a["doc"]["second"]
+    text = read(a)
+    assert "21 or older" in text.split("Applicant")[0] and "Questions" not in text
+    assert text.index("Signature of the applicant") < text.index("Sponsor") < text.index("Background information") < text.index("For the club")
+    branding.reset("second")  # later changes leave the signed one as it was
+    admin.post("/admin/site/membership", data={"back": "1"})
+    assert read(a) == text and pdfmod._kept_second(a["doc"]["second"]) and pdfmod._kept_second("") is None and pdfmod._kept_second(None) is None
+    for bad in ({"pdf_size": "huge"}, {"pdf_headings": {"nope": "x"}}, {"requirements_pdf": "yes"}, {"requirements": "x" * 1001}):
+        with pytest.raises(ValueError):
+            clubmod._membership(bad)
+
+
 def test_the_pdf_is_compact_with_the_clubs_details_and_the_amounts_in_its_box(env, monkeypatch):
     import os
 

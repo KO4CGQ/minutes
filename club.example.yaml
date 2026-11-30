@@ -47,7 +47,12 @@ club:
 #   accept: "I accept these conditions."   # the sentence beside the box the guest must tick
 #   sponsor_confirms: "To your knowledge, the applicant is of good character."   # shown to the sponsor and kept on the PDF; empty: a built-in sentence
 #   club_lines: [Secretary signature, Date]   # blank lines added to the PDF's "For the club"
-#   questions:             # the club's own, in order; type: yesno, several (options), short, long or grid (rows and cols)
+#   requirements: "Applicants must be 21 or older."   # who may apply, on the form under the welcome text; empty: nothing
+#   requirements_pdf: false   # true: print it on the PDF too, under the title
+#   pdf_order: before      # the PDF's questions: before or after the statement, signature and sponsor
+#   pdf_size: normal       # the PDF's text: normal or small
+#   pdf_headings: {questions: Background}   # the PDF's own headings: applicant, questions, statement, sponsor, club
+#   questions:             # the club's own, in order (half: true shares a line of the PDF with the next half one); type: yesno, several (options), short, long or grid (rows and cols)
 #     - {label: "Have you been to a meeting before?", type: yesno}
 #     - {label: "Which bands do you use?", type: grid, rows: [20 m, 2 m], cols: [Fixed, Portable, Mobile]}
 #     - {id: heard1, label: "How did you hear about us?", type: one, options: [A friend, Online, Other]}   # id: six letters or digits, for show_if

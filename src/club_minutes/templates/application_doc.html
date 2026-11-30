@@ -31,6 +31,12 @@ table.grid th:first-child { text-align: left; }
 .lines { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); column-gap: 20pt; row-gap: 8pt; }
 .line span { display: block; border-bottom: 0.5pt solid #333; min-height: 20pt; padding: 0 3pt; line-height: 26pt; }  /* room to write or sign */
 .line b { display: block; font-size: 8pt; font-weight: 600; color: #333; padding-top: 1pt; }
+header .title { flex: 1; } .requirements { margin-top: 6pt; }
+/* two half-width questions side by side, kept together */
+.two { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); column-gap: 16pt; break-inside: avoid; }
+{% if doc.size == 'small' %}body { font-size: 8.5pt; line-height: 1.3; } h1 { font-size: 13pt; } h2 { font-size: 9.5pt; margin: 8pt 0 3pt; } .club { font-size: 9.5pt; }
+.q { margin-top: 2.5pt; } .statement { font-size: 8pt; } .fields { row-gap: 3pt; } .f small { font-size: 6.5pt; } table.grid { font-size: 7.5pt; }
+.sig { margin-top: 6pt; } .sig .name { font-size: 14pt; } .contact { font-size: 8pt; }{% endif %}
 {% if preview %}/* Site → Membership's previews: on every page (fixed repeats), behind the text */
 .watermark { position: fixed; top: 42%; left: -0.5in; right: -0.5in; transform: rotate(-35deg); text-align: center; font: bold 44pt/1.1 sans-serif; color: rgba(200, 30, 30, .13); letter-spacing: .06em; z-index: -1; }{% endif %}
 </style></head>
@@ -38,10 +44,11 @@ table.grid th:first-child { text-align: left; }
 {% if preview %}<div class="watermark" aria-hidden="true">PREVIEW<br>NOT A REAL APPLICATION</div>{% endif %}
 {% include "_pdf_credit.html" %}
 <header><img src="{{ logo }}" alt="">
-<div><div class="club">{{ doc.club }}</div><h1>Membership application</h1>
-{% if doc.contact %}<div class="contact">{{ doc.contact|join(' · ') }}</div>{% endif %}</div></header>
+<div class="title"><div class="club">{{ doc.club }}</div><h1>Membership application</h1>
+{% if doc.contact %}<div class="contact">{{ doc.contact|join(' · ') }}</div>{% endif %}</div>{% if second %}<img src="{{ second }}" alt="">{% endif %}</header>
+{% if requirements %}<div class="statement requirements">{{ requirements }}</div>{% endif %}
 
-<h2>Applicant</h2>
+<h2>{{ doc.headings.applicant }}</h2>
 {% set f = a.form %}
 <div class="fields">
 {% macro cell(label, value, w=1) %}{% if value %}<div class="f{{ ' w' ~ w if w > 1 }}"><small>{{ label }}</small><span>{{ value }}</span></div>{% endif %}{% endmacro %}
@@ -51,23 +58,27 @@ table.grid th:first-child { text-align: left; }
 {{ cell("Email", f.email, 2) }}
 </div>
 
-{% if a.answers %}<h2>Questions</h2>
-{% for q in a.answers %}<div{% if not (q.type == 'long' and (q.value or '').count('\n') + (q.value or '')|length // 90 > 25) %} class="qa"{% endif %}><p class="q">{{ q.label }}</p>
+{% macro question(q) %}<div{% if not (q.type == 'long' and (q.value or '').count('\n') + (q.value or '')|length // 90 > 25) %} class="qa"{% endif %}><p class="q">{{ q.label }}</p>
 {% if q.type == 'grid' %}<table class="grid"><tr><th></th>{% for c in q.value.cols %}<th>{{ c }}</th>{% endfor %}</tr>
 {% for row, ticked in q.value.rows.items() %}<tr><th>{{ row }}</th>{% for c in q.value.cols %}<td>{{ 'X' if c in ticked else '' }}</td>{% endfor %}</tr>{% endfor %}</table>
 {% elif q.type == 'several' %}<p class="a">{{ q.value|join(', ') or 'None' }}</p>
-{% else %}<p class="a">{{ q.value or '(no answer)' }}</p>{% endif %}</div>{% endfor %}{% endif %}
+{% else %}<p class="a">{{ q.value or '(no answer)' }}</p>{% endif %}</div>{% endmacro %}
+{% macro questions() %}{% if rows %}<h2>{{ doc.headings.questions }}</h2>
+{% for r in rows %}{% if r|length == 2 %}<div class="two">{{ question(r[0]) }}{{ question(r[1]) }}</div>{% else %}{{ question(r[0]) }}{% endif %}{% endfor %}{% endif %}{% endmacro %}
+{% if doc.order != 'after' %}{{ questions() }}{% endif %}
 
-{% if a.statement %}<h2>Statement</h2><div class="statement">{{ statement }}</div>{% endif %}
+{% if a.statement %}<h2>{{ doc.headings.statement }}</h2><div class="statement">{{ statement }}</div>{% endif %}
 {% if a.paper %}<p><b>Handed in on paper; recorded by {{ recorder }} on {{ when(a.signed.at) }}. The details are on the paper form.</b></p>
 {% else %}{% if a.accepted %}<p class="statement"><b>Agreed to:</b> {{ a.accepted }}</p>{% endif %}<div class="sig"><span class="x">✗</span><span class="name">{{ a.signed.name }}</span></div>
 <p class="siglabel">Signature of the applicant, signed electronically on {{ when(a.signed.at) }}</p>{% endif %}
 
-<div class="sponsor"><h2>Sponsor</h2>
+<div class="sponsor"><h2>{{ doc.headings.sponsor }}</h2>
 <p>{% if a.sponsor.id %}{{ sponsor }}{% else %}No sponsor named{% endif %}{% if a.sponsor.get('typed') %} (typed by the applicant: {{ a.sponsor.typed }}){% endif %}{% if a.sponsor.id %}: {% if a.sponsor.get('on_paper') %}signed the paper form (as recorded by {{ recorder }}){% elif a.sponsor.answer == 'yes' %}confirmed on {{ when(a.sponsor.at) }}{% elif a.sponsor.answer == 'no' %}declined on {{ when(a.sponsor.at) }}{% else %}hasn't answered yet{% endif %}{% endif %}.</p>
 {% if confirmed %}<div class="statement"><b>What the sponsor confirms:</b> {{ confirmed }}</div>{% endif %}</div>
 
-<div class="office"><h2>For the club</h2>
+{% if doc.order == 'after' %}{{ questions() }}{% endif %}
+
+<div class="office"><h2>{{ doc.headings.club }}</h2>
 <div class="lines">
 <div class="line"><span>{{ a.club.voted }}</span><b>Date voted on</b></div>
 <div class="line"><span>{{ a.club.initiated }}</span><b>Initiation date</b></div>

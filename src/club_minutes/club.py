@@ -280,10 +280,16 @@ INVITE_WORDS = {"guest": "the guest's name", "first_name": "the guest's first na
                 "next_meeting": "the next club meeting, e.g. Thursday, December 3 at 7:30 PM (empty if none)",
                 "visits": "how many times they have visited", "bylaws": "a link to the club's bylaws, which they can read without signing in", **FEE_WORDS}
 WELCOME_WORDS = {"guest": INVITE_WORDS["guest"], "first_name": INVITE_WORDS["first_name"], **STATEMENT_WORDS}  # the form's welcome text: only its guest sees it
+# The application PDF's section headings, as they ship; Site → Membership may reword each ("" keeps it)
+PDF_HEADINGS = {"applicant": "Applicant", "questions": "Questions", "statement": "Statement", "sponsor": "Sponsor", "club": "For the club"}
 MEMBERSHIP_DEFAULTS = {"link_days": 30, "listed_days": 0, "listed_by": "days", "vote": True, "vote_passes": "unanimous", "reapply_months": 24,
                        "keep_days": 90, "statement": DEFAULT_STATEMENT, "questions": [], "welcome": "", "fields": FIELD_DEFAULTS,
                        "hints": DEFAULT_HINTS, "accept": DEFAULT_ACCEPT,
-                       "invite": DEFAULT_INVITE, "sponsor_confirms": DEFAULT_SPONSOR, "club_lines": []}
+                       "invite": DEFAULT_INVITE, "sponsor_confirms": DEFAULT_SPONSOR, "club_lines": [],
+                       "requirements": "", "requirements_pdf": False, "pdf_order": "before", "pdf_size": "normal", "pdf_headings": dict.fromkeys(PDF_HEADINGS, "")}
+PDF_ORDERS = {"before": "Before the statement, signature and sponsor", "after": "After the statement, signature and sponsor"}
+PDF_SIZES = {"normal": "Normal", "small": "Small"}
+HALF_TYPES = ("yesno", "one", "several", "short")  # a question that may share a line of the PDF: a long answer or a grid needs the width
 FIELD_MODES = {"required": "Required", "optional": "Optional", "hidden": "Not asked"}  # name, email and the signature are always required
 LISTED_BY = {"days": "days", "meetings": "meetings"}
 VOTE_PASSES = {"unanimous": "Unanimous", "two_thirds": "Two thirds", "majority": "A majority"}
@@ -318,7 +324,8 @@ def clean_questions(raw, details: dict | None = None) -> list[dict]:
     """The club's own application questions, checked: each {id, label, type} plus options (one, several) or rows and cols
     (grid), lists of distinct non-empty lines, and optionally show_if: [{q, is}, ...], shown when any is met; q is an
     earlier question's id or a built-in field in details (field -> its choices), is one of its answers. The id is kept
-    (the editor carries it), else made from the label, the same in every process. Raises ValueError."""
+    (the editor carries it), else made from the label, the same in every process. half: two of these in a row share a
+    line of the PDF. Raises ValueError."""
     details = details or {}
     if not isinstance(raw, list) or len(raw) > 40:
         raise ValueError("The questions are a list of at most 40.")
@@ -335,6 +342,8 @@ def clean_questions(raw, details: dict | None = None) -> list[dict]:
         item = {"id": qid, "label": label, "type": q["type"]}
         if "required" in q and bool(q["required"]) != must_answer(item):
             item["required"] = bool(q["required"])  # kept only when it differs from the type's default
+        if q.get("half") and q["type"] in HALF_TYPES:
+            item["half"] = True
         for key, need in (("options", ("one", "several")), ("rows", ("grid",)), ("cols", ("grid",))):
             if q["type"] in need:
                 lines = list(dict.fromkeys(" ".join(str(x).split())[:100] for x in q.get(key) or [] if str(x).strip()))
@@ -406,6 +415,14 @@ def _membership(raw, classes: list[str] | None = None) -> dict:
     if not isinstance(out["sponsor_confirms"], str) or len(out["sponsor_confirms"]) > 3000:
         raise ValueError("club.yaml membership: sponsor_confirms is text of at most 3000 characters")
     out["sponsor_confirms"] = out["sponsor_confirms"].strip() or DEFAULT_SPONSOR
+    if not isinstance(out["requirements"], str) or len(out["requirements"]) > 1000 or not isinstance(out["requirements_pdf"], bool):
+        raise ValueError("club.yaml membership: requirements is text of at most 1000 characters, requirements_pdf true or false")
+    if out["pdf_order"] not in PDF_ORDERS or out["pdf_size"] not in PDF_SIZES:
+        raise ValueError("club.yaml membership: pdf_order is before or after, pdf_size normal or small")
+    h = out["pdf_headings"]
+    if not isinstance(h, dict) or set(h) - set(PDF_HEADINGS) or not all(isinstance(x, str) and len(x) <= 60 for x in h.values()):
+        raise ValueError("club.yaml membership: pdf_headings maps " + ", ".join(PDF_HEADINGS) + " to text of at most 60 characters")
+    out["pdf_headings"] = {k: " ".join(h.get(k, "").split()) for k in PDF_HEADINGS}
     return out
 
 

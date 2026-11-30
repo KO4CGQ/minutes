@@ -11,6 +11,7 @@ from club_minutes.auth import Auth
 from club_minutes.club import Club
 
 FIX = Path(__file__).parent / "fixtures"
+ICONS = ("logo", "favicon", "icon")  # the logo and what's made from it
 
 
 @pytest.fixture
@@ -44,7 +45,7 @@ def test_the_name_comes_from_site_then_club_yaml_then_the_callsign(data):
 def test_an_uploaded_logo_becomes_three_fresh_pngs_and_odd_files_are_refused(data):
     assert not branding.custom() and branding.path("logo").parent.name == "static"  # the plain one
     branding.save("logo", png())
-    sizes = {k: Image.open(branding.path(k)).size for k in branding.FILES}
+    sizes = {k: Image.open(branding.path(k)).size for k in ICONS}
     assert sizes == {"logo": (300, 200), "favicon": (64, 64), "icon": (180, 180)} and branding.custom()
     assert Image.open(branding.path("icon")).getpixel((0, 0))[3] == 255  # a phone icon has no see-through corners
     with pytest.raises(ValueError, match="isn't a picture"):
@@ -62,7 +63,7 @@ def test_each_picture_is_uploaded_and_reset_on_its_own(data):
     # the colour in the middle, rounded (resizing blends a shade or two)
     pixel = lambda kind: tuple(round(c / 255) * 255 for c in Image.open(branding.path(kind)).convert("RGB").getpixel((32, 32)))
     branding.save("logo", red)
-    assert [branding.source(k) for k in branding.FILES] == ["own", "logo", "logo"] and pixel("favicon") == (255, 0, 0)
+    assert [branding.source(k) for k in ICONS] == ["own", "logo", "logo"] and pixel("favicon") == (255, 0, 0)
     branding.save("favicon", blue)                                     # the tab icon on its own
     assert branding.source("favicon") == "own" and pixel("favicon") == (0, 0, 255)
     branding.save("logo", png(color=(0, 255, 0, 255)))                 # a new logo leaves it alone, redoes the phone icon
@@ -70,7 +71,7 @@ def test_each_picture_is_uploaded_and_reset_on_its_own(data):
     branding.reset("favicon")                                          # back to made from the logo
     assert branding.source("favicon") == "logo" and pixel("favicon") == (0, 255, 0)
     branding.save("icon", blue); branding.reset("logo")                # an own icon stays when the logo goes
-    assert [branding.source(k) for k in branding.FILES] == ["plain", "plain", "own"]
+    assert [branding.source(k) for k in ICONS] == ["plain", "plain", "own"]
     with pytest.raises(ValueError):
         branding.save("../../etc/passwd", blue)
 
@@ -109,6 +110,14 @@ def test_site_page_is_for_admins_in_admin_mode_and_the_pictures_are_public(data,
     assert anon.get("/brand/..%2Fclub.yaml").status_code == 404 and anon.get("/brand/secret.png").status_code == 404
     assert "a picture we can read" in amy.post("/admin/site/picture/icon", files={"file": ("x.png", b"not an image", "image/png")}).text
     assert bob.post("/admin/site/picture/logo/reset").status_code == 404 and branding.custom()   # members can't
+    # the second picture: none comes with the app, its icons and logo are left alone, a member can't upload it
+    assert anon.get("/brand/second.png").status_code == 404 and branding.keep_logo("second") == ""
+    assert bob.post("/admin/site/picture/second", files={"file": ("x.png", png(), "image/png")}).status_code == 404
+    assert "a picture we can read" in amy.post("/admin/site/picture/second", files={"file": ("x.png", b"not an image", "image/png")}).text
+    r = amy.post("/admin/site/picture/second", files={"file": ("x.png", png((40, 80)), "image/png")})
+    assert "Second picture on the membership application saved" in r.text and branding.source("favicon") == "logo"
+    assert Image.open(branding.path("second")).size == (40, 80) and branding.kept_logo(branding.keep_logo("second")).exists()
+    assert "removed" in amy.post("/admin/site/picture/second/reset").text and not branding.path("second").exists() and branding.custom()
 
 
 def test_behind_the_logo_is_picked_from_its_shape_unless_chosen(data):

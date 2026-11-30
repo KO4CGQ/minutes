@@ -83,7 +83,8 @@ def application(club, rec: dict, rp_id: str | None = None, preview: bool = False
     def when(t):
         return dt.datetime.fromtimestamp(t).strftime(doc["dates"] + ", %-I:%M %p") if t else ""
     html = _env(club, rp_id).get_template("application_doc.html").render(
-        a=rec, doc=doc, logo=_kept_logo(doc["logo"]), statement=richtext.render(rec.get("statement") or "", True),
+        a=rec, doc=doc, logo=_kept_logo(doc["logo"]), second=_kept_second(doc["second"]), requirements=richtext.render(doc["requirements"], True),
+        rows=_rows(rec.get("answers") or []), statement=richtext.render(rec.get("statement") or "", True),
         sponsor=sponsor.get("name") or club.name(sponsor.get("id")), recorder=rec.get("paper_by_name") or club.name(rec.get("paper_by")),
         when=when, fees=applications.fees(rec), confirmed=richtext.render(sponsor.get("confirmed") or "", True), credit=doc["credit"],
         sheet=doc.get("sheet") or applications.sheet_colour(), preview=preview)  # sheet: one signed before the colour was kept: today's
@@ -97,6 +98,26 @@ def _kept_logo(kid: str | None) -> str:
     if kid and (p := branding.kept_logo(kid)).exists():
         return p.as_uri()
     return branding.path("logo").as_uri()
+
+
+def _kept_second(kid: str | None) -> str | None:
+    """The second picture kept with an application ("": it had none), or today's (None, or its file is gone), if any."""
+    if kid == "":
+        return None
+    if kid and (p := branding.kept_logo(kid)).exists():
+        return p.as_uri()
+    return p.as_uri() if (p := branding.path("second")).exists() else None
+
+
+def _rows(answers: list[dict]) -> list[list[dict]]:
+    """The answers as the PDF's lines: two half-width ones in a row share a line, any other has its own."""
+    rows = []
+    for q in answers:
+        if q.get("half") and rows and len(rows[-1]) == 1 and rows[-1][0].get("half"):
+            rows[-1].append(q)
+        else:
+            rows.append([q])
+    return rows
 
 
 def kept(archive, m, rp_id: str | None) -> tuple[str, bytes]:

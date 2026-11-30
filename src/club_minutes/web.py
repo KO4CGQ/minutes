@@ -96,6 +96,9 @@ from .club import (
     INVITE_WORDS,
     LISTED_BY,
     MEMBERSHIP_DEFAULTS,
+    PDF_HEADINGS,
+    PDF_ORDERS,
+    PDF_SIZES,
     PERMISSIONS,
     PREVIEW,
     QUESTION_TYPES,
@@ -630,7 +633,7 @@ def brand_picture(name: str):
     """The club's logo and icons (uploaded on Site), or the plain ones that come with the app. Public: the sign-in
     page shows the logo."""
     kind = {v: k for k, v in branding.FILES.items()}.get(name)
-    if not kind:
+    if not kind or not branding.path(kind).exists():  # no second picture uploaded
         raise HTTPException(404)
     return FileResponse(branding.path(kind), media_type="image/png", headers={"Cache-Control": "public, max-age=86400"})
 
@@ -3058,7 +3061,7 @@ def site_page(request: Request, tab: str = "look", error: str = "", note: str = 
     fmts = {k: v for k, v in DATES.items() if k in ("list", "document", "short", "long")}
     sample = dt.date.today()  # the examples and the live preview show today
     return page(request, "site.html", tab=tab, error=error, note=note,
-                question_types=QUESTION_TYPES, vote_passes=VOTE_PASSES, listed_by=LISTED_BY, field_modes=FIELD_MODES, default_accept=DEFAULT_ACCEPT, default_sponsor=DEFAULT_SPONSOR, detail_labels=DETAIL_LABELS,
+                question_types=QUESTION_TYPES, vote_passes=VOTE_PASSES, listed_by=LISTED_BY, field_modes=FIELD_MODES, pdf_orders=PDF_ORDERS, pdf_sizes=PDF_SIZES, pdf_headings=PDF_HEADINGS, default_accept=DEFAULT_ACCEPT, default_sponsor=DEFAULT_SPONSOR, detail_labels=DETAIL_LABELS,
                 q_details=question_details(club.membership["fields"], club.license_classes if club.ham else None), invite_words=INVITE_WORDS, statement_words=STATEMENT_WORDS, welcome_words=WELCOME_WORDS, may_money=is_treasurer(request), word_builtin=treasurer.fee_words(sample.isoformat(), builtin=True), word_values=dict.fromkeys(FEE_WORDS) | applications.club_words(club) | treasurer.fee_words(sample.isoformat()), membership_here=any(k == "club.invite_after_visits" or k.startswith("membership.") for k in [f"{sec}.{k}" for sec, keys in club.site_settings.items() for k in keys]),
                 presets=DATE_PRESETS, fmts=fmts, preset=next((k for k, (_, v) in DATE_PRESETS.items() if v == fmts), "custom"),
                 dates_here="date_formats" in club.site_settings.get("club", {}), sample=sample,
@@ -3389,14 +3392,25 @@ def _membership_form(form, club) -> dict:
             qs.append((place, i, {"id": form.get(f"qid{i}"), "show_if": ifs,
                                   "label": label, "type": form.get(f"type{i}"), "options": _lines(form, f"options{i}"),
                                   "rows": _lines(form, f"qrows{i}"), "cols": _lines(form, f"qcols{i}"),
-                                  "required": bool(form.get(f"required{i}"))}))
+                                  "required": bool(form.get(f"required{i}")), "half": bool(form.get(f"half{i}"))}))
     v["questions"] = clean_questions([q for *_, q in sorted(qs, key=lambda t: t[:2])], question_details(v["fields"], club.license_classes if club.ham else None))
     v["club_lines"] = clean_lines(_lines(form, "club_lines"), "Lines for the club", 10, 80)
     v["sponsor_confirms"] = "\n".join(x.rstrip() for x in str(form.get("sponsor_confirms") or "").splitlines()).strip() or DEFAULT_SPONSOR
     if len(v["sponsor_confirms"]) > 3000:
         raise ValueError("What the sponsor confirms is too long (3000 characters at most).")
     check_words(v["sponsor_confirms"], STATEMENT_WORDS, "What the sponsor confirms")
-    if missing := [w for w in FEE_WORDS if "{" + w + "}" in v["sponsor_confirms"] and w not in treasurer.fee_words(dt.date.today().isoformat())]:
+    v["requirements"] = "\n".join(x.rstrip() for x in str(form.get("requirements") or "").splitlines()).strip()
+    if len(v["requirements"]) > 1000:
+        raise ValueError("Who may apply is too long (1000 characters at most).")
+    check_words(v["requirements"], STATEMENT_WORDS, "Who may apply")
+    v["requirements_pdf"] = bool(form.get("requirements_pdf"))
+    v["pdf_order"], v["pdf_size"] = form.get("pdf_order") or "before", form.get("pdf_size") or "normal"
+    if v["pdf_order"] not in PDF_ORDERS or v["pdf_size"] not in PDF_SIZES:
+        raise ValueError("The PDF: pick the questions' place and the text size from the lists.")
+    v["pdf_headings"] = {k: " ".join(str(form.get("heading_" + k) or "").split()) for k in PDF_HEADINGS}
+    if any(len(x) > 60 for x in v["pdf_headings"].values()):
+        raise ValueError("A heading is too long (60 characters at most).")
+    if missing := [w for w in FEE_WORDS if "{" + w + "}" in v["sponsor_confirms"] + v["requirements"] and w not in treasurer.fee_words(dt.date.today().isoformat())]:
         raise ValueError(f"{{{missing[0]}}} needs its amount: save it on the Treasurer pages (Settings) first.")
     return v
 
@@ -3464,7 +3478,7 @@ async def site_membership_preview(request: Request):
         return page(request, "apply.html", a=None, preview=True, error=str(e).removeprefix("club.yaml membership: "), form={})
     # filled in with Preview the PDF's made-up applicant; the settings as typed go along to its own Preview the PDF
     return page(request, "apply.html", a={"guest": ""}, preview=True, form=FormData(applications.sample_form(archive.club, v)), settings=list(sent.multi_items()), error="", token="", classes=[*archive.club.license_classes, applications.NO_LICENSE],
-                qh="", statement=richtext.render(applications.statement(archive.club, v["statement"])), welcome=richtext.render(applications.statement(archive.club, v["welcome"], guest="Jane Doe")), has_bylaws=(DATA / "bylaws.md").exists(),
+                qh="", statement=richtext.render(applications.statement(archive.club, v["statement"])), welcome=richtext.render(applications.statement(archive.club, v["welcome"], guest="Jane Doe")), requirements=richtext.render(applications.statement(archive.club, v["requirements"])), has_bylaws=(DATA / "bylaws.md").exists(),
                 fields=v["fields"], hints=_form_hints(v), accept=v["accept"], questions=v["questions"], conds=applications.conditions(v["questions"], question_details(v["fields"], archive.club.license_classes if archive.club.ham else None)), today=dt.date.today())
 
 
@@ -3640,7 +3654,7 @@ async def site_club(request: Request):
     return RedirectResponse("/admin/site/club?note=" + quote(note), status_code=303)
 
 
-SITE_PICTURES = {"logo": "Logo", "favicon": "Browser tab icon", "icon": "Phone home-screen icon"}
+SITE_PICTURES = {"logo": "Logo", "favicon": "Browser tab icon", "icon": "Phone home-screen icon", "second": "Second picture on the membership application"}
 
 
 @app.post("/admin/site/picture/{kind}")
@@ -3702,7 +3716,7 @@ def site_picture_reset(request: Request, kind: str):
         raise HTTPException(404)
     branding.reset(kind)
     _admin_log(request, site_picture=f"{SITE_PICTURES[kind]}: reset")
-    return RedirectResponse("/admin/site?note=" + quote(f"{SITE_PICTURES[kind]}: back to the default."), status_code=303)
+    return RedirectResponse("/admin/site?note=" + quote(f"{SITE_PICTURES[kind]}: " + ("removed." if kind == "second" else "back to the default.")), status_code=303)
 
 
 @app.get("/admin/stage", response_class=HTMLResponse)
@@ -4212,7 +4226,7 @@ def _form_hints(m: dict) -> dict:
 def _apply_page(request: Request, token: str, a: dict | None, form=None, error: str = "", status: int = 200) -> HTMLResponse:
     r = page(request, "apply.html", a=a, form=form or {}, error=error, token=token, classes=[*archive.club.license_classes, applications.NO_LICENSE],
              qh=applications.qhash(archive.club), statement=richtext.render(applications.statement(archive.club, archive.club.membership["statement"])),  # no names: a public page
-             welcome=richtext.render(applications.statement(archive.club, archive.club.membership["welcome"], guest=(a or {}).get("guest", ""))), has_bylaws=(DATA / "bylaws.md").exists(), fields=archive.club.membership["fields"],
+             welcome=richtext.render(applications.statement(archive.club, archive.club.membership["welcome"], guest=(a or {}).get("guest", ""))), requirements=richtext.render(applications.statement(archive.club, archive.club.membership["requirements"])), has_bylaws=(DATA / "bylaws.md").exists(), fields=archive.club.membership["fields"],
              hints=_form_hints(archive.club.membership), accept=archive.club.membership["accept"], questions=archive.club.membership["questions"], conds=applications.conditions(archive.club.membership["questions"], question_details(archive.club.membership["fields"], archive.club.license_classes if archive.club.ham else None)), today=dt.date.today())
     r.status_code = status
     r.headers["Cache-Control"] = "no-store"
