@@ -55,7 +55,7 @@ header .title { flex: 1; } .requirements { margin-top: 6pt; }
 {{ cell("Name", f.name, 2) }}{% if doc.ham %}{{ cell("Callsign", f.callsign) }}{{ cell("First licensed", f.first_licensed) }}{% endif %}
 {{ cell("Address", f.street, 2) }}{{ cell("City", f.city) }}{{ cell("State and ZIP", (f.state ~ " " ~ f.zip)|trim) }}
 {{ cell("Phone", f.phone) }}{% if doc.ham %}{{ cell("License class", f.license_class) }}{{ cell("License expires", f.expires) }}{% endif %}{{ cell("Occupation", f.occupation) }}
-{{ cell("Email", f.email, 2) }}
+{{ cell("Email", f.email, 2) }}{% if f.share is defined %}{{ cell("Members may see, in the roster", f.share|map('capitalize')|join(', ') or "None of these details", 2) }}{% endif %}
 </div>
 
 {% macro question(q) %}<div{% if not (q.type == 'long' and (q.value or '').count('\n') + (q.value or '')|length // 90 > 25) %} class="qa"{% endif %}><p class="q">{{ q.label }}</p>

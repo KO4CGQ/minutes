@@ -5,7 +5,8 @@ Kept in applications.json in the data folder ({"items": [...]}, mode 0600), read
 (`edit`), by the web app and the daily job alike. One item per application:
   id, guest (the name on the Guests page), email, state, updated (when it last changed),
   token_hash, sent, expires, used     the link: only a hash is kept; it works until `expires` and once
-  form {name, callsign, first_licensed, license_class, expires, street, city, state, zip, phone, email, occupation}
+  form {name, callsign, first_licensed, license_class, expires, street, city, state, zip, phone, email, occupation, share}
+                                      share: which of email, phone, address members may see once they're one (only when the club asks)
   answers [{label, type, value, half}]  the club's questions as they were asked, so a later edit of them changes nothing
   statement, accepted, signed {name, at}  the club's statement shown above the signature, the sentence beside the box they ticked (none on paper), and the typed signature (name and time; no address is kept)
   sponsor {typed, id, asked, answer, at}  what the applicant typed; the member id (None until it matched exactly one
@@ -243,7 +244,7 @@ def likely_sponsors(club: Club, typed: str, skip: str = "") -> list[str]:
 
 def qhash(club: Club) -> str:
     """A short hash of the club's questions and field settings, carried in the form to notice a change between showing and sending it."""
-    return hashlib.sha256(json.dumps([club.membership["questions"], club.membership["fields"]], sort_keys=True).encode()).hexdigest()[:12]
+    return hashlib.sha256(json.dumps([club.membership["questions"], club.membership["fields"], club.membership["directory"]], sort_keys=True).encode()).hexdigest()[:12]
 
 
 def _year(v: str) -> str:
@@ -317,6 +318,11 @@ def _answers(form, f: dict, questions: list[dict]) -> list[dict]:
     return out
 
 
+def shareable(fields: dict) -> list[str]:
+    """The details an applicant may let members see in the roster: the ones the form asks for (never the birthday)."""
+    return ["email", *(["phone"] if fields["phone"] != "hidden" else []), *(["address"] if fields["street"] != "hidden" else [])]
+
+
 def check(club: Club, form, m: dict | None = None) -> tuple[dict, list[dict], str]:
     """(the core details, the answers, the sponsor as typed) from the form, or a ValueError saying what's wrong.
     m: the settings to check against (Site → Membership's form preview: as typed on the tab); none: the club's, which
@@ -354,6 +360,8 @@ def check(club: Club, form, m: dict | None = None) -> tuple[dict, list[dict], st
             f["expires"] = dt.date.fromisoformat(f["expires"]).isoformat() if f["expires"] else ""
         except ValueError:
             raise ValueError("License expiry isn't a date.") from None
+    if m["directory"]:  # which of their details members may see, once a member; never one they left empty
+        f["share"] = [k for k in shareable(modes) if k in form.getlist("share") and (f["street"] if k == "address" else f[k])]
     answers = _answers(form, f, m["questions"])
     if not form.get("accept"):
         raise ValueError("Tick that you accept the conditions.")
@@ -365,7 +373,7 @@ def check(club: Club, form, m: dict | None = None) -> tuple[dict, list[dict], st
 def sample_form(club: Club, m: dict) -> list[tuple[str, str]]:
     """sample() as the application form's fields, to open Site → Membership's Preview the form filled in (signed too)."""
     s = sample(club, m)
-    out = [(k, v) for k, v in s["form"].items() if v] + [("sponsor", "John Doe"), ("accept", "1"), ("signature", s["signed"]["name"])]
+    out = [(k, x) for k, v in s["form"].items() for x in (v if isinstance(v, list) else [v]) if x] + [("sponsor", "John Doe"), ("accept", "1"), ("signature", s["signed"]["name"])]
     answers, asked = iter(s["answers"]), {k: s["form"].get(k, "") for k in DETAIL_LABELS}
     for i, q in enumerate(m["questions"]):  # sample()'s answers are the shown questions', in order
         if not shown(q, asked):
@@ -745,6 +753,8 @@ def sample(club: Club, m: dict, now: float | None = None) -> dict:
     if club.ham:
         f |= {"callsign": ask("callsign", "N0CALL"), "first_licensed": ask("first_licensed", "2019"),
               "license_class": ask("license_class", club.license_classes[0]), "expires": ask("expires", "2029-06-30")}
+    if m["directory"]:
+        f["share"] = shareable(m["fields"])[:2]
     answers, asked = [], {k: f.get(k, "") for k in DETAIL_LABELS}
     for q in m["questions"]:
         if not shown(q, asked):

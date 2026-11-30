@@ -1913,7 +1913,7 @@ def roster_add_form(request: Request, guest: str = "", application: str = "", er
     first, last = membership.split_name(g["name"]) if g else ("", "")
     f = {"first": first, "last": last, "callsign": (g or {}).get("callsign") or ""}
     if a := next((x for x in applications.load()["items"] if x["id"] == application and x["state"] == "candidate" and x["club"].get("voted")), None):
-        f = applications.prefill(a) | {"application": a["id"]}  # what they wrote, so nothing is typed twice
+        f = applications.prefill(a) | {"application": a["id"], **({"share": a["form"]["share"]} if "share" in a["form"] else {})}  # what they wrote, so nothing is typed twice
     return page(request, "roster_add.html", ready=ready, guest=g, f=f, error=error, classes=archive.club.license_classes,
                 today=dt.date.today().isoformat(), invite_after=archive.club.info.get("invite_after_visits", 3))
 
@@ -1921,13 +1921,16 @@ def roster_add_form(request: Request, guest: str = "", application: str = "", er
 @app.post("/roster/add", response_class=HTMLResponse)
 async def roster_add(request: Request, mid: str = Depends(roster_keeper)):
     form = dict(await request.form())
-    if not any(x["id"] == form.get("application") and x["state"] == "candidate" and x["club"].get("voted") for x in applications.load()["items"]):
+    a = next((x for x in applications.load()["items"] if x["id"] == form.get("application") and x["state"] == "candidate" and x["club"].get("voted")), None)
+    if not a:
         form.pop("application", None)  # only a candidate the club voted in is added from an application
+    chose = {"share": a["form"]["share"]} if a and "share" in a["form"] else {}  # their own choices, never what's posted here
+    form.pop("share", None)
     try:
-        new = await run_in_threadpool(membership.add_member, archive.club, form, mid, url=base_url(request), admin_ok=admin_mode(request))
+        new = await run_in_threadpool(membership.add_member, archive.club, form, mid, url=base_url(request), admin_ok=admin_mode(request), **chose)
     except (ValueError, SheetError) as e:
         ready = membership.ready_guests(archive.guests(), int(archive.club.info.get("invite_after_visits", 3)))
-        return page(request, "roster_add.html", ready=ready, guest=None, f=form, error=str(e),
+        return page(request, "roster_add.html", ready=ready, guest=None, f=form | chose, error=str(e),
                     classes=archive.club.license_classes, today=dt.date.today().isoformat(),
                     invite_after=archive.club.info.get("invite_after_visits", 3))
     if form.get("application"):
@@ -3403,6 +3406,7 @@ def _membership_form(form, club) -> dict:
     if len(v["requirements"]) > 1000:
         raise ValueError("Who may apply is too long (1000 characters at most).")
     check_words(v["requirements"], STATEMENT_WORDS, "Who may apply")
+    v["directory"] = bool(form.get("directory"))
     v["requirements_pdf"] = bool(form.get("requirements_pdf"))
     v["pdf_order"], v["pdf_size"] = form.get("pdf_order") or "before", form.get("pdf_size") or "normal"
     if v["pdf_order"] not in PDF_ORDERS or v["pdf_size"] not in PDF_SIZES:
@@ -3479,7 +3483,7 @@ async def site_membership_preview(request: Request):
     # filled in with Preview the PDF's made-up applicant; the settings as typed go along to its own Preview the PDF
     return page(request, "apply.html", a={"guest": ""}, preview=True, form=FormData(applications.sample_form(archive.club, v)), settings=list(sent.multi_items()), error="", token="", classes=[*archive.club.license_classes, applications.NO_LICENSE],
                 qh="", statement=richtext.render(applications.statement(archive.club, v["statement"])), welcome=richtext.render(applications.statement(archive.club, v["welcome"], guest="Jane Doe")), requirements=richtext.render(applications.statement(archive.club, v["requirements"])), has_bylaws=(DATA / "bylaws.md").exists(),
-                fields=v["fields"], hints=_form_hints(v), accept=v["accept"], questions=v["questions"], conds=applications.conditions(v["questions"], question_details(v["fields"], archive.club.license_classes if archive.club.ham else None)), today=dt.date.today())
+                fields=v["fields"], share=applications.shareable(v["fields"]) if v["directory"] else [], hints=_form_hints(v), accept=v["accept"], questions=v["questions"], conds=applications.conditions(v["questions"], question_details(v["fields"], archive.club.license_classes if archive.club.ham else None)), today=dt.date.today())
 
 
 def _roles_stamp() -> str:
@@ -4227,7 +4231,7 @@ def _apply_page(request: Request, token: str, a: dict | None, form=None, error: 
     r = page(request, "apply.html", a=a, form=form or {}, error=error, token=token, classes=[*archive.club.license_classes, applications.NO_LICENSE],
              qh=applications.qhash(archive.club), statement=richtext.render(applications.statement(archive.club, archive.club.membership["statement"])),  # no names: a public page
              welcome=richtext.render(applications.statement(archive.club, archive.club.membership["welcome"], guest=(a or {}).get("guest", ""))), requirements=richtext.render(applications.statement(archive.club, archive.club.membership["requirements"])), has_bylaws=(DATA / "bylaws.md").exists(), fields=archive.club.membership["fields"],
-             hints=_form_hints(archive.club.membership), accept=archive.club.membership["accept"], questions=archive.club.membership["questions"], conds=applications.conditions(archive.club.membership["questions"], question_details(archive.club.membership["fields"], archive.club.license_classes if archive.club.ham else None)), today=dt.date.today())
+             share=applications.shareable(archive.club.membership["fields"]) if archive.club.membership["directory"] else [], hints=_form_hints(archive.club.membership), accept=archive.club.membership["accept"], questions=archive.club.membership["questions"], conds=applications.conditions(archive.club.membership["questions"], question_details(archive.club.membership["fields"], archive.club.license_classes if archive.club.ham else None)), today=dt.date.today())
     r.status_code = status
     r.headers["Cache-Control"] = "no-store"
     return r

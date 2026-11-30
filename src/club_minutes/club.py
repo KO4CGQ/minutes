@@ -286,7 +286,7 @@ MEMBERSHIP_DEFAULTS = {"link_days": 30, "listed_days": 0, "listed_by": "days", "
                        "keep_days": 90, "statement": DEFAULT_STATEMENT, "questions": [], "welcome": "", "fields": FIELD_DEFAULTS,
                        "hints": DEFAULT_HINTS, "accept": DEFAULT_ACCEPT,
                        "invite": DEFAULT_INVITE, "sponsor_confirms": DEFAULT_SPONSOR, "club_lines": [],
-                       "requirements": "", "requirements_pdf": False, "pdf_order": "before", "pdf_size": "normal", "pdf_headings": dict.fromkeys(PDF_HEADINGS, "")}
+                       "directory": False, "requirements": "","requirements_pdf": False, "pdf_order": "before", "pdf_size": "normal", "pdf_headings": dict.fromkeys(PDF_HEADINGS, "")}
 PDF_ORDERS = {"before": "Before the statement, signature and sponsor", "after": "After the statement, signature and sponsor"}
 PDF_SIZES = {"normal": "Normal", "small": "Small"}
 HALF_TYPES = ("yesno", "one", "several", "short")  # a question that may share a line of the PDF: a long answer or a grid needs the width
@@ -415,8 +415,8 @@ def _membership(raw, classes: list[str] | None = None) -> dict:
     if not isinstance(out["sponsor_confirms"], str) or len(out["sponsor_confirms"]) > 3000:
         raise ValueError("club.yaml membership: sponsor_confirms is text of at most 3000 characters")
     out["sponsor_confirms"] = out["sponsor_confirms"].strip() or DEFAULT_SPONSOR
-    if not isinstance(out["requirements"], str) or len(out["requirements"]) > 1000 or not isinstance(out["requirements_pdf"], bool):
-        raise ValueError("club.yaml membership: requirements is text of at most 1000 characters, requirements_pdf true or false")
+    if not isinstance(out["requirements"], str) or len(out["requirements"]) > 1000 or not all(isinstance(out[k], bool) for k in ("requirements_pdf", "directory")):
+        raise ValueError("club.yaml membership: requirements is text of at most 1000 characters, requirements_pdf and directory true or false")
     if out["pdf_order"] not in PDF_ORDERS or out["pdf_size"] not in PDF_SIZES:
         raise ValueError("club.yaml membership: pdf_order is before or after, pdf_size normal or small")
     h = out["pdf_headings"]

@@ -47,6 +47,7 @@ club:
 #   accept: "I accept these conditions."   # the sentence beside the box the guest must tick
 #   sponsor_confirms: "To your knowledge, the applicant is of good character."   # shown to the sponsor and kept on the PDF; empty: a built-in sentence
 #   club_lines: [Secretary signature, Date]   # blank lines added to the PDF's "For the club"
+#   directory: false       # true: ask which details members may see in the roster; applied to their profile when they're added
 #   requirements: "Applicants must be 21 or older."   # who may apply, on the form under the welcome text; empty: nothing
 #   requirements_pdf: false   # true: print it on the PDF too, under the title
 #   pdf_order: before      # the PDF's questions: before or after the statement, signature and sponsor

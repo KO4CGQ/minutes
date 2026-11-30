@@ -193,6 +193,8 @@
 <input name="hint_{{ k }}" value="{{ m.hints[k] }}" maxlength="300" placeholder="Hint (optional)" aria-label="{{ label }}: hint">
 {% endfor %}
 </div>
+<label class="check"><input type="checkbox" name="directory" value="1"{{ ' checked' if m.directory }}> <span>Ask which details members may see in the roster (email, phone, address)</span></label>{{ origin('membership.directory') }}
+<p class="hint">Off until they tick them. When they're added as a member from the application, their choices become their profile's; they can change them there. The PDF shows them.</p>
 </details>
 <details class="card sitesec"><summary><h2>The club's own questions {{ origin('membership.questions') }}</h2></summary>
 <p class="hint">Asked after the core details (name, address, phone, email, occupation{% if club.ham %}, callsign and license{% endif %}). ▲ and ▼ set the order; the pencil opens one to change it; the trash can removes it (on Save). "Show only when" asks a question only after an earlier one is answered a certain way (a new question can be picked there once saved).</p>
@@ -385,7 +387,7 @@
 {% set USE = {"logo": "The top bar, the sign-in page, the minutes and their PDF" ~ (", the chow list." if module('chow') else "."),
               "favicon": "The browser tab and bookmarks. Small: a simple, square picture reads best.",
               "icon": "A phone's home screen, when the app is added to it. Shown on white.",
-              "second": "The membership application's PDF, opposite the club's logo: an organization the club belongs to, say. Optional."} %}
+              "second": "The membership application's PDF, opposite the club's logo: an organization the club belongs to, say. Optional; like the logo, anyone can see it."} %}
 {% set FROM = {"own": "The club's own", "logo": "Made from the logo", "plain": "The plain one that comes with the app"} %}
 <div class="sitepics">
 {% for kind, label in pictures.items() %}{% set src = source(kind) %}

@@ -36,6 +36,10 @@
   <label>Email{{ star() }} <input name="email" type="email" value="{{ got('email') }}" required maxlength="254" autocomplete="email">{{ hint('email') }}</label>
   {% if fields.occupation != 'hidden' %}<label>Occupation{{ star(fields.occupation == 'required') }} <input name="occupation" value="{{ got('occupation') }}"{{ req('occupation') }} maxlength="100">{{ hint('occupation') }}</label>{% endif %}
 
+  {% if share %}<fieldset><legend>Members may see, in the roster</legend>
+    <span class="hint">For when you're a member; officers can always see your details. You can change this in your profile then.</span>
+    {% set mine = form.getlist('share') if form.getlist is defined else [] %}{% for k in share %}<label class="check"><input type="checkbox" name="share" value="{{ k }}"{{ ' checked' if k in mine }}> <span>My {{ k }}</span></label>{% endfor %}</fieldset>{% endif %}
+
   {% for q in questions %}{% set i = loop.index0 %}{% set must = q.required if q.required is defined else q.type in ('yesno', 'one') %}
 {% set have = form.getlist('q' ~ i) if form.getlist is defined else [] %}{% set ask = must and not q.show_if %}{# a dependent question: required by the server only when shown #}
 {% set qa %} data-q="{{ q.id }}"{% if i in conds %} class="qif" data-c="{% for way in conds[i] %}{% for p, o in way %}{{ p }}.{{ o }}{{ ' ' if not loop.last }}{% endfor %}{{ '|' if not loop.last }}{% endfor %}"{% endif %}{% endset %}
