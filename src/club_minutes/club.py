@@ -287,7 +287,7 @@ MEMBERSHIP_DEFAULTS = {"link_days": 30, "listed_days": 0, "listed_by": "days", "
                        "hints": DEFAULT_HINTS, "accept": DEFAULT_ACCEPT,
                        "invite": DEFAULT_INVITE, "sponsor_confirms": DEFAULT_SPONSOR, "club_lines": [],
                        "directory": False, "requirements": "","requirements_pdf": False, "pdf_order": "before", "pdf_size": "normal", "pdf_headings": dict.fromkeys(PDF_HEADINGS, "")}
-PDF_ORDERS = {"before": "Before the statement, signature and sponsor", "after": "After the statement, signature and sponsor"}
+PDF_ORDERS = {"before": "Before the statement", "after": "After the sponsor"}  # short: a phone's width
 PDF_SIZES = {"normal": "Normal", "small": "Small"}
 HALF_TYPES = ("yesno", "one", "several", "short")  # a question that may share a line of the PDF: a long answer or a grid needs the width
 FIELD_MODES = {"required": "Required", "optional": "Optional", "hidden": "Not asked"}  # name, email and the signature are always required

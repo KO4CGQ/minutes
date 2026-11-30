@@ -3661,6 +3661,11 @@ async def site_club(request: Request):
 SITE_PICTURES = {"logo": "Logo", "favicon": "Browser tab icon", "icon": "Phone home-screen icon", "second": "Second picture on the membership application"}
 
 
+def _picture_tab(kind: str) -> str:
+    """The Site tab a picture is set on."""
+    return "/admin/site/membership" if kind == "second" else "/admin/site"
+
+
 @app.post("/admin/site/picture/{kind}")
 async def site_picture(request: Request, kind: str):
     """Upload one of the pictures (the logo also makes the icons that weren't uploaded on their own)."""
@@ -3670,12 +3675,13 @@ async def site_picture(request: Request, kind: str):
     form = await request.form()
     f = form.get("file")
     data = await f.read(limits.max_upload() + 1) if f is not None and hasattr(f, "read") else b""
+    tab = _picture_tab(kind)
     try:
         await run_in_threadpool(branding.save, kind, data)
     except ValueError as e:
-        return RedirectResponse("/admin/site?error=" + quote(str(e)), status_code=303)
+        return RedirectResponse(f"{tab}?error=" + quote(str(e)), status_code=303)
     _admin_log(request, site_picture=f"{SITE_PICTURES[kind]}: uploaded")
-    return RedirectResponse("/admin/site?note=" + quote(f"{SITE_PICTURES[kind]} saved."), status_code=303)
+    return RedirectResponse(f"{tab}?note=" + quote(f"{SITE_PICTURES[kind]} saved."), status_code=303)
 
 
 @app.get("/admin/site/colours/preview")
@@ -3720,7 +3726,7 @@ def site_picture_reset(request: Request, kind: str):
         raise HTTPException(404)
     branding.reset(kind)
     _admin_log(request, site_picture=f"{SITE_PICTURES[kind]}: reset")
-    return RedirectResponse("/admin/site?note=" + quote(f"{SITE_PICTURES[kind]}: " + ("removed." if kind == "second" else "back to the default.")), status_code=303)
+    return RedirectResponse(f"{_picture_tab(kind)}?note=" + quote(f"{SITE_PICTURES[kind]}: " + ("removed." if kind == "second" else "back to the default.")), status_code=303)
 
 
 @app.get("/admin/stage", response_class=HTMLResponse)

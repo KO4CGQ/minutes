@@ -116,6 +116,7 @@ def test_site_page_is_for_admins_in_admin_mode_and_the_pictures_are_public(data,
     assert "a picture we can read" in amy.post("/admin/site/picture/second", files={"file": ("x.png", b"not an image", "image/png")}).text
     r = amy.post("/admin/site/picture/second", files={"file": ("x.png", png((40, 80)), "image/png")})
     assert "Second picture on the membership application saved" in r.text and branding.source("favicon") == "logo"
+    assert r.url.path == "/admin/site/membership" and 'action="/admin/site/picture/second/reset"' in r.text and "picture/second" not in amy.get("/admin/site").text
     assert Image.open(branding.path("second")).size == (40, 80) and branding.kept_logo(branding.keep_logo("second")).exists()
     assert "removed" in amy.post("/admin/site/picture/second/reset").text and not branding.path("second").exists() and branding.custom()
 
