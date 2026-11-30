@@ -390,6 +390,7 @@ def test_console_comments_open_in_a_window_that_stays_open(tmp_path, monkeypatch
     s = business.load()
     x = business.add(s, "Fix the tower light", "n0admn", opened="2026-11-05")
     business.comment(s, x["id"], "n0admn", "The bulb is ordered.\n\nIt comes Friday.")
+    business.add(s, "Paint the shack", "n0admn", opened="2026-11-05")
     business.save(s)
     m = console.start(web.archive, dt.date(2026, 11, 12), "n0admn", recorder="n0admn")
     c = TestClient(web.app)
@@ -422,6 +423,20 @@ def test_console_comments_open_in_a_window_that_stays_open(tmp_path, monkeypatch
         sync_api.expect(page.get_by_role("dialog")).to_have_count(0)
         sync_api.expect(page.get_by_text("1 in the minutes")).to_be_visible()
         focused = page.evaluate("document.activeElement.textContent")
+        # an item's only comment deleted from its window: the next one said doesn't open the window by itself
+        page.evaluate("window.confirm = () => true")
+        item = page.locator(".bizitem").nth(1)
+        for text in ("Said by mistake", "Said again"):
+            item.get_by_text("Record what's said").click()
+            item.get_by_label("Who said it").fill("Jane Doe")
+            item.get_by_label("What they said").fill(text)
+            item.get_by_role("button", name="Add to the item and the minutes").click()
+            sync_api.expect(item.get_by_role("button", name="Comments (1)")).to_be_visible()
+            sync_api.expect(page.get_by_role("dialog")).to_have_count(0)
+            if text == "Said by mistake":
+                item.get_by_role("button", name="Comments (1)").click()
+                page.get_by_role("dialog").get_by_title("Delete (recorded by mistake)").click()
+                sync_api.expect(item.get_by_role("button", name="Comments (1)")).to_have_count(0)
         browser.close()
     assert "Comments (1)" in focused and not alerts, (focused, alerts)
 

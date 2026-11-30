@@ -697,7 +697,9 @@
         : [...(items.length ? items.map(row) : [h("p", { class: "muted" }, "No open items.")]),
           h("p", { class: "hint" }, "New items go in New Business. ", h("a", { href: "/business", target: "_blank", rel: "noopener" }, "All business items"))]));
       setTimeout(() => box.querySelectorAll("textarea").forEach(grow), 0);
-      if (reopen) { openFor = reopen; box.querySelector(`dialog[data-item="${CSS.escape(reopen)}"]`)?.showModal(); }
+      const again = reopen && box.querySelector(`dialog[data-item="${CSS.escape(reopen)}"]`);
+      openFor = again ? reopen : null;  // its last comment deleted: no window, and the next comment mustn't open one
+      again?.showModal();
     };
     draw();
     return h("div", {}, h("h2", {}, sec), shint(HINTS[sec]), box);
