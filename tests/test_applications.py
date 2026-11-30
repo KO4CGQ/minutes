@@ -1,4 +1,5 @@
 """Membership applications: the emailed link, the form, the sponsor, who may send, see and download, the purge, the settings."""
+import datetime as dt
 import io
 import json
 import re
@@ -648,6 +649,18 @@ def test_a_question_shown_only_when_an_earlier_one_has_an_answer(env, monkeypatc
     assert "<h2>Built-in fields" in page and 'value="license_class:General"' in page  # License class can be picked too
 
 
+def test_a_required_license_expiry_cant_be_past(env):
+    club, as_, sent, _ = env
+    _, token = send_link(as_, sent)
+    past = {"expires": "2020-01-01"}
+    assert 'min="' not in as_(None).get(f"/apply/{token}").text  # optional: any date
+    club.save_site_settings({("membership", "fields"): {**club.membership["fields"], "expires": "required"}})
+    assert f'min="{dt.date.today()}"' in as_(None).get(f"/apply/{token}").text
+    r = as_(None).post(f"/apply/{token}", data=good(club, token) | past)
+    assert r.status_code == 400 and "has expired" in r.text
+    assert as_(None).post(f"/apply/{token}", data=good(club, token) | {"expires": dt.date.today().isoformat()}).status_code == 200  # good through its last day
+
+
 def test_the_pdfs_look_is_the_clubs_own_and_a_signed_one_keeps_it(env, monkeypatch, tmp_path):
     from PIL import Image
 
@@ -676,7 +689,8 @@ def test_the_pdfs_look_is_the_clubs_own_and_a_signed_one_keeps_it(env, monkeypat
     page = admin.get("/admin/site/membership").text
     assert 'name="half0" value="1" checked' in page and 'value="Background information"' in page
     _, token = send_link(as_, sent)
-    assert "<strong>21 or older</strong>" in as_(None).get(f"/apply/{token}").text
+    page = as_(None).get(f"/apply/{token}").text
+    assert "<strong>21 or older</strong>" in page and page.count('class="half"') == 2  # side by side on a wide screen too
     b = io.BytesIO()
     Image.new("RGB", (40, 40)).save(b, "PNG")
     branding.save("second", b.getvalue())

@@ -289,7 +289,7 @@ MEMBERSHIP_DEFAULTS = {"link_days": 30, "listed_days": 0, "listed_by": "days", "
                        "directory": False, "requirements": "","requirements_pdf": False, "pdf_order": "before", "pdf_size": "normal", "pdf_headings": dict.fromkeys(PDF_HEADINGS, "")}
 PDF_ORDERS = {"before": "Before the statement", "after": "After the sponsor"}  # short: a phone's width
 PDF_SIZES = {"normal": "Normal", "small": "Small"}
-HALF_TYPES = ("yesno", "one", "several", "short")  # a question that may share a line of the PDF: a long answer or a grid needs the width
+HALF_TYPES = ("yesno", "one", "several", "short")  # a question that may share a line: a long answer or a grid needs the width
 FIELD_MODES = {"required": "Required", "optional": "Optional", "hidden": "Not asked"}  # name, email and the signature are always required
 LISTED_BY = {"days": "days", "meetings": "meetings"}
 VOTE_PASSES = {"unanimous": "Unanimous", "two_thirds": "Two thirds", "majority": "A majority"}
@@ -325,7 +325,7 @@ def clean_questions(raw, details: dict | None = None) -> list[dict]:
     (grid), lists of distinct non-empty lines, and optionally show_if: [{q, is}, ...], shown when any is met; q is an
     earlier question's id or a built-in field in details (field -> its choices), is one of its answers. The id is kept
     (the editor carries it), else made from the label, the same in every process. half: two of these in a row share a
-    line of the PDF. Raises ValueError."""
+    line, on the PDF and on a wide screen. Raises ValueError."""
     details = details or {}
     if not isinstance(raw, list) or len(raw) > 40:
         raise ValueError("The questions are a list of at most 40.")

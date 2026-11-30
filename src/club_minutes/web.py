@@ -3425,7 +3425,11 @@ async def site_membership(request: Request):
     questions (a number for the place, like the Agenda's sections). Only what differs from club.yaml's is kept."""
     _mid, form, club = _site_admin(request), await request.form(), archive.club
     keys = [("club", "invite_after_visits"), *(("membership", k) for k in MEMBERSHIP_DEFAULTS)]
+    pic = form.get("second")  # the PDF's second picture, if one was chosen
+    data = await pic.read(limits.max_upload() + 1) if hasattr(pic, "read") else b""
     try:
+        if data:
+            await run_in_threadpool(branding.check, data)  # before anything is saved
         if form.get("back"):
             values = dict.fromkeys(keys)
         else:
@@ -3435,6 +3439,12 @@ async def site_membership(request: Request):
             values = {("club", "invite_after_visits"): None if inv == int(yc.get("invite_after_visits") or 3) else inv,
                       **{("membership", k): None if x == base[k] else x for k, x in v.items()}}
         club.save_site_settings(values)
+        if data:
+            await run_in_threadpool(branding.save, "second", data)
+        elif form.get("second_remove"):
+            branding.reset("second")
+        if data or form.get("second_remove"):
+            _admin_log(request, site_picture="Second picture on the membership application: " + ("uploaded" if data else "removed"))
     except ValueError as e:
         return RedirectResponse("/admin/site/membership?error=" + quote(str(e).removeprefix("club.yaml membership: ")), status_code=303)
     _admin_log(request, site_membership="club.yaml" if form.get("back") else ", ".join(k for (_, k), x in values.items() if x is not None) or "club.yaml")
@@ -3481,7 +3491,7 @@ async def site_membership_preview(request: Request):
     except ValueError as e:
         return page(request, "apply.html", a=None, preview=True, error=str(e).removeprefix("club.yaml membership: "), form={})
     # filled in with Preview the PDF's made-up applicant; the settings as typed go along to its own Preview the PDF
-    return page(request, "apply.html", a={"guest": ""}, preview=True, form=FormData(applications.sample_form(archive.club, v)), settings=list(sent.multi_items()), error="", token="", classes=[*archive.club.license_classes, applications.NO_LICENSE],
+    return page(request, "apply.html", a={"guest": ""}, preview=True, form=FormData(applications.sample_form(archive.club, v)), settings=[(k, x) for k, x in sent.multi_items() if isinstance(x, str)], error="", token="", classes=[*archive.club.license_classes, applications.NO_LICENSE],
                 qh="", statement=richtext.render(applications.statement(archive.club, v["statement"])), welcome=richtext.render(applications.statement(archive.club, v["welcome"], guest="Jane Doe")), requirements=richtext.render(applications.statement(archive.club, v["requirements"])), has_bylaws=(DATA / "bylaws.md").exists(),
                 fields=v["fields"], share=applications.shareable(v["fields"]) if v["directory"] else [], hints=_form_hints(v), accept=v["accept"], questions=v["questions"], conds=applications.conditions(v["questions"], question_details(v["fields"], archive.club.license_classes if archive.club.ham else None)), today=dt.date.today())
 
@@ -3658,12 +3668,7 @@ async def site_club(request: Request):
     return RedirectResponse("/admin/site/club?note=" + quote(note), status_code=303)
 
 
-SITE_PICTURES = {"logo": "Logo", "favicon": "Browser tab icon", "icon": "Phone home-screen icon", "second": "Second picture on the membership application"}
-
-
-def _picture_tab(kind: str) -> str:
-    """The Site tab a picture is set on."""
-    return "/admin/site/membership" if kind == "second" else "/admin/site"
+SITE_PICTURES = {"logo": "Logo", "favicon": "Browser tab icon", "icon": "Phone home-screen icon"}
 
 
 @app.post("/admin/site/picture/{kind}")
@@ -3675,13 +3680,12 @@ async def site_picture(request: Request, kind: str):
     form = await request.form()
     f = form.get("file")
     data = await f.read(limits.max_upload() + 1) if f is not None and hasattr(f, "read") else b""
-    tab = _picture_tab(kind)
     try:
         await run_in_threadpool(branding.save, kind, data)
     except ValueError as e:
-        return RedirectResponse(f"{tab}?error=" + quote(str(e)), status_code=303)
+        return RedirectResponse("/admin/site?error=" + quote(str(e)), status_code=303)
     _admin_log(request, site_picture=f"{SITE_PICTURES[kind]}: uploaded")
-    return RedirectResponse(f"{tab}?note=" + quote(f"{SITE_PICTURES[kind]} saved."), status_code=303)
+    return RedirectResponse("/admin/site?note=" + quote(f"{SITE_PICTURES[kind]} saved."), status_code=303)
 
 
 @app.get("/admin/site/colours/preview")
@@ -3726,7 +3730,7 @@ def site_picture_reset(request: Request, kind: str):
         raise HTTPException(404)
     branding.reset(kind)
     _admin_log(request, site_picture=f"{SITE_PICTURES[kind]}: reset")
-    return RedirectResponse(f"{_picture_tab(kind)}?note=" + quote(f"{SITE_PICTURES[kind]}: " + ("removed." if kind == "second" else "back to the default.")), status_code=303)
+    return RedirectResponse("/admin/site?note=" + quote(f"{SITE_PICTURES[kind]}: back to the default."), status_code=303)
 
 
 @app.get("/admin/stage", response_class=HTMLResponse)

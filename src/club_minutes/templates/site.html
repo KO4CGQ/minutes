@@ -152,7 +152,7 @@
 {% elif tab == 'membership' %}
 <p class="muted">When a guest may apply to join, what happens to the application, and what it asks. Each change is in the admin log. Changes here win over club.yaml on the server. Who receives the applications is the "Receives membership applications" permission, under Roles.</p>
 {% set m = club.membership %}
-<form method="post" action="/admin/site/membership" class="profile sitemembership">
+<form method="post" action="/admin/site/membership" class="profile sitemembership" enctype="multipart/form-data">
 <input type="hidden" name="rows" value="{{ m.questions|length }}">
 <details class="card sitesec" open><summary><h2>Applying</h2></summary>
 <div class="fmtgrid">
@@ -206,7 +206,7 @@
   <label class="small">Type <select name="type{{ i }}">{% for k, label in question_types.items() %}<option value="{{ k }}"{{ ' selected' if q.type == k }}>{{ label }}</option>{% endfor %}</select></label>
   <label class="small">The question <input name="label{{ i }}" value="{{ q.label }}" maxlength="200"></label>
   <label class="check small"><input type="checkbox" name="required{{ i }}" value="1"{{ ' checked' if (q.required if q.required is defined else q.type in ('yesno', 'one')) }}> Must be answered{% if q.show_if %} <span class="muted">(when shown)</span>{% endif %}</label>
-  <label class="check small" data-for="yesno one several short"><input type="checkbox" name="half{{ i }}" value="1"{{ ' checked' if q.half }}> Half width on the PDF <span class="muted">(two in a row share a line)</span></label>
+  <label class="check small" data-for="yesno one several short"><input type="checkbox" name="half{{ i }}" value="1"{{ ' checked' if q.half }}> Half width <span class="muted">(two in a row share a line, on the PDF and on a wide screen)</span></label>
   <input type="hidden" name="qid{{ i }}" value="{{ q.id }}">
   <div class="small"><span id="qi{{ i }}">Show only when</span> <span class="muted">(any one ticked; empty: always)</span>
   <details class="multi" aria-labelledby="qi{{ i }}"><summary data-none="Always shown">{% for c in q.show_if or [] %}<span class="chip">{{ (detail_labels[c.q] if c.q in detail_labels else ((m.questions|selectattr('id', 'equalto', c.q)|first) or {}).label)|truncate(40) }}: {{ c.is }}</span>{% else %}Always shown{% endfor %}</summary><div class="multi-list">
@@ -232,28 +232,19 @@
 <label for="m-size">Text size</label><select id="m-size" name="pdf_size">{% for k, label in pdf_sizes.items() %}<option value="{{ k }}"{{ ' selected' if m.pdf_size == k }}>{{ label }}</option>{% endfor %}</select><span></span>
 {% for k, label in pdf_headings.items() %}<label for="m-h-{{ k }}">Heading: {{ label }}</label><input id="m-h-{{ k }}" name="heading_{{ k }}" value="{{ m.pdf_headings[k] }}" maxlength="60" placeholder="{{ label }}"><span></span>{% endfor %}
 </div>
-<p class="hint">The PDF only: on the form, the signature always comes last. A heading left empty keeps the one shown. Questions side by side: tick "Half width on the PDF" in each question. A second picture, opposite the club's logo, is added <a href="#second">below</a>.</p></details>
+<p class="hint">The PDF only: on the form, the signature always comes last. A heading left empty keeps the one shown. Questions side by side: tick "Half width" in each question.</p>
+{% set own = source("second") == "own" %}
+<h3>Second picture</h3>
+<div class="sitepic" id="second"><div class="thumb"><img{% if own %} src="{{ brand('second') }}"{% endif %} alt="{{ 'The second picture, now' if own }}"></div>
+<div class="about"><label for="m-second" class="small">{{ 'Change it' if own else 'None yet: choose one' }}</label> <input id="m-second" type="file" name="second" accept="image/png,image/jpeg,image/webp">
+{% if own %}<label class="check small"><input type="checkbox" name="second_remove" value="1"> <span>Remove it</span></label>{% endif %}</div></div>
+<p class="hint">Printed opposite the club's logo: an organization the club belongs to, say. Optional; like the logo, anyone can see it. PNG (best: it can have a see-through background), JPEG or WebP, up to {{ upload_mb }} MB. Saved with the rest; the previews show the saved one.</p></details>
 <details class="card sitesec"><summary><h2>The PDF's lines for the club {{ origin('membership.club_lines') }}</h2></summary>
 <span id="m-lines">More lines</span>{{ lines('club_lines', m.club_lines, 'Line for the club', 'Add a line', 80, 'm-lines') }}
 <p class="hint">The PDF ends with "{{ m.pdf_headings.club or pdf_headings.club }}": the date voted on, the initiation date and the initiation fee{% if club.certificate %} and {{ club.certificate.name }}{% endif %} paid, filled in by the app. Each one here is added as a blank line to sign or fill in, e.g. "Secretary signature" and "Date".</p></details>
 <p class="row"><button class="btn">Save</button> <button class="btn ghost" formaction="/admin/site/membership/preview" formtarget="_blank" formnovalidate>Preview the form</button> <button class="btn ghost" formaction="/admin/site/membership/pdf" formtarget="_blank" formnovalidate>Preview the PDF</button> <button type="button" class="btn ghost" data-discard hidden>Discard changes</button></p>
 </form>
 {% include "_multi.html" %}
-{# its own form, so outside the tab's: a picture is saved by itself #}
-{% set own = source("second") == "own" %}
-<div class="card sitesec" id="second"><h2>The PDF's second picture</h2>
-<p class="hint">Printed opposite the club's logo: an organization the club belongs to, say. Optional; like the logo, anyone can see it. PNG (best: it can have a see-through background), JPEG or WebP, up to {{ upload_mb }} MB. It has its own Save; save other changes on this page first.</p>
-<div class="sitepics"><div class="sitepic">
-  <div class="thumb"><img{% if own %} src="{{ brand('second') }}"{% endif %} alt="{{ 'The second picture, now' if own }}"></div>
-  <div class="about"><b>Second picture</b> <span class="unsaved" hidden>Not saved yet: this is a preview</span><br><span class="small">Now: {{ "The club's own" if own else "None" }}</span></div>
-  <div class="acts">
-    <form method="post" action="/admin/site/picture/second" enctype="multipart/form-data" data-preview>
-      <label class="btn small ghost pick">Choose…<input type="file" name="file" accept="image/png,image/jpeg,image/webp" aria-label="Choose a second picture"></label>
-      <span class="pend"><button class="btn small" data-save>Save</button> <button type="button" class="btn small ghost" data-cancel>Cancel</button></span>
-    </form>
-    {% if own %}<form method="post" action="/admin/site/picture/second/reset" data-confirm="Remove the second picture from the membership application?"><button class="btn small ghost">Remove</button></form>{% endif %}
-  </div>
-</div></div></div>
 {% if membership_here %}<form method="post" action="/admin/site/membership" data-confirm="Go back to club.yaml's membership settings?"><input type="hidden" name="back" value="1"><button class="btn small ghost">Back to club.yaml</button></form>{% endif %}
 {% elif tab == 'features' %}
 <p class="muted">Parts of the app the club uses. Each change is in the admin log; changes here win over club.yaml on the server. Turning a part off keeps its data.</p>
@@ -480,7 +471,7 @@
 })();
 </script>
 {% endif %}
-{% if tab in ('look', 'membership') %}<script nonce="{{ csp_nonce }}">
+{% if tab == 'look' %}<script nonce="{{ csp_nonce }}">
 // Preview, then Save: a chosen picture (or a new "behind it") shows in its card first; Cancel puts it back.
 // The chosen file is read as a data: address (the security policy allows those, not blob: ones).
 document.querySelectorAll("form[data-preview]").forEach((f) => {
@@ -539,7 +530,7 @@ for (const f of document.querySelectorAll("main form[method=post]")) {
   f.addEventListener("input", () => check(f)); f.addEventListener("change", () => check(f));
   f.addEventListener("reset", () => setTimeout(() => check(f)));
 }
-addEventListener("submit", (e) => { if (!e.defaultPrevented && e.submitter?.formTarget !== "_blank") unsaved.delete(e.target); });  // only the form sent: another's typing still asks before it's lost; on window: after any "Are you sure?" said no; a preview saves nothing
+addEventListener("submit", (e) => { if (!e.defaultPrevented && e.submitter?.formTarget !== "_blank") unsaved.clear(); });  // on window: after any "Are you sure?" said no; a preview saves nothing
 addEventListener("beforeunload", (e) => { if (unsaved.size) e.preventDefault(); });
 document.addEventListener("click", (e) => {
   if (e.target.matches("[data-discard]")) { unsaved.clear(); location.replace(location.pathname); }  // not reload: Firefox would keep the typing
@@ -619,6 +610,13 @@ for (const b of document.querySelectorAll("[data-add]")) {
 // A question shows only the boxes its type uses (choices for pick one or several, rows and columns for a grid)
 function qboxes(box) { box.hidden = !box.dataset.for.split(" ").includes(box.closest("details").querySelector("select[name^=type]").value); }
 document.querySelectorAll("[data-for]").forEach(qboxes);
+// the second picture as chosen, before Save (a data: address: the security policy allows those)
+document.getElementById("m-second")?.addEventListener("change", (e) => {
+  const img = document.querySelector("#second .thumb img"), f = e.target.files[0];
+  img.dataset.was ??= img.getAttribute("src") || "";
+  if (!f) { img.src = img.dataset.was; return; }
+  const r = new FileReader(); r.onload = () => { img.src = r.result; }; r.readAsDataURL(f);
+});
 document.addEventListener("change", (e) => { if (e.target.matches("select[name^=type]")) e.target.closest("details").querySelectorAll("[data-for]").forEach(qboxes); });
 </script>{% endif %}
 {% endblock %}

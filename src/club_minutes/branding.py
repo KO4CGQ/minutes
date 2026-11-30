@@ -160,6 +160,11 @@ def stamp() -> str:
     return str(max(int(f.stat().st_mtime_ns // 1_000_000) for f in files)) if files else "0"
 
 
+def check(data: bytes) -> None:
+    """Raises ValueError when `save` would refuse the picture."""
+    _open(data)
+
+
 def _open(data: bytes):
     """An uploaded picture, checked, the right way up, with see-through kept. Raises ValueError for the admin."""
     from PIL import Image, ImageOps, UnidentifiedImageError

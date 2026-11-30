@@ -112,13 +112,19 @@ def test_site_page_is_for_admins_in_admin_mode_and_the_pictures_are_public(data,
     assert bob.post("/admin/site/picture/logo/reset").status_code == 404 and branding.custom()   # members can't
     # the second picture: none comes with the app, its icons and logo are left alone, a member can't upload it
     assert anon.get("/brand/second.png").status_code == 404 and branding.keep_logo("second") == ""
-    assert bob.post("/admin/site/picture/second", files={"file": ("x.png", png(), "image/png")}).status_code == 404
-    assert "a picture we can read" in amy.post("/admin/site/picture/second", files={"file": ("x.png", b"not an image", "image/png")}).text
-    r = amy.post("/admin/site/picture/second", files={"file": ("x.png", png((40, 80)), "image/png")})
-    assert "Second picture on the membership application saved" in r.text and branding.source("favicon") == "logo"
-    assert r.url.path == "/admin/site/membership" and 'action="/admin/site/picture/second/reset"' in r.text and "picture/second" not in amy.get("/admin/site").text
+    form = {"invite_after_visits": "3", "link_days": "31", "listed_days": "0", "listed_by": "days", "reapply_months": "24", "keep_days": "90",
+            "vote_passes": "unanimous", "invite": "Hi {link}"}
+    up = lambda who, data, **more: who.post("/admin/site/membership", data=form | more, files={"second": ("x.png", data, "image/png")})
+    assert up(bob, png()).status_code in (403, 404) and not branding.path("second").exists()
+    assert "a picture we can read" in up(amy, b"not an image").text and club.membership["link_days"] == 30  # refused: nothing saved
+    up(amy, png((40, 80)))
+    assert club.membership["link_days"] == 31 and branding.source("favicon") == "logo" and 'name="second_remove"' in amy.get("/admin/site/membership").text
+    assert amy.post("/admin/site/membership/preview", data=form, files={"second": ("x.png", png(), "image/png")}).status_code == 200  # the file isn't carried along
     assert Image.open(branding.path("second")).size == (40, 80) and branding.kept_logo(branding.keep_logo("second")).exists()
-    assert "removed" in amy.post("/admin/site/picture/second/reset").text and not branding.path("second").exists() and branding.custom()
+    amy.post("/admin/site/membership", data=form)  # no file chosen: it stays
+    assert branding.path("second").exists()
+    amy.post("/admin/site/membership", data=form | {"second_remove": "1"})
+    assert not branding.path("second").exists() and branding.custom()
 
 
 def test_behind_the_logo_is_picked_from_its_shape_unless_chosen(data):

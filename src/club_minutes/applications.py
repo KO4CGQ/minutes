@@ -360,6 +360,8 @@ def check(club: Club, form, m: dict | None = None) -> tuple[dict, list[dict], st
             f["expires"] = dt.date.fromisoformat(f["expires"]).isoformat() if f["expires"] else ""
         except ValueError:
             raise ValueError("License expiry isn't a date.") from None
+        if f["expires"] and modes["expires"] == "required" and f["expires"] < dt.date.today().isoformat():
+            raise ValueError("Your license has expired: the club asks for a current one.")
     if m["directory"]:  # which of their details members may see, once a member; never one they left empty
         f["share"] = [k for k in shareable(modes) if k in form.getlist("share") and (f["street"] if k == "address" else f[k])]
     answers = _answers(form, f, m["questions"])
@@ -752,7 +754,7 @@ def sample(club: Club, m: dict, now: float | None = None) -> dict:
          "state": ask("state", "OH"), "zip": ask("zip", "45000"), "phone": ask("phone", "555-0100"), "occupation": ask("occupation", "Nurse")}
     if club.ham:
         f |= {"callsign": ask("callsign", "N0CALL"), "first_licensed": ask("first_licensed", "2019"),
-              "license_class": ask("license_class", club.license_classes[0]), "expires": ask("expires", "2029-06-30")}
+              "license_class": ask("license_class", club.license_classes[0]), "expires": ask("expires", f"{dt.date.today().year + 3}-06-30")}
     if m["directory"]:
         f["share"] = shareable(m["fields"])[:2]
     answers, asked = [], {k: f.get(k, "") for k in DETAIL_LABELS}

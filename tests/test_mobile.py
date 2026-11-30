@@ -798,26 +798,20 @@ def test_site_enter_saves_and_leaving_unsaved_asks(tmp_path, monkeypatch, engine
         except Exception:  # noqa: BLE001, S110  # the dismissed "Leave site?" stops the navigation
             pass
         assert asked == ["beforeunload"]
-        # Membership's second picture has its own form: chosen, it shows first; saved, it stays; other typing isn't lost by it
+        # Membership's second picture: chosen, it shows; saved with the tab
         page = browser.new_page()
         page.route("http://testserver/**", serve)
         asked.clear()
         page.on("dialog", lambda d: (asked.append(d.type), d.dismiss()))
         page.goto("http://testserver/admin/site/membership")
         pic = {"name": "x.png", "mimeType": "image/png", "buffer": (Path(branding.HERE) / "static" / "favicon.png").read_bytes()}
-        page.set_input_files("#second input[type=file]", pic)
-        page.wait_for_selector("#second .unsaved:visible")
-        assert page.get_attribute("#second .thumb img", "src").startswith("data:image/png")
+        page.locator("details:has(#m-order) > summary").click()
+        page.set_input_files("#m-second", pic)
+        page.wait_for_selector("#second img[src^='data:image/png']")
         if engine != "webkit":  # Playwright's WebKit leaves the file out of an intercepted upload
             with page.expect_navigation():
-                page.click("#second [data-save]")
-            assert page.is_visible("#second button:text('Remove')") and branding.path("second").exists() and not asked
-        page.locator("details:has(#m-req) > summary").click()
-        page.fill("#m-req", "Typed, not saved")
-        page.set_input_files("#second input[type=file]", pic)
-        page.click("#second [data-save]", no_wait_after=True)
-        page.wait_for_timeout(1000)
-        assert asked == ["beforeunload"] and page.input_value("#m-req") == "Typed, not saved"
+                page.click("form.sitemembership > p.row button:text-is('Save')")
+            assert page.locator("[name=second_remove]").count() == 1 and branding.path("second").exists() and not asked
         browser.close()
 
 
