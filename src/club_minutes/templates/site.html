@@ -206,7 +206,7 @@
   <label class="small">Type <select name="type{{ i }}">{% for k, label in question_types.items() %}<option value="{{ k }}"{{ ' selected' if q.type == k }}>{{ label }}</option>{% endfor %}</select></label>
   <label class="small">The question <input name="label{{ i }}" value="{{ q.label }}" maxlength="200"></label>
   <label class="check small"><input type="checkbox" name="required{{ i }}" value="1"{{ ' checked' if (q.required if q.required is defined else q.type in ('yesno', 'one')) }}> Must be answered{% if q.show_if %} <span class="muted">(when shown)</span>{% endif %}</label>
-  <label class="check small" data-for="yesno one several short"><input type="checkbox" name="half{{ i }}" value="1"{{ ' checked' if q.half }}> Half width <span class="muted">(two in a row share a line, on the PDF and on a wide screen)</span></label>
+  <label class="check small" data-for="yesno one several short grid"><input type="checkbox" name="half{{ i }}" value="1"{{ ' checked' if q.half }}> Half width <span class="muted">(two in a row share a line, on the PDF and on a wide screen; a grid too wide for it is unticked on Save)</span></label>
   <input type="hidden" name="qid{{ i }}" value="{{ q.id }}">
   <div class="small"><span id="qi{{ i }}">Show only when</span> <span class="muted">(any one ticked; empty: always)</span>
   <details class="multi" aria-labelledby="qi{{ i }}"><summary data-none="Always shown">{% for c in q.show_if or [] %}<span class="chip">{{ (detail_labels[c.q] if c.q in detail_labels else ((m.questions|selectattr('id', 'equalto', c.q)|first) or {}).label)|truncate(40) }}: {{ c.is }}</span>{% else %}Always shown{% endfor %}</summary><div class="multi-list">

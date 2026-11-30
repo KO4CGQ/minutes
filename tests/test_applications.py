@@ -649,6 +649,17 @@ def test_a_question_shown_only_when_an_earlier_one_has_an_answer(env, monkeypatc
     assert "<h2>Built-in fields" in page and 'value="license_class:General"' in page  # License class can be picked too
 
 
+def test_a_grid_is_half_width_only_when_it_fits():
+    def half(rows, cols, **more):
+        return clubmod.clean_questions([{"label": "Grid", "type": "grid", "rows": rows, "cols": cols, "half": True, **more}])[0].get("half")
+    assert half(["160M", "Microwave"], ["Fixed/Base", "Portable", "Mobile"]) and not half(["160M"], ["Portable"], half=False)
+    assert not half(["160M"], ["Fixed or base station", "Portable", "Mobile", "At work"]) and not half(["A row with a long label"], ["Portable", "Mobile", "Fixed"])
+    g = {"label": "G", "type": "grid", "half": True}
+    q = {"label": "Q", "type": "short", "half": True}
+    assert [[len(col) for col in r] for r in pdfmod._rows([g, q, q, q, q, q])] == [[1, 3], [1, 1]]  # three beside a grid, then as usual
+    assert [[len(col) for col in r] for r in pdfmod._rows([q, g, {"label": "L", "type": "long"}, q])] == [[1, 1], [1], [1]]
+
+
 def test_a_required_license_expiry_cant_be_past(env):
     club, as_, sent, _ = env
     _, token = send_link(as_, sent)

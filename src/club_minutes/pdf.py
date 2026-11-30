@@ -109,14 +109,18 @@ def _kept_second(kid: str | None) -> str | None:
     return p.as_uri() if (p := branding.path("second")).exists() else None
 
 
-def _rows(answers: list[dict]) -> list[list[dict]]:
-    """The answers as the PDF's lines: two half-width ones in a row share a line, any other has its own."""
+def _rows(answers: list[dict]) -> list[list[list[dict]]]:
+    """The answers as the PDF's lines, each its columns of answers: two half-width ones in a row share a line (up to three
+    stack beside a grid, which is tall; as the form does), any other has its own."""
     rows = []
     for q in answers:
-        if q.get("half") and rows and len(rows[-1]) == 1 and rows[-1][0].get("half"):
-            rows[-1].append(q)
+        last = rows[-1] if q.get("half") and rows and rows[-1][0][0].get("half") else None
+        if last and len(last) == 1:
+            last.append([q])
+        elif last and last[0][0]["type"] == "grid" and len(last[1]) < 3:
+            last[1].append(q)
         else:
-            rows.append([q])
+            rows.append([[q]])
     return rows
 
 

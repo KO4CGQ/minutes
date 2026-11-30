@@ -34,6 +34,7 @@ table.grid th:first-child { text-align: left; }
 header .title { flex: 1; } .requirements { margin-top: 6pt; }
 /* two half-width questions side by side, kept together */
 .two { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); column-gap: 16pt; break-inside: avoid; }
+.two table.grid th, .two table.grid td { padding: 1pt 4pt; overflow-wrap: anywhere; }
 {% if doc.size == 'small' %}body { font-size: 8.5pt; line-height: 1.3; } h1 { font-size: 13pt; } h2 { font-size: 9.5pt; margin: 8pt 0 3pt; } .club { font-size: 9.5pt; }
 .q { margin-top: 2.5pt; } .statement { font-size: 8pt; } .fields { row-gap: 3pt; } .f small { font-size: 6.5pt; } table.grid { font-size: 7.5pt; }
 .sig { margin-top: 6pt; } .sig .name { font-size: 14pt; } .contact { font-size: 8pt; }{% endif %}
@@ -64,7 +65,7 @@ header .title { flex: 1; } .requirements { margin-top: 6pt; }
 {% elif q.type == 'several' %}<p class="a">{{ q.value|join(', ') or 'None' }}</p>
 {% else %}<p class="a">{{ q.value or '(no answer)' }}</p>{% endif %}</div>{% endmacro %}
 {% macro questions() %}{% if rows %}<h2>{{ doc.headings.questions }}</h2>
-{% for r in rows %}{% if r|length == 2 %}<div class="two">{{ question(r[0]) }}{{ question(r[1]) }}</div>{% else %}{{ question(r[0]) }}{% endif %}{% endfor %}{% endif %}{% endmacro %}
+{% for r in rows %}{% if r|length == 2 %}<div class="two">{% for col in r %}<div>{% for q in col %}{{ question(q) }}{% endfor %}</div>{% endfor %}</div>{% else %}{{ question(r[0][0]) }}{% endif %}{% endfor %}{% endif %}{% endmacro %}
 {% if doc.order != 'after' %}{{ questions() }}{% endif %}
 
 {% if a.statement %}<h2>{{ doc.headings.statement }}</h2><div class="statement">{{ statement }}</div>{% endif %}

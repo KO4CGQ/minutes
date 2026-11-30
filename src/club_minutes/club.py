@@ -289,7 +289,15 @@ MEMBERSHIP_DEFAULTS = {"link_days": 30, "listed_days": 0, "listed_by": "days", "
                        "directory": False, "requirements": "","requirements_pdf": False, "pdf_order": "before", "pdf_size": "normal", "pdf_headings": dict.fromkeys(PDF_HEADINGS, "")}
 PDF_ORDERS = {"before": "Before the statement", "after": "After the sponsor"}  # short: a phone's width
 PDF_SIZES = {"normal": "Normal", "small": "Small"}
-HALF_TYPES = ("yesno", "one", "several", "short")  # a question that may share a line: a long answer or a grid needs the width
+HALF_TYPES = ("yesno", "one", "several", "short", "grid")  # a question that may share a line: a long answer needs the width, a grid fits or not
+
+
+def grid_fits(rows: list[str], cols: list[str]) -> bool:
+    """Whether a grid of ticks fits half the width, on the form (wide screens) and the PDF: from its labels' lengths."""
+    chars = max(map(len, rows)) + sum(map(len, cols))
+    return 7 * chars + 24 * (len(cols) + 1) <= 340  # px on the form, the tighter of the two for most grids
+
+
 FIELD_MODES = {"required": "Required", "optional": "Optional", "hidden": "Not asked"}  # name, email and the signature are always required
 LISTED_BY = {"days": "days", "meetings": "meetings"}
 VOTE_PASSES = {"unanimous": "Unanimous", "two_thirds": "Two thirds", "majority": "A majority"}
@@ -342,14 +350,14 @@ def clean_questions(raw, details: dict | None = None) -> list[dict]:
         item = {"id": qid, "label": label, "type": q["type"]}
         if "required" in q and bool(q["required"]) != must_answer(item):
             item["required"] = bool(q["required"])  # kept only when it differs from the type's default
-        if q.get("half") and q["type"] in HALF_TYPES:
-            item["half"] = True
         for key, need in (("options", ("one", "several")), ("rows", ("grid",)), ("cols", ("grid",))):
             if q["type"] in need:
                 lines = list(dict.fromkeys(" ".join(str(x).split())[:100] for x in q.get(key) or [] if str(x).strip()))
                 if not lines or len(lines) > 40:
                     raise ValueError(f"{label}: give {key} (one to 40).")
                 item[key] = lines
+        if q.get("half") and q["type"] in HALF_TYPES and (q["type"] != "grid" or grid_fits(item["rows"], item["cols"])):
+            item["half"] = True
         conds = q.get("show_if") or []
         conds = [conds] if isinstance(conds, dict) else conds  # one, as written by hand
         if not isinstance(conds, list) or len(conds) > 40:
