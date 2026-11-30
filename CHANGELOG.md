@@ -20,7 +20,7 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 - **When a member leaves**, their email, phone, address, birthday, photo and calendar feed link are deleted 90 days after they're made Inactive or a Silent Key. Their name, callsign, years of membership and offices are kept, and nothing is lost if they're made Active again in time.
 - **The PDFs** say "Page X of Y" when longer than a page, and a page break no longer splits an item of the minutes or an application's question from its answer.
 - In minutes made from now on, a faint line separates the items in every section, as it did in Community Reports. Minutes already published look as they did.
-- **The leader console:** starting a meeting marks you present (in person or online), the minutes can only be submitted once they're on screen, members' comments on a business item are shortened to two lines, and the other reports stay folded away until needed.
+- **The leader console:** starting a meeting marks you present (in person or online), the minutes can only be submitted once they're on screen, members' comments on a business item open in a window from its **Comments** button, and the other reports stay folded away until needed.
 - A member who changes callsign keeps everything: links to their page use the new callsign, and old links still work.
 - A meeting's leader and recorder can correct its minutes while they still lead meetings, not for good.
 
