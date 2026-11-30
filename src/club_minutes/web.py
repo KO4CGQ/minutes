@@ -339,16 +339,17 @@ async def require_login(request: Request, call_next):
             if not request.state.acting_as:
                 return HTMLResponse("You're viewing the app as another member, which is read-only. "
                                     "Stop viewing as them (banner at the top) to make changes.", status_code=403)
-            _admin_log(request, acted_as=request.state.viewing_as, did=f"{request.method} {path}"[:200])
+            shown = _SECRET_IN_PATH.sub(lambda m: (m[1] or m[2]) + "…", path)  # an application link's token stays out of the logs
+            _admin_log(request, acted_as=request.state.viewing_as, did=f"{request.method} {shown}"[:200])
             _log.info("%s acting as %s: %s %s", one_line(real), one_line(request.state.viewing_as), request.method,
-                      one_line(path))
+                      one_line(shown))
     if plugin and real and plugins.is_admin_path(plugin, path):  # a plugin's settings: admin mode only
         if not request.state.admin_until:
             if not archive.club.is_admin(real):
                 return HTMLResponse("Not Found", status_code=404)
             if request.method == "GET":
                 return RedirectResponse("/admin/confirm?next=" + quote(path), status_code=303)
-            return HTMLResponse("Turn on admin mode first.", status_code=403)
+            return refused_page(request, 403, ADMIN_FIRST)
         if request.method not in ("GET", "HEAD"):  # every change on a plugin's settings, as for the app's own
             _admin_log(request, plugin_admin=f"{request.method} {path}"[:200])
     if request.state.member or path.startswith(PUBLIC_PATHS) or plugins.is_public(path):  # every other plugin path needs sign-in
@@ -463,16 +464,33 @@ def passkey_here(request: Request, response: Response, member: str) -> Response:
     return response
 
 
+ADMIN_FIRST = "Turn on admin mode first."
+
+
+def refused_page(request: Request, code: int, detail: str) -> Response:
+    """The error page for a browser (any method). For "turn on admin mode first" it carries a link to the admin-mode
+    page that comes back to where the admin was: the page itself, or for a form's POST the page the form was on
+    (the form isn't resent: they press the button again)."""
+    if "text/html" not in request.headers.get("accept", ""):
+        return JSONResponse({"detail": detail}, status_code=code)
+    back = None
+    if detail == ADMIN_FIRST:
+        ref = urlsplit(request.headers.get("referer", ""))
+        back = _safe_next(request.url.path + (f"?{request.url.query}" if request.url.query else "")
+                          if request.method == "GET" else (ref.path + (f"?{ref.query}" if ref.query else "")) or "/admin")
+    r = page(request, "error.html", code=code, detail=detail, admin_back=back)
+    r.status_code = code
+    return r
+
+
 @app.exception_handler(StarletteHTTPException)
 async def http_error(request: Request, exc: StarletteHTTPException):
     """A page, not a line of JSON, when a browser opens an address that isn't there (or isn't allowed); the
     app's own scripts ask for JSON and still get it."""
     if exc.status_code == 403 and request.method not in ("GET", "HEAD") and getattr(request.state, "real_member", None):
         _security_event(request, "refused")  # a member trying something their role doesn't allow
-    if request.method == "GET" and "text/html" in request.headers.get("accept", "") and exc.status_code in (403, 404):
-        r = page(request, "error.html", code=exc.status_code, detail=exc.detail if exc.status_code == 403 else "")
-        r.status_code = exc.status_code
-        return r
+    if exc.status_code in (403, 404) and "text/html" in request.headers.get("accept", ""):
+        return refused_page(request, exc.status_code, exc.detail if exc.status_code == 403 else "")
     return await http_exception_handler(request, exc)
 
 
@@ -1197,7 +1215,7 @@ def treasurer_page(request: Request, tab: str = "standing", error: str = "", eve
                 regular_all=s["regular"], every=treasurer.EVERY, cats=treasurer.categories(s), guess=lambda t: treasurer.guess(t, s), modes=treasurer.MODES, rates=rates,
                 labels=treasurer.labels(club), kinds=[k for k in (treasurer.KINDS if edit else treasurer.NO_MEMBER) if (k != "chow" or chow_on) and (k != "certificate" or club.certificate)], accounts=c["accounts"] if edit else kept,
                 rate=treasurer.rate, rate_step=treasurer.step, dues_text=treasurer.dues_text, saved_rates=treasurer.saved_rates(s), admins=' or '.join(sorted(club.name(a) for a in club.all_admins)),
-                money=treasurer.money, today=dt.date.today().isoformat(), fmt=lambda d: show_date(d, "day_year"))
+                money=treasurer.money, unused_accounts=treasurer.unused_accounts(s), today=dt.date.today().isoformat(), fmt=lambda d: show_date(d, "day_year"))
 
 
 def money_change(fn, tab: str):
@@ -2137,14 +2155,16 @@ def _original_hidden(request: Request, m) -> bool:
 
 
 @app.get("/meetings/{slug}", response_class=HTMLResponse)
-def view(request: Request, slug: str, v: str = "", sent: str = ""):
+def view(request: Request, slug: str, v: str = "", sent: str = "", check: str = ""):
     current, m = get_meeting(slug), _version(request, slug, v)
     has_original = (bool(m.source) and (archive.root / slug / "original.pdf").exists()  # only minutes imported from before the app
                     and not _original_hidden(request, current))
-    return page(request, "meeting.html", m=m, current=current, has_original=has_original,
+    can_correct = corrections.may_correct(archive.club, current, request.state.member, admin_mode(request))
+    to_check = business.from_meeting(business.load(), current.slug) if check and can_correct else []
+    return page(request, "meeting.html", m=m, current=current, has_original=has_original, to_check=to_check,
                 emailed=console.email_status(archive, slug), unsent=console.unsent(archive, slug), sent_note=SENT_NOTES.get(sent),
                 notice=console.email_status(archive, slug, f"emailed.v{current.version}.json") if current.version > 1 else None,
-                can_correct=corrections.may_correct(archive.club, current, request.state.member, admin_mode(request)),
+                can_correct=can_correct,
                 prev_hidden=m.version > 1 and corrections.hidden_version(current, m.version - 1) and not _may_see_hidden(request, current))
 
 
@@ -2218,7 +2238,7 @@ async def correct_save(request: Request, background: BackgroundTasks, slug: str)
     if notice:
         background.add_task(corrections.email_notice, archive, slug, what, lambda: render_pdf(archive.by_slug[slug]),
                             f"{base_url(request)}/meetings/{slug}")
-    return RedirectResponse(f"/meetings/{m.slug}", status_code=303)
+    return RedirectResponse(f"/meetings/{m.slug}" + ("?check=business" if private else ""), status_code=303)
 
 
 @app.post("/meetings/{slug}/reviewed")
@@ -3176,6 +3196,8 @@ async def site_webhooks(request: Request):
     url, kinds = (form.get("webhook_url") or "").strip(), [k for k in webhooks.KINDS if form.get(f"kind_{k}")]
     if url and not webhooks.valid_url(url):
         return RedirectResponse("/admin/site/connections?error=" + quote("Event webhooks: the address must start with https:// (http:// only for localhost)."), status_code=303)
+    if url != webhooks._settings().get("url", "") and (again := fresh_confirm(request, "/admin/site/connections")):
+        return again  # a new address gets every event: confirm it's really them first, then they save again
     archive.club.save_site_settings({("webhooks", "url"): url, ("webhooks", "kinds"): kinds})
     _admin_log(request, site_webhooks=f"{urlsplit(url).hostname or 'no address'}: {', '.join(kinds) or 'none'}")
     return RedirectResponse("/admin/site/connections?note=" + quote("Saved."), status_code=303)
@@ -3183,9 +3205,11 @@ async def site_webhooks(request: Request):
 
 @app.post("/admin/site/webhook-secret", response_class=HTMLResponse)
 def site_webhook_secret(request: Request):
-    """Make a new signing secret for event webhooks and show it once. Admin mode is enough: the secret only signs events
-    to the club's own service, whose address an admin can change anyway."""
+    """Make a new signing secret for event webhooks and show it once. Needs a fresh confirmation, like a changed address:
+    whoever holds the secret can sign events the service will believe."""
     _site_admin(request)
+    if again := fresh_confirm(request, "/admin/site/connections"):
+        return again
     value = webhooks.new_secret()
     _admin_log(request, webhook_secret="made a new one")
     r = page(request, "webhook_secret.html", value=value)
@@ -3749,6 +3773,7 @@ def calendar_public(request: Request, view: str = "agenda", start: str = "", mon
     return _calendar(request, view, start, month, None, weeks)
 
 
+CALENDAR_NOTES = {"chow-busy": "Chow was already set for the new date, so the old date's chow stays where it was. Fix it on the Chow page."}  # codes, never text from the link
 AGENDA_WEEKS = {8: "8 weeks", 13: "3 months", 26: "6 months", 52: "a year"}
 
 
@@ -3770,15 +3795,15 @@ def _calendar(request: Request, view: str, start: str, month: str, mid: str | No
     else:
         view, lo, hi = "agenda", start_day, start_day + dt.timedelta(days=7 * weeks - 1)
     public = mid is None
-    items, note = calview.entries(archive.club, archive, mid, lo, hi, public=public)
+    items, _ = calview.entries(archive.club, archive, mid, lo, hi, public=public)
     by_day: dict[dt.date, list] = {}
     for e in items:
         for d in e.days(lo, hi):
             by_day.setdefault(d, []).append(e)
     kinds = {k: v for k, v in calview.kinds(archive.club).items() if not public or k in calview.public_kinds(archive.club)}
     repeats = {e["id"]: events.repeat_label(e["start"], e["repeat"]) for e in events.load() if e.get("repeat")}
-    return page(request, "calendar.html", view=view, lo=lo, hi=hi, first=first, today=today, by_day=by_day, note=note, public=public,
-                items=items, repeats=repeats, weekdays=[dt.date(2024, 1, 1 + (ws + i) % 7).strftime("%a") for i in range(7)],
+    return page(request, "calendar.html", view=view, lo=lo, hi=hi, first=first, today=today, by_day=by_day, note=CALENDAR_NOTES.get(request.query_params.get("note", ""), ""), public=public,
+                items=items, chat_cancel=webhooks.active("meeting_cancelled"), chat_move=webhooks.active("meeting_moved"), repeats=repeats, weekdays=[dt.date(2024, 1, 1 + (ws + i) % 7).strftime("%a") for i in range(7)],
                 kinds=kinds, base="/calendar/public" if public else "/calendar",
                 can_edit=not public and can_edit_calendar_now(request), can_moderate=not public and moderates(request),
                 prev_month=(first - dt.timedelta(days=1)).strftime("%Y-%m"), next_month=(first + dt.timedelta(days=32)).strftime("%Y-%m"),
@@ -3960,7 +3985,7 @@ def calendar_meeting(request: Request, what: str, id: str = Form(...), d: str = 
         raise HTTPException(404, "That event isn't on the calendar any more.")
     except ValueError as x:
         return RedirectResponse(f"/calendar?error={quote(str(x))}", status_code=303)
-    note = f"&note={quote(' '.join(notes))}" if notes else ""
+    note = f"&note={notes[0]}" if notes else ""  # a code from CALENDAR_NOTES
     return RedirectResponse(f"/calendar?start={dt.date.fromisoformat(d)}{note}", status_code=303)  # d is a real date: checked above
 
 

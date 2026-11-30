@@ -25,6 +25,7 @@ KINDS = {
     "minutes": ("Meeting minutes", {"pdf": "Email them with the PDF attached", "link": "Email a link to read them online",
                                     "off": "Don't email them"}, "pdf"),
     "digest": ("Meeting-day reminder", {"on": "Send it", "off": "Don't send it"}, "on"),
+    "meetings": ("Meeting cancelled or moved", {"on": "Email me", "off": "Don't email me"}, "on"),
     "business": ("Club business you're looking after", {"now": "Remind me", "off": "Don't remind me"}, "now"),
     "chowlist": ("The chow list", {"pdf": "Email it with the PDF attached", "link": "Email a link to it online",
                                    "off": "Don't email it"}, "pdf"),
@@ -34,6 +35,7 @@ HELP = {
     "minutes": "Sent the night of the meeting, once they're finished.",
     "digest": "The morning of each meeting: when it starts, {chow}any club business you're looking after, upcoming events, "
               "and a link to last week's minutes.",
+    "meetings": "When a meeting is cancelled, moved to another date, or back on.",
     "business": "When something you took on at a meeting is due soon, or overdue.",
     "chowlist": "When the Secretary sends out the chow schedule: a new list, or one that has changed.",
     "roster": "Because you keep the roster: when someone's details change or a new member is added.",
@@ -206,6 +208,15 @@ def purge_removed(load_club=Club, today: dt.date | None = None) -> tuple[int, in
     today = today or dt.date.today()
     gone = set()
     with locked():  # the roster read inside the lock: a callsign change in between would look like a member leaving
+        for name in ("removed.json", "purge-hold.json"):  # a damaged file read as {} would restart every clock and then be overwritten
+            f = _path(name)
+            try:
+                if f.exists() and not isinstance(json.loads(f.read_text()), dict):
+                    raise ValueError("not a dict")
+            except ValueError:
+                log.error("purge_removed: %s is damaged, so tonight's clean-up of leavers was skipped and nothing was changed. "
+                          "Restore it from a backup.", f)
+                return 0, 0
         club = load_club()
         if not club.members:  # a roster that didn't load isn't everyone leaving
             return 0, 0
@@ -228,10 +239,13 @@ def purge_removed(load_club=Club, today: dt.date | None = None) -> tuple[int, in
         hold = _read("purge-hold.json")
         held = {mid: e for mid, e in hold.items() if mid not in keep}  # back on the roster: nothing happens to them
         new = sorted(((set(club.members) - keep) | gone) - set(left) - set(held))
-        big = len(new) * 4 > len(club.members)
+        week_ago = (today - dt.timedelta(days=7)).isoformat()  # a slow bulk edit (a few nights running) counts as one
+        recent = sum(1 for e in [*left.values(), *held.values()]  # not those an admin already confirmed: no second hold for them
+                     if isinstance(e, dict) and not e.get("confirmed") and str(e.get("date", "")) >= week_ago)
+        big = (len(new) + recent) * 4 > len(club.members)
         new = [mid for mid in new if profile.has_details(club, mid)]  # nothing to delete (say, a Silent Key with no contact details): no clock
         if new and big:  # a bad bulk edit or import: an admin confirms before any clock starts
-            log.error("purge_removed: %d of %d members became Inactive or gone in one night; their %d-day clocks wait for an admin (Admin page)",
+            log.error("purge_removed: %d of %d members became Inactive or gone in the last 7 days; their %d-day clocks wait for an admin (Admin page)",
                       len(new), len(club.members), PURGE_DAYS)
             held |= {mid: {"date": today.isoformat()} for mid in new}
         else:
@@ -269,7 +283,7 @@ def confirm_hold(today: dt.date | None = None) -> int:
         held = purge_hold()
         left = _read("removed.json")
         for mid in held:
-            left.setdefault(mid, {"date": (today or dt.date.today()).isoformat()})
+            left.setdefault(mid, {"date": (today or dt.date.today()).isoformat(), "confirmed": True})
         _write("removed.json", left)
         _write("purge-hold.json", {})
     return len(held)

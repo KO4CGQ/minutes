@@ -17,12 +17,11 @@ import contextlib
 import datetime as dt
 import fcntl
 import json
-import os
 import re
 import secrets
 import time
 
-from . import branding
+from . import atomic, branding
 from .club import DATA, Club, show_date
 from .richtext import plain, render
 
@@ -51,10 +50,7 @@ def load() -> dict:
 def save(s: dict) -> None:
     p = _path()
     p.parent.mkdir(parents=True, exist_ok=True)
-    tmp = p.with_suffix(".tmp")
-    tmp.write_text(json.dumps(s, indent=1))
-    os.chmod(tmp, 0o600)
-    tmp.replace(p)
+    atomic.write(p, json.dumps(s, indent=1), 0o600)
 
 
 @contextlib.contextmanager
@@ -341,6 +337,12 @@ def forget_meeting(s: dict, date: str) -> int:
             _note(x, None, "reopened: the meeting that closed it was deleted")
     return before - len(s["items"])
 
+
+
+def from_meeting(s: dict, date: str) -> list[dict]:
+    """The items a meeting added, or that hold a comment said at it or picked into its minutes."""
+    return [x for x in s["items"] if x["opened"] == date
+            or any(date in (c.get("meeting"), c.get("minutes")) for c in x.get("comments", []))]
 
 
 QUIET_WEEKS = 6

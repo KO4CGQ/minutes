@@ -13,7 +13,7 @@ import re
 import secrets
 import string
 
-from . import auth, branding, chow, prefs, profile
+from . import atomic, auth, branding, chow, prefs, profile
 from .club import (
     CALLSIGN,
     DEFAULT_CLASSES,
@@ -108,10 +108,7 @@ def add_member(club: Club, form: dict, by: str, sheet: Sheet | None = None, url:
                  "birthday": None, "share": [], "member_since": f["joined"],
                  "events": [{"date": f["joined"], "event": "Joined", "note": None}]})
     ROSTER_CACHE.parent.mkdir(parents=True, exist_ok=True)
-    tmp = ROSTER_CACHE.with_suffix(".tmp")
-    tmp.write_text(json.dumps(rows, indent=1))
-    tmp.chmod(0o600)
-    tmp.replace(ROSTER_CACHE)
+    atomic.write(ROSTER_CACHE, json.dumps(rows, indent=1), 0o600)
     club._load(rows)
 
     # New members join the chow rotation at the end of the current round (an officer can move or remove them).
@@ -163,10 +160,7 @@ def add_event(club: Club, mid: str, event: str, date: str, note: str, by: str, s
         if r["id"] == mid:
             r.update(events=m.events, member_since=m.member_since)
     if rows:
-        tmp = ROSTER_CACHE.with_suffix(".tmp")
-        tmp.write_text(json.dumps(rows, indent=1))
-        tmp.chmod(0o600)
-        tmp.replace(ROSTER_CACHE)
+        atomic.write(ROSTER_CACHE, json.dumps(rows, indent=1), 0o600)
     profile._append({"id": profile.secrets.token_hex(6), "at": int(profile.time.time()), "member": mid, "by": by,
                      "logged": True, "old": {}, "new": {"membership_log": f"{e['event']}, {date}" + (f" ({e['note']})" if e["note"] else "")}})
     log.info("membership log: %s %s %s, by %s", one_line(mid), one_line(e["event"]), date, one_line(by))

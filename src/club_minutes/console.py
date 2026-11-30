@@ -15,6 +15,7 @@ import time
 
 from . import (
     applications,
+    atomic,
     auth,
     business,
     chow,
@@ -538,9 +539,7 @@ def mark_pending(archive: Archive, slug: str, name: str, url: str, what: list[st
     """Note that `name`'s email is due, so a failed or lost send (an email server error, a restart mid-send) can be sent
     again: from the meeting page, or by the daily job (corrections.retry_pending). A successful send removes it."""
     p = archive.root / slug / f"{name}.pending"
-    tmp = p.with_name(p.name + ".tmp")
-    tmp.write_text(json.dumps({"at": int(time.time()), "url": url, "what": what or []}))
-    tmp.replace(p)
+    atomic.write(p, json.dumps({"at": int(time.time()), "url": url, "what": what or []}))
 
 
 PENDING_DAYS = 90  # as the Email log keeps its entries
@@ -582,9 +581,7 @@ def send_to_members(archive: Archive, slug: str, subject: str, body: str, pdf_no
     except Exception as e:
         log.exception("emailing %s failed", subject)
         status = {"at": int(time.time()), "error": str(e)}
-    tmp = archive.root / slug / f"{name}.tmp"
-    tmp.write_text(json.dumps(status))
-    tmp.replace(archive.root / slug / name)
+    atomic.write(archive.root / slug / name, json.dumps(status))
     if "error" not in status:
         (archive.root / slug / f"{name}.pending").unlink(missing_ok=True)
     return status

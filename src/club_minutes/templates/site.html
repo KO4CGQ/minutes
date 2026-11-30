@@ -117,7 +117,7 @@
   <input type="hidden" name="key" value="{{ k }}">
   <label class="small">Name <input name="name.{{ k }}" value="{{ r.name }}" maxlength="40"></label>
   <fieldset><legend class="small"><b>Allows</b></legend>
-  {% for p, label in permissions.items() %}<label class="check small"><input type="checkbox" name="perms.{{ k }}" value="{{ p }}"{{ ' checked' if p in r.perms }}> {{ label[:1]|upper ~ label[1:] }}</label>{% endfor %}
+  {% for p, label in permissions.items() %}<label class="check small"><input type="checkbox" name="perms.{{ k }}" value="{{ p }}"{{ ' checked' if p in r.perms }}{% if p == 'roster_emails' %} aria-describedby="re-{{ k }}"{% endif %}> {{ label[:1]|upper ~ label[1:] }}</label>{% if p == 'roster_emails' %}<span class="hint small" id="re-{{ k }}">Includes members' old and new phone and address: give it only to someone trusted with contact details.</span>{% endif %}{% endfor %}
   </fieldset>
   <fieldset><legend class="small"><b>Given by these offices</b></legend>
   {% for o in office_rows if o.title %}<label class="check small"><input type="checkbox" name="offices.{{ k }}" value="{{ o.title }}"{{ ' checked' if o.title in r.offices }}> {{ o.title }}</label>{% endfor %}
@@ -132,7 +132,7 @@
   {% elif r.edited %}<p class="small"><button class="btn small ghost" form="roleback-{{ k }}">Back to the built-in</button></p>{% endif %}
 </details>{% endfor %}</div>
 <p class="row"><label>Add a role <input name="new" maxlength="40" placeholder="e.g. Net manager"></label></p>
-<p class="hint">Recording money always comes with looking at the Treasurer pages. A meeting's own leader and recorder may always correct its minutes. The roster emails are new members, roster changes and the chow list; a new email for someone else waits until its owner confirms it. Every permission needs at least one role: a save that would leave one with none is refused.</p>
+<p class="hint">Recording money always comes with looking at the Treasurer pages. A meeting's own leader and recorder may correct its minutes while they can still lead meetings. The roster emails are new members, roster changes and the chow list; a new email for someone else waits until its owner confirms it. Every permission needs at least one role: a save that would leave one with none is refused.</p>
 <p class="row"><button class="btn">Save roles</button> <button type="button" class="btn ghost" data-discard hidden>Discard changes</button></p>
 </form>
 {% for r in role_rows if r.builtin and r.edited %}<form id="roleback-{{ r.key }}" method="post" action="/admin/site/roles" data-confirm="Put {{ r.name }} back as it ships (its name, what it allows and its offices)? The members picked for it stay."><input type="hidden" name="back" value="{{ r.key }}"></form>{% endfor %}
@@ -300,7 +300,7 @@
 <p class="hint">Tell a service of the club's choosing (a chat bot, say) when something happens to a meeting. Each event is signed with a secret only the app and that service know. What's sent, and how to receive it: the server admin guide. The app adds no member's name or email.</p>
 <div class="fmtgrid"><label for="f-wh">The service's address</label><input id="f-wh" name="webhook_url" type="url" value="{{ wh_url }}" maxlength="500" placeholder="https://hooks.example.org/club-minutes" autocomplete="off" spellcheck="false"><span></span></div>
 <fieldset class="check-group"><legend class="small">Send when</legend>
-{% for k, name in wh_kind_names.items() %}<label class="check"><input type="checkbox" name="kind_{{ k }}" value="1"{{ ' checked' if k in wh_kinds }}> <span>{{ name }}</span></label>
+{% for k, name in wh_kind_names.items() %}<label class="check"><input type="checkbox" name="kind_{{ k }}" value="1"{{ ' checked' if k in wh_kinds }}{% if k == 'meeting_started' %} aria-describedby="wh-started"{% endif %}> <span>{{ name }}</span></label>{% if k == 'meeting_started' %}<span class="hint small" id="wh-started">Includes that night's video link. Anyone who sees it in your chat can open it.</span>{% endif %}
 {% endfor %}</fieldset>
 <p class="hint">Nothing is sent without an address, a secret and at least one box ticked. Plain http works only for localhost.</p>
 {% if wh_made %}<dl class="evinfo">

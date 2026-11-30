@@ -28,11 +28,11 @@ _saving = threading.Lock()  # two corrections saved at once can't both become ve
 
 
 def may_correct(club, m: Meeting, mid: str | None, admin: bool = False) -> bool:
-    """The meeting's leader or recorder, any board member (anyone holding an office: the "correct" permission), or an
-    admin in admin mode. Only minutes in the archive: a draft is still the console's."""
+    """The meeting's leader or recorder while they still have the lead permission, any board member (anyone holding an
+    office: the "correct" permission), or an admin in admin mode. Only minutes in the archive: a draft is still the console's."""
     if m.status == "draft" or not mid and not admin:
         return False
-    return admin or club.may(mid, "correct") or mid in (m.leader, m.recorder)
+    return admin or club.may(mid, "correct") or mid in (m.leader, m.recorder) and club.may(mid, "lead")
 
 
 def version_path(archive: Archive, slug: str, v: int):

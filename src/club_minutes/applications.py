@@ -7,7 +7,7 @@ Kept in applications.json in the data folder ({"items": [...]}, mode 0600), read
   token_hash, sent, expires, used     the link: only a hash is kept; it works until `expires` and once
   form {name, callsign, first_licensed, license_class, expires, street, city, state, zip, phone, email, occupation}
   answers [{label, type, value}]      the club's questions as they were asked, so a later edit of them changes nothing
-  statement, signed {name, at}        the club's statement shown above the signature, and the typed signature (name and time; no address is kept)
+  statement, accepted, signed {name, at}  the club's statement shown above the signature, the sentence beside the box they ticked (none on paper), and the typed signature (name and time; no address is kept)
   sponsor {typed, id, asked, answer, at}  what the applicant typed; the member id (None until it matched exactly one
                                       Active member, or someone on the Guests page picked one); answer None, "yes" or "no";
                                       likely: the one member it may be (`likely_sponsors`), asked to claim it; not_me: who said it isn't them
@@ -98,7 +98,8 @@ def _hash(token: str) -> str:
 
 
 def _same(a: str, b: str) -> bool:
-    return " ".join(a.lower().split()) == " ".join(b.lower().split())
+    # cut to 100 as send/record_paper store the guest's name, or a longer name never matches its own application
+    return " ".join(a.lower().split())[:100] == " ".join(b.lower().split())[:100]
 
 
 def find(token: str) -> dict | None:
@@ -362,7 +363,7 @@ def submit(club: Club, token: str, form, now: float | None = None) -> dict:
         f, answers, typed = check(club, form)
         sponsor = sponsor_match(club, typed)
         likely = [] if sponsor or not typed else [i for i in likely_sponsors(club, typed) if club.members[i].email]
-        a.update(state="submitted", used=now, updated=now, form=f, answers=answers, statement=statement(club, club.membership["statement"], now), doc=_doc(club, now),
+        a.update(state="submitted", used=now, updated=now, form=f, answers=answers, statement=statement(club, club.membership["statement"], now), accepted=club.membership["accept"], doc=_doc(club, now),
                  signed={"name": _text(form, "signature", "Your signature", 100), "at": now},
                  sponsor={"typed": typed, "id": sponsor, "asked": now if sponsor else None, "answer": None, "at": None,
                           **({"likely": likely[0]} if len(likely) == 1 else {})}, email=f["email"])
@@ -552,7 +553,7 @@ def _purge_one(a: dict, items: list[dict], now: float, keep: float, window: floa
         if a["ended"] + max(window, keep) < now:
             items.remove(a)
         elif a["ended"] + keep < now and "form" in a:
-            for k in ("form", "answers", "statement", "signed", "sponsor", "club", "token_hash", "doc", "paper_by_name"):
+            for k in ("form", "answers", "statement", "accepted", "signed", "sponsor", "club", "token_hash", "doc", "paper_by_name"):
                 a.pop(k, None)
         else:
             return 0
@@ -721,6 +722,6 @@ def sample(club: Club, m: dict, now: float | None = None) -> dict:
         asked[q["id"]] = value
         answers.append({"label": q["label"], "type": q["type"], "value": value})
     now = int(now or time.time())
-    return {"form": f, "answers": answers, "statement": statement(club, m["statement"], now), "signed": {"name": "Jane Doe", "at": now},
+    return {"form": f, "answers": answers, "statement": statement(club, m["statement"], now), "accepted": m["accept"], "signed": {"name": "Jane Doe", "at": now},
             "sponsor": {"typed": "", "id": None, "asked": None, "answer": None, "at": None, "confirmed": statement(club, m["sponsor_confirms"], now)},
             "club": dict.fromkeys(("voted", "initiated", "fee_paid", "bond_paid"), ""), "doc": _doc(club, now, False) | {"club_lines": m["club_lines"]}}

@@ -3,6 +3,8 @@ import json
 import os
 from pathlib import Path
 
+RESTART = "Restart the web service (systemctl restart club-minutes) so it shows the change."  # it keeps minutes in memory
+
 
 def dt_date(s: str):
     import datetime as dt
@@ -73,7 +75,7 @@ def main() -> None:
     if a.cmd == "import":
         from .importer import import_archive
         ms = import_archive(a.src)
-        print(f"imported {len(ms)} meetings")
+        print(f"imported {len(ms)} meetings. {RESTART}")
     elif a.cmd == "import-correction":
         import datetime as dt
 
@@ -83,7 +85,7 @@ def main() -> None:
             m = import_correction(Archive(), dt.date.fromisoformat(a.date), a.pdf, a.by.lower(), a.reason, a.on)
         except ValueError as e:
             raise SystemExit(str(e)) from None
-        print(f"{m.slug}: now version {m.version}. Restart the web service so it picks it up.")
+        print(f"{m.slug}: now version {m.version}. {RESTART}")
     elif a.cmd == "backup":
         from . import backup
         from .club import Club
@@ -117,13 +119,13 @@ def main() -> None:
         from . import membership, roster
         from .auth import Auth
         from .club import Club
-        sheet = roster.LocalSheet(roster._local())
+        sheet = roster.Sheet(roster._local())
         if sheet.path.exists():  # never over a roster: a missing one on a running club means restore, not start again
             raise SystemExit(f"There's already a roster ({sheet.path}). Add members in the app: Roster → Add a member.")
         if not a.email:
             raise SystemExit("--email is needed: sign-in links go there.")
         club = Club()
-        sheet.save({"Member Roster": [roster.PreviewSheet.HEADER], "Membership Log": [roster.PreviewSheet.LOG_HEADER]})
+        sheet.save({"Member Roster": [roster.HEADER], "Membership Log": [roster.LOG_HEADER]})
         try:
             mid = membership.add_member(club, {"callsign": a.callsign, "first": a.first, "last": a.last, "email": a.email,
                                                "license_class": a.license_class}, by="first-member", admin_ok=True)
@@ -153,7 +155,7 @@ def main() -> None:
         if n := business.forget_meeting(s, d.name):
             print(f"Removed {n} business item(s) added at that meeting.")
         business.save(s)
-        print(f"Deleted {d}. Restart the web service so it drops it from memory.")
+        print(f"Deleted {d}. {RESTART}")
     elif a.cmd == "webhooks":
         from . import webhooks
         webhooks.deliver()
@@ -187,6 +189,12 @@ def main() -> None:
                     auth.prune_old_lines(name)
                 except Exception as e:  # noqa: BLE001
                     print(f"couldn't prune {name}: {e}")
+            try:
+                from . import plugins
+                if n := plugins.drop_stale_temp_files():
+                    print(f"deleted {n} leftover add-on temp file(s)")
+            except Exception as e:  # noqa: BLE001
+                print(f"couldn't clear the add-on temp files: {e}")
             try:
                 n, purged = prefs.purge_removed()
                 if n:

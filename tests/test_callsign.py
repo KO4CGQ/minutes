@@ -154,3 +154,15 @@ def test_a_callsign_on_an_admins_list_cant_be_given_to_someone_else(env, monkeyp
     with pytest.raises(ValueError, match="admins list"):
         membership.add_member(club, {"first": "Zed", "last": "New", "callsign": "N0ZZZZ", "license_class": "General", "joined": "2026-11-05"}, by="n0bbbb")
     callsign.change(club, "n0aaaa", "N0ZZZZ", "2026-11-08", "n0bbbb", admin_ok=True)  # an admin, in admin mode, may
+
+
+def test_a_callsign_equal_to_another_members_id_or_former_call_is_refused_on_both_paths(env):
+    club, _d = env
+    club.members["n0bbbb"].callsign = "N0NEWB"  # Bob's id is now an old call of his, not his callsign
+    club.former_ids["w0xyzk"] = "n0bbbb"  # and another earlier call
+    new = {"first": "Zed", "last": "New", "license_class": "General", "joined": "2026-11-05"}
+    for call in ("N0BBBB", "W0XYZK"):  # his id; his former callsign
+        with pytest.raises(ValueError, match="another member"):
+            callsign.change(club, "n0aaaa", call, "2026-11-08", "n0bbbb")
+        with pytest.raises(ValueError, match="can't be given"):
+            membership.add_member(club, {**new, "callsign": call}, by="n0bbbb")

@@ -159,11 +159,11 @@ def restore(club: Club, eid: str, d: str, by: str, url: str = "", notes: list | 
 
 
 def _notify(club: Club, day: dt.date, subject: str, line: str, reason: str, url: str) -> None:
-    """Email every member who gets club email, once per change (a change that changes nothing never gets here)."""
+    """Email every member who gets club email and hasn't turned this off, once per change (a change that changes nothing never gets here)."""
     if day < dt.date.today():
         return
     from . import auth, branding, prefs
-    to = [m.email for m in prefs.emailable(club)]
+    to = [m.email for m in prefs.emailable(club) if prefs.wants(m.id, "meetings") != "off"]
     body = (f"{line}\n" + (f"\n{reason}\n" if reason else "")
             + f"\nThe calendar: {url}/calendar?start={day}\n\n{club.sign_off}\n{branding.name(club)}")
     try:

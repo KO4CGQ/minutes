@@ -109,7 +109,7 @@ def test_the_original_pdf_is_only_served_for_a_real_meeting(app):
 
 
 def test_a_slow_profile_save_doesnt_hold_up_everyone_else(app, monkeypatch):
-    """Saving a profile writes the Google roster sheet, which can take seconds; other requests are answered meanwhile."""
+    """Saving a profile writes the roster file, which can take seconds; other requests are answered meanwhile."""
     import asyncio
     import time
 
@@ -760,7 +760,7 @@ def test_the_public_routes_are_a_fixed_list(app):
 def test_a_sign_in_link_request_answers_and_counts_the_same_for_a_stranger_and_a_member(app, tmp_path):
     """Same redirect, and the same effect on bans, so neither the reply nor getting banned tells whether an address is on the roster."""
     seen = set()
-    for address, ip in (("amy@example.org", "8.8.8.8"), ("stranger@example.org", "1.1.1.1")):
+    for address, ip in (("amy@example.org", "198.51.100.8"), ("stranger@example.org", "198.51.100.11")):
         c = TestClient(web.app, client=(ip, 5000))
         replies = {(r.status_code, r.headers["location"], r.text) for r in
                    (c.post("/login/email", data={"email": address}, follow_redirects=False) for _ in range(BAN_AFTER + 3))}
@@ -837,3 +837,64 @@ def test_access_log_hides_tokens():
                         ("/minutes?tab=open", "/minutes?tab=open")):
         r = rec(path)
         assert web._hide_tokens(r) and r.getMessage() == f'10.0.0.1:5 - "GET {shown} HTTP/1.1" 200', path
+
+
+# Path parameters that carry a secret (the access log must hide them), and every other one with why it doesn't.
+SECRET_PATH_PARAMS = {"token"}  # a calendar feed's address, an application link
+SECRET_QUERY_PARAMS = {"t", "token", "key", "secret", "feed"}  # a sign-in or confirm link's token
+PLAIN_PATH_PARAMS = {
+    "kid": "a logo's content hash", "name": "a file name (picture, avatar, backup, help image)", "sid": "a suggestion's id",
+    "iid": "a business item's id", "pid": "a picture's or passkey's id", "cid": "a comment's, change's or request's id",
+    "nid": "a note's id", "status": "a note's new status", "tab": "a page's tab", "eid": "an entry's id", "rid": "a request's id",
+    "who": "a member's id", "slug": "a meeting's date", "guide": "a help guide's name", "aid": "an application's id (not its link's token)",
+    "kind": "which site picture", "what": "which meeting kind",
+}
+
+
+def test_access_log_hides_every_secret_in_a_route():
+    """Every route with a secret in its path or query shows it as … in the access log; a new path parameter must be
+    named a secret (and then hidden) or listed with why it isn't."""
+    import logging
+    secret, seen, undecided = "S3cr3t-Val_ue9", set(), set()
+    for route in web.app.routes:
+        path = getattr(route, "path", "")
+        params = set(re.findall(r"{(\w+)(?::\w+)?}", path))
+        qparams = {q.name for q in route.dependant.query_params} if hasattr(route, "dependant") else set()
+        undecided |= params - SECRET_PATH_PARAMS - set(PLAIN_PATH_PARAMS)
+        samples = []
+        if params & SECRET_PATH_PARAMS:
+            samples.append(re.sub(r"{(\w+)(?::\w+)?}", lambda m: secret if m[1] in SECRET_PATH_PARAMS else "x", path))
+        for q in qparams & SECRET_QUERY_PARAMS:
+            plain = re.sub(r"{(\w+)(?::\w+)?}", "x", path)
+            samples += [f"{plain}?{q}={secret}", f"{plain}?next=%2Fx&{q}={secret}"]
+        for sample in samples:
+            seen.add(path)
+            r = logging.LogRecord("uvicorn.access", 20, "", 0, '%s - "%s %s HTTP/%s" %d', ("203.0.113.5:5", "GET", sample, "1.1", 200), None)
+            assert web._hide_tokens(r)
+            assert secret not in r.getMessage(), f"{sample} reaches the access log whole: extend web._SECRET_IN_PATH"
+    assert not undecided, f"{sorted(undecided)}: a new path parameter: is it a secret (SECRET_PATH_PARAMS) or plain (PLAIN_PATH_PARAMS, with why)?"
+    assert {"/calendar/feed/{token}.ics", "/apply/{token}", "/login/link", "/email/confirm"} <= seen, seen
+
+
+def test_no_admin_page_answers_a_browser_with_json_without_admin_mode(tmp_path, monkeypatch):
+    """A form POST opened in a new tab without admin mode gets the app's error page, with a way to turn admin mode on."""
+    club = Club(FIX / "test-club.yaml", roster=PEOPLE)
+    club.admins = {"n0offc"}
+    a = Auth(club, tmp_path / "auth.sqlite")
+    monkeypatch.setattr(web, "authn", a)
+    monkeypatch.setattr(web.archive, "club", club)
+    monkeypatch.setattr(chow, "DATA", tmp_path)
+    t = TestClient(web.app, client=("203.0.113.6", 5000), raise_server_exceptions=False, follow_redirects=False)
+    t.cookies.set(web.COOKIE, a.new_session("n0offc"))
+    bad = []
+    for m, path in routes():
+        if path.startswith("/admin"):
+            r = t.request(m, path, headers={"accept": "text/html"})
+            if "application/json" in r.headers.get("content-type", ""):
+                bad.append((m, path, r.status_code))
+    assert bad == [("POST", "/admin/confirm/verify", 400)]  # the passkey check: a script's call (it turns admin mode on)
+    r = t.post("/admin/site/membership/preview", headers={"accept": "text/html", "referer": "http://testserver/admin/site?tab=membership"})
+    assert r.status_code == 403 and "Turn on admin mode first." in r.text
+    assert 'href="/admin/confirm?next=/admin/site%3Ftab%3Dmembership"' in r.text
+    r = t.post("/admin/site/membership/preview", headers={"accept": "application/json"})
+    assert r.status_code == 403 and r.json() == {"detail": "Turn on admin mode first."}

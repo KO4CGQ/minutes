@@ -1,6 +1,6 @@
 """Club config and people.
 
-People come only from the roster (the Google Sheet, or the app's own copy once moved; synced to
+People come only from the roster (the app's own roster file, synced to
 data/roster.json by `club-minutes roster`). club.yaml (local only, never in git) holds app settings.
 """
 from __future__ import annotations
@@ -21,7 +21,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import yaml
 
-from . import regions
+from . import atomic, regions
 from .meeting import SECTIONS
 
 log = logging.getLogger(__name__)
@@ -509,9 +509,7 @@ class Club:
                 set_dates(self.info.get("date_formats"))  # the probe may have set the shared formats already
                 raise
             p = DATA / "site-settings.json"
-            tmp = p.with_suffix(".tmp")
-            tmp.write_text(json.dumps(site, indent=1))
-            tmp.replace(p)
+            atomic.write(p, json.dumps(site, indent=1))
             self._configure(cfg)
 
     def _configure(self, cfg: dict) -> None:
@@ -638,9 +636,7 @@ class Club:
 
     def save_links(self, links: list[dict]) -> None:
         p = DATA / "links.json"
-        tmp = p.with_suffix(".tmp")
-        tmp.write_text(json.dumps(links, indent=1))
-        tmp.replace(p)
+        atomic.write(p, json.dumps(links, indent=1))
 
     def _load(self, roster: list[dict]) -> None:
         known = {f.name for f in fields(Member)}
@@ -823,9 +819,7 @@ class Club:
                        if k not in ROLES or (r["name"], tuple(r["perms"]), r["offices"])
                        != (ROLES[k][0], tuple(p for p in PERMISSIONS if p in ROLES[k][1]), self._default_offices(k))}
         p = DATA / "roles.json"
-        tmp = p.with_suffix(".tmp")
-        tmp.write_text(json.dumps(rj, indent=1))
-        tmp.replace(p)
+        atomic.write(p, json.dumps(rj, indent=1))
         for m in self.members.values():
             for k in PICKED:
                 setattr(m, k, m.id in rj[k])
@@ -901,9 +895,7 @@ class Club:
 
     def save_suspended(self, ids: set[str]) -> None:
         p = DATA / "admins-suspended.json"
-        tmp = p.with_suffix(".tmp")
-        tmp.write_text(json.dumps(sorted(ids)))
-        tmp.replace(p)
+        atomic.write(p, json.dumps(sorted(ids)))
 
     @property
     def active_admins(self) -> set[str]:
@@ -912,9 +904,7 @@ class Club:
 
     def save_app_admins(self, ids: set[str]) -> None:
         p = DATA / "admins.json"
-        tmp = p.with_suffix(".tmp")
-        tmp.write_text(json.dumps(sorted(ids)))
-        tmp.replace(p)
+        atomic.write(p, json.dumps(sorted(ids)))
 
     def admin_listed(self, who: str) -> bool:
         """Whether an id or callsign is on an admin list (club.yaml, the app's, suspended), whoever holds it now: handing

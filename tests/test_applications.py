@@ -127,6 +127,12 @@ def test_the_form_is_checked_and_each_kind_of_question_is_stored(env):
     assert not any(m["files"] for m in sent) and "/guests" in by["jane@example.org"]["body"]  # no PDF by email: it stays in the app
     from club_minutes import pdf
     assert pdf.application(club, a).startswith(b"%PDF")
+    said = a["accepted"]  # the sentence as worded that day: a later rewording leaves it, and the PDF shows it
+    assert said == clubmod.DEFAULT_ACCEPT
+    club.membership["accept"] = "I agree to something else."
+    assert applications.find(token)["accepted"] == said
+    text = " ".join("".join(p.extract_text() for p in pypdf.PdfReader(io.BytesIO(pdf.application(club, a))).pages).split())
+    assert "Agreed to: " + said in text and "something else" not in text
 
 
 def test_fields_hidden_are_ignored_required_are_enforced_and_bad_settings_refused(env):
@@ -180,7 +186,7 @@ def test_the_sponsor_confirms_or_declines(env):
     assert as_("n0aaaa").get(f"/applications/{aid}/sponsor").status_code == 404  # only the sponsor
     assert as_("n0aaaa").post(f"/applications/{aid}/sponsor", data={"answer": "yes"}).status_code == 404
     page = as_("n0cccc").get(f"/applications/{aid}/sponsor").text
-    assert "I sponsor Pat Visitor" in page and "I can't sponsor them" in page
+    assert "I sponsor Pat Visitor" in page and "I can't sponsor them" in page and "What happens next" not in page
     home = as_("n0cccc").get("/").text  # the request waits on the sponsor's Home too, and nobody else's
     assert "has asked you to sponsor" in home and f"/applications/{aid}/sponsor" in home and f"/applications/{aid}/sponsor" not in as_("n0aaaa").get("/").text
     sent.clear()
@@ -194,6 +200,7 @@ def test_the_sponsor_confirms_or_declines(env):
     as_("n0cccc").post(f"/applications/{aid}/sponsor", data={"answer": "yes"})
     a = applications.find(new)
     assert f"/applications/{aid}/sponsor" not in as_("n0cccc").get("/").text  # answered: gone from Home
+    assert "What happens next" in as_("n0cccc").get(f"/applications/{aid}/sponsor").text
     assert a["state"] == "candidate" and a["sponsor"]["answer"] == "yes" and a["sponsor"]["at"] and not sent[0]["files"] and "/guests" in sent[0]["body"]  # a link, not the PDF again
     assert send_link(as_, sent)[0].headers["location"].startswith("/guests?error=")  # applied already
 
@@ -501,7 +508,7 @@ def test_a_paper_application_follows_the_online_path(env):
     assert a["state"] == "candidate" and a["sponsor"]["answer"] == "yes" and "On paper" in as_("n0aaaa").get("/guests").text
     from club_minutes import pdf
     text = "".join(p.extract_text() for p in pypdf.PdfReader(io.BytesIO(pdf.application(club, a))).pages)
-    assert "Handed in on paper; recorded by Jane Doe" in text and "signed the paper form (as recorded by Jane Doe)" in text and "Signed electronically" not in text
+    assert "Handed in on paper; recorded by Jane Doe" in text and "signed the paper form (as recorded by Jane Doe)" in text and "Signed electronically" not in text and "Agreed to" not in text
     assert applications.prefill(a)["address"] == "" and applications.prefill(a)["first"] == "Pat"  # typed in from the paper at Add a member
     send_link(as_, sent)  # a candidate: no new link
     assert "applied%20already" in as_("n0aaaa").post("/guests/apply", data={"guest": "Pat Visitor", "email": "p@example.org"}, follow_redirects=False).headers["location"]
@@ -735,3 +742,9 @@ def test_a_signed_application_keeps_the_club_as_it_was(env, monkeypatch):
                              ("membership", "club_lines"): ["Something new"]})
     monkeypatch.setattr(treasurer, "load", lambda: {"entries": [], "settings": {"rates": {"initiation": [{"from": "2000-01-01", "cents": 9900}]}}})
     assert text() == before  # name, address, callsign, the club's lines, the amount and the credit as signed
+
+
+def test_a_guest_name_over_100_characters_matches_its_application():
+    long = "Jane " + "Doe" * 40
+    items = [{"guest": " ".join(long.split())[:100], "sent": 1}]  # as send() and record_paper() store it
+    assert applications.for_guest(items, long) is items[0]

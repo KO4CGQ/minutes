@@ -76,6 +76,14 @@ def test_who_may_correct(tmp_path):
     assert not may(draft, "roe", admin=True)                     # a draft is the console's
 
 
+def test_a_former_leader_may_no_longer_correct(tmp_path):
+    a = archive(tmp_path)
+    m = a.by_slug["2026-10-15"]
+    assert corrections.may_correct(a.club, m, "doe")
+    a.club.members["doe"].minutes_editor = False  # loses the lead permission, still named as the meeting's leader
+    assert not a.club.may("doe", "lead") and not corrections.may_correct(a.club, m, "doe")
+
+
 def edit(m: Meeting, **change) -> Meeting:
     new = Meeting(date=m.date, status=m.status, in_person=list(m.in_person), remote=list(m.remote),
                   guests=list(m.guests), visitors=m.visitors, sections={k: list(v) for k, v in m.sections.items()})
@@ -608,3 +616,20 @@ def test_a_page_break_never_splits_an_item_of_new_minutes_and_old_ones_break_as_
         return [i for i in range(30) if [f"Start {i}." in t for t in pages] != [f"End {i}." in t for t in pages]]
     assert split("2026-10-15") == []  # minutes from the update on: each item on one page
     assert split("2026-10-16")  # minutes from before it break where they always did
+
+
+def test_a_private_correction_lists_the_business_items_to_check(tmp_path, monkeypatch):
+    from club_minutes import business
+    monkeypatch.setattr(business, "DATA", tmp_path)
+    s = business.load()
+    mine = business.add(s, "Call Jane Guest about the key", "roe", opened="2026-10-15")
+    business.add(s, "Order patches", "roe", opened="2026-09-17")
+    business.save(s)
+    _, c = web_as(tmp_path, monkeypatch, "roe")
+    f = form_for(c, "2026-10-15")
+    old_business = next(k for k, v in f.items() if v.startswith("Jane motioned"))
+    f.update({old_business: "John motioned, Jane seconded, to buy patches", "reason": "Took out a private detail", "private": "1"})
+    r = c.post("/meetings/2026-10-15/correct", data=f, follow_redirects=False)
+    page = c.get(r.headers["location"]).text
+    assert "may hold the same details" in page and f'href="/business#i{mine["id"]}"' in page and "Order patches" not in page
+    assert "may hold the same details" not in c.get("/meetings/2026-10-15").text  # only straight after saving

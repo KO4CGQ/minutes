@@ -117,8 +117,8 @@ def render(text: str, pdf: bool = False, names=None) -> Markup:
 
     def link(m: re.Match) -> str:
         href, label = html.unescape(m.group(1)), m.group(3)
-        if not SAFE_HREF.match(href):
-            return label  # javascript: and the like: just the words
+        if not SAFE_HREF.match(href) or re.search(r"\s", href):
+            return label  # javascript: and the like, or an address with a space (Markdown glued "a(b c)" together): just the words
         if re.search("[\ue000-\ue004]", href):
             return label  # a mention or code inside the address: its HTML would break the tag; just the words
         h = html.escape(href)

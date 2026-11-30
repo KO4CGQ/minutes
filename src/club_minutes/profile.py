@@ -12,7 +12,7 @@ import os
 import secrets
 import time
 
-from . import auth, branding, prefs
+from . import atomic, auth, branding, prefs
 from .club import DATA, ROSTER_CACHE, Club, one_line, roster_locked
 from .roster import COLUMNS, EDITABLE, FLAGS, Sheet, _truthy
 
@@ -76,10 +76,7 @@ def _apply_locally(club: Club, mid: str, new: dict[str, str]) -> None:
         for r in rows:
             if r["id"] == mid:
                 r.update({f: getattr(m, f) for f in fields})
-        tmp = ROSTER_CACHE.with_suffix(".tmp")
-        tmp.write_text(json.dumps(rows, indent=1))
-        tmp.chmod(0o600)
-        tmp.replace(ROSTER_CACHE)
+        atomic.write(ROSTER_CACHE, json.dumps(rows, indent=1), 0o600)
 
 
 @roster_locked

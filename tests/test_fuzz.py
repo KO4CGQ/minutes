@@ -99,7 +99,7 @@ def test_roster_file_keeps_every_value_exactly(tmp_path, monkeypatch):
     monkeypatch.setattr(roster, "CACHE", tmp_path / "roster.json")
     monkeypatch.setattr(roster, "PREVIEW", None)
     header = ["callsign", "full_name", "email", "Phone", "Address", "aliases", "Title(s)"]
-    roster.LocalSheet(tmp_path / "roster-sheet.json").save({"Member Roster": [header, ["N0AAAA", "Amy Appleseed", "", "", "", "", ""]],
+    roster.Sheet(tmp_path / "roster-sheet.json").save({"Member Roster": [header, ["N0AAAA", "Amy Appleseed", "", "", "", "", ""]],
                                                              "Membership Log": [["callsign", "full_name", "date", "event", "note"]]})
     sheet = roster.Sheet()
     for _ in range(300):
@@ -153,3 +153,19 @@ def test_numbers_from_the_query_string():
     from club_minutes.club import num
     assert [num(v) for v in ("12", " 7 ", "²", "⁰", "٣", "-1", "1e3", "", None, "9" * 5000)] == [12, 7, None, None, None, None, None, None, None, None]
     assert web.paginate(list(range(30)), "²", "⁰")["p"] == 1 and web.paginate(list(range(30)), "2", "10")["rows"] == list(range(10, 20))
+
+
+def test_rich_text_never_breaks_out_of_a_link_or_runs_script():
+    """Members' formatted text: whatever is typed, no href holds a quote, angle bracket, space or unsafe scheme, and no tag or handler appears."""
+    from club_minutes import richtext
+    bits = ["[", "]", "(", ")", "](", "[x](", "\"", "'", "<", ">", "\\", "&quot;", "&lt;", "&#34;", "&amp;", "\n", " ", "javascript:", "JaVa\tScript:",
+            "data:text/html,", "https://example.org/", "http://example.org/a\"onmouseover=\"x", "mailto:jane@example.org", "<script>", "<a href=x onclick=y>",
+            " onclick=", "\" onfocus=", "[QR]", " \"qr\"", "`", "**", "é", "🙂", "https://example.org/" + "a" * 3000]
+    for _ in range(600):
+        text = "".join(R.choice(bits) if R.random() < .7 else junk(2) for _ in range(R.randint(1, 12)))
+        for pdf in (False, True):
+            out = str(richtext.render(text, pdf=pdf))
+            for href in re.findall(r'href="([^"]*)"', out):
+                assert not re.search(r"[\"<>\s]", href) and not re.match(r"(?i)\s*(javascript|data|vbscript):", href), (text, href)
+            assert "<script" not in out.lower() and not re.search(r"<[^>]*\son\w+\s*=", out, re.IGNORECASE), (text, out)
+            assert not re.search(r"<(?!/?(?:p|a|br|em|strong|ul|ol|li|code|pre|blockquote|span|b|sup|svg|g|path|title|defs|use|rect|desc)\b)", out), (text, out)

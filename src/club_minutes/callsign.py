@@ -19,7 +19,7 @@ import time
 from dataclasses import asdict
 from pathlib import Path
 
-from . import profile
+from . import atomic, profile
 from .club import CALLSIGN, DATA, ROSTER_CACHE, Club, inside, one_line, roster_locked
 from .meeting import split_front
 from .membership import LOG_TAB
@@ -45,10 +45,7 @@ def _swap(x, old: str, new: str):
 
 
 def _write(p: Path, text: str) -> None:
-    tmp = p.with_suffix(p.suffix + ".tmp")
-    tmp.write_text(text)
-    tmp.chmod(p.stat().st_mode & 0o777)
-    tmp.replace(p)
+    atomic.write(p, text, p.stat().st_mode & 0o777)
 
 
 def rename_id(old: str, new: str, data: Path | None = None) -> dict[str, int]:

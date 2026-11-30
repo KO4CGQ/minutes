@@ -32,7 +32,7 @@ import time
 from contextlib import contextmanager
 from pathlib import Path
 
-from . import chow, meetings
+from . import atomic, chow, meetings
 from .club import DATA, Club, show_date
 
 PAYMENTS = ("dues", "initiation", "chow", "certificate")
@@ -245,10 +245,7 @@ def load() -> dict:
 def save(s: dict) -> None:
     p = _path()
     p.parent.mkdir(parents=True, exist_ok=True)
-    tmp = p.with_suffix(".tmp")
-    tmp.write_text(json.dumps(s, indent=1, sort_keys=True))
-    os.chmod(tmp, 0o600)
-    tmp.replace(p)
+    atomic.write(p, json.dumps(s, indent=1, sort_keys=True), 0o600)
 
 
 def _log(action: str, by: str, **details) -> None:
@@ -589,6 +586,13 @@ def remove_account(s: dict, by: str, name: str) -> None:
         raise ValueError("Keep at least one account.")
     s["settings"]["accounts"] = [a for a in s["settings"]["accounts"] if a != name]
     _log("remove account", by, account=name)
+
+
+def unused_accounts(s: dict) -> list[str]:
+    """The accounts remove_account would take out (none if only one is left)."""
+    used = {e["account"] for e in s["entries"]} | {f["account"] for f in _settings(s)["funds"]}
+    accounts = s["settings"]["accounts"]
+    return [a for a in accounts if a not in used] if len(accounts) > 1 else []
 
 
 def set_fund(s: dict, by: str, name: str, account: str, keepers: list[str]) -> None:

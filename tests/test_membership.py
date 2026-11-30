@@ -150,3 +150,16 @@ def test_pages_without_callsigns(env, monkeypatch):
     assert page.status_code == 200 and "Ann New" in page.text
     c.post("/members/n0cccc/edit", data={"tab": "details", "first": "Bob", "last": "Member", "status": "Active"})
     assert club.members["n0cccc"].callsign == "N0CCCC"  # editing someone with no callsign on the form keeps it
+
+
+@pytest.mark.parametrize("where", ["admins", "app_admins", "suspended"])
+def test_a_callsign_on_an_admins_list_cant_be_given_to_a_new_member(env, monkeypatch, where):
+    club, _tmp, _sent = env
+    if where == "admins":
+        club.admins = {"n0zzzz"}
+    else:  # a former admin's call, held by nobody now
+        monkeypatch.setattr(type(club), where, property(lambda self: {"n0zzzz"}))
+    form = {"first": "Zed", "last": "New", "callsign": "N0ZZZZ", "license_class": "General", "joined": "2026-11-05"}
+    with pytest.raises(ValueError, match="admins list"):
+        membership.add_member(club, form, by="n0bbbb")
+    membership.add_member(club, form, by="n0bbbb", admin_ok=True)  # an admin, in admin mode, may
