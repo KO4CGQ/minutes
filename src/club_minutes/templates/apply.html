@@ -2,7 +2,7 @@
 {% macro got(k) %}{{ form.get(k) or '' }}{% endmacro %}
 <div class="login apply">
 <img src="{{ brand() }}" alt="" class="loginlogo {{ logo_class() }}">
-{% if preview %}<p class="msg warn" role="status">Preview: the form as a guest sees it, with the settings as typed. Nothing is saved or sent.</p>{% endif %}
+{% if preview %}<p class="msg warn" role="status">Preview: the form as a guest sees it, with the settings as typed. Nothing is saved or sent.</p><div class="watermark" aria-hidden="true">Preview</div>{% endif %}
 {% if preview and not a %}
 <h1>Preview</h1>
 <p class="msg err" role="alert">{{ error }}</p>
@@ -16,6 +16,7 @@
 <p class="hint"><span class="req" aria-hidden="true">*</span> Required</p>
 <form method="post" action="/apply/{{ token }}" class="profile">
   <input type="hidden" name="qh" value="{{ qh }}">
+  {% for k, x in settings or [] %}<input type="hidden" name="s.{{ k }}" value="{{ x }}">{% endfor %}{# the preview's: the tab's settings as typed, for its Preview the PDF #}
   {% macro star(must=True) %}{% if must %}<span class="req" aria-hidden="true">*</span>{% endif %}{% endmacro %}
   {% macro hint(k) %}{% if hints[k] %}<span class="hint">{{ hints[k] }}</span>{% endif %}{% endmacro %}
   <label>Full name{{ star() }} <input name="name" value="{{ got('name') }}" required maxlength="100" autocomplete="name">{{ hint('name') }}</label>
@@ -73,6 +74,7 @@
   <label class="check"><input type="checkbox" name="accept" value="1" required{{ ' checked' if form.get('accept') }}> <span>{{ accept }}{{ star() }}</span></label>
   <label class="sign">Type your full name to sign{{ star() }} <span class="sigline"><span class="x" aria-hidden="true">✗</span><input name="signature" value="{{ got('signature') }}" required maxlength="100" autocomplete="off"></span></label>
   <p><button class="btn big"{{ ' disabled' if preview }}>Send my application</button></p>
+  {% if preview %}<p><button class="btn big ghost" formaction="/admin/site/membership/preview/pdf" formtarget="_blank">Preview the PDF</button></p>{% endif %}
 </form>
 {% endif %}
 </div>

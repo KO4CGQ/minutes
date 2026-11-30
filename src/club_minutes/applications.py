@@ -279,11 +279,11 @@ def conditions(questions: list[dict], details: dict) -> dict[int, list[list[tupl
     return out
 
 
-def _answers(club: Club, form, f: dict) -> list[dict]:
+def _answers(form, f: dict, questions: list[dict]) -> list[dict]:
     """The answers to the questions asked: one whose show_if isn't met is skipped (not required, its answer dropped).
     f: the built-in details as checked, which a question may depend on."""
     out, asked = [], {k: f.get(k, "") for k in DETAIL_LABELS}
-    for i, q in enumerate(club.membership["questions"]):
+    for i, q in enumerate(questions):
         if not shown(q, asked):
             continue
         got, must = form.getlist(f"q{i}"), must_answer(q)
@@ -312,13 +312,17 @@ def _answers(club: Club, form, f: dict) -> list[dict]:
     return out
 
 
-def check(club: Club, form) -> tuple[dict, list[dict], str]:
-    """(the core details, the answers, the sponsor as typed) from the form, or a ValueError saying what's wrong."""
-    if form.get("qh") != qhash(club):
-        raise ValueError("The club changed its questions while you were filling this in. Please look over your answers below and send it again.")
+def check(club: Club, form, m: dict | None = None) -> tuple[dict, list[dict], str]:
+    """(the core details, the answers, the sponsor as typed) from the form, or a ValueError saying what's wrong.
+    m: the settings to check against (Site → Membership's form preview: as typed on the tab); none: the club's, which
+    the form must still match."""
+    if m is None:
+        m = club.membership
+        if form.get("qh") != qhash(club):
+            raise ValueError("The club changed its questions while you were filling this in. Please look over your answers below and send it again.")
     if re.search(r"://|www\.", str(form.get("name") or ""), re.IGNORECASE):  # the name goes in the minutes, which link web addresses
         raise ValueError("Your name can't include a web address.")
-    modes = club.membership["fields"]
+    modes = m["fields"]
 
     def field(key: str, label: str, size: int) -> str:  # hidden: never read from the form
         return "" if modes[key] == "hidden" else _text(form, key, label, size, modes[key] == "required")
@@ -345,12 +349,36 @@ def check(club: Club, form) -> tuple[dict, list[dict], str]:
             f["expires"] = dt.date.fromisoformat(f["expires"]).isoformat() if f["expires"] else ""
         except ValueError:
             raise ValueError("License expiry isn't a date.") from None
-    answers = _answers(club, form, f)
+    answers = _answers(form, f, m["questions"])
     if not form.get("accept"):
         raise ValueError("Tick that you accept the conditions.")
     if not _same(_text(form, "signature", "Your signature", 100), f["name"]):
         raise ValueError("Type your full name exactly as you wrote it above, to sign.")
     return f, answers, field("sponsor", "Your sponsor", 100)
+
+
+def sample_form(club: Club, m: dict) -> list[tuple[str, str]]:
+    """sample() as the application form's fields, to open Site → Membership's Preview the form filled in (signed too)."""
+    s = sample(club, m)
+    out = [(k, v) for k, v in s["form"].items() if v] + [("sponsor", "John Doe"), ("accept", "1"), ("signature", s["signed"]["name"])]
+    answers, asked = iter(s["answers"]), {k: s["form"].get(k, "") for k in DETAIL_LABELS}
+    for i, q in enumerate(m["questions"]):  # sample()'s answers are the shown questions', in order
+        if not shown(q, asked):
+            continue
+        asked[q["id"]] = v = next(answers)["value"]
+        if q["type"] == "grid":
+            out += [(f"q{i}", f"{ri}.{q['cols'].index(c)}") for ri, r in enumerate(q["rows"]) for c in v["rows"].get(r, [])]
+        else:
+            out += [(f"q{i}", x) for x in (v if isinstance(v, list) else [v])]
+    return out
+
+
+def from_preview(club: Club, form, m: dict) -> dict:
+    """What's typed on Site → Membership's form preview, for its Preview the PDF: sample()'s record with the typed
+    details, answers and signature, checked as a guest's form is (ValueError says what's missing). Never stored."""
+    f, answers, typed = check(club, form, m)
+    signed, a = _text(form, "signature", "Your signature", 100), sample(club, m)
+    return a | {"form": f, "answers": answers, "signed": {"name": signed, "at": int(time.time())}, "sponsor": a["sponsor"] | {"typed": typed}}
 
 
 def submit(club: Club, token: str, form, now: float | None = None) -> dict:

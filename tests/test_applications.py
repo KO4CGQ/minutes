@@ -4,13 +4,16 @@ import json
 import re
 import time
 from pathlib import Path
+from urllib.parse import urlencode
 
 import pypdf
 import pytest
 from fastapi.testclient import TestClient
+from starlette.datastructures import FormData
 
 from club_minutes import applications, web
 from club_minutes import club as clubmod
+from club_minutes import pdf as pdfmod
 from club_minutes.auth import Auth
 from club_minutes.club import Club
 
@@ -261,7 +264,7 @@ def test_membership_settings_defaults_save_and_back_to_club_yaml(env, monkeypatc
                      (form | {"invite": "Hello {guest}"}, "needs {link}"), (form | {"invite": "{link} {name}"}, "not {name}")):
         assert why in admin.post("/admin/site/membership", data=bad).text and club.site_settings == before, why
     preview = admin.post("/admin/site/membership/preview", data=form | {"label2": "Favorite band?", "type2": "one", "options2": "20 m\n40 m", "required2": "1", "rows": "3", "welcome": "**Hi** there"})
-    assert 'type="radio" name="q2" value="20 m" data-o="0" required' in preview.text and 'type="radio" name="q2" value="40 m" data-o="1">' in preview.text  # Pick one: round buttons
+    assert 'type="radio" name="q2" value="20 m" data-o="0" required checked' in preview.text and 'type="radio" name="q2" value="40 m" data-o="1">' in preview.text  # Pick one: round buttons
     assert "Favorite band?" in preview.text and "<strong>Hi</strong>" in preview.text and "Preview:" in preview.text and " disabled>Send my application" in preview.text
     assert club.site_settings == before  # nothing saved
     assert "from 1 to 365" in admin.post("/admin/site/membership/preview", data=form | {"link_days": "0"}).text
@@ -270,6 +273,7 @@ def test_membership_settings_defaults_save_and_back_to_club_yaml(env, monkeypatc
     assert pdf.headers["content-type"] == "application/pdf" and pdf.content.startswith(b"%PDF") and club.site_settings == before
     text = "".join(pg.extract_text() for pg in pypdf.PdfReader(io.BytesIO(pdf.content)).pages)
     assert "Jane Doe" in text and "Favorite band?" in text and "555-0100" not in text  # phone not asked
+    assert "NOT A REAL APPLICATION" in " ".join(text.split())  # the watermark
     assert as_("n0cccc").post("/admin/site/membership/pdf", data=form).status_code == 404
     saved = admin.get("/admin/site/membership/preview")  # a reload or bookmark: the saved settings, not an error
     assert saved.status_code == 200 and "Preview:" in saved.text and 'name="q0"' in saved.text
@@ -281,6 +285,39 @@ def test_membership_settings_defaults_save_and_back_to_club_yaml(env, monkeypatc
     with pytest.raises(ValueError, match="link_days"):
         club._configure({"membership": {"link_days": 0}})  # club.yaml's too
     assert club.may("n0aaaa", "applications") and not club.may("n0bbbb", "applications")  # the Secretary's role has it
+
+
+def test_the_form_preview_opens_filled_in_and_makes_its_pdf_from_what_is_typed(env, monkeypatch):
+    """Jim, 2026-11-29: Preview the form opens filled in with Preview the PDF's made-up applicant, and its own Preview
+    the PDF makes the PDF from what's typed there, checked as a guest's form is, with the tab's settings as typed
+    (carried as s.<name>). Preview PDFs are watermarked; a real application's isn't."""
+    club, as_, _, _ = env
+    monkeypatch.setattr(web, "admin_mode", lambda request: True)
+    club.save_app_admins({"n0bbbb"})
+    admin = as_("n0bbbb")
+    settings = {"rows": "3", "invite_after_visits": "3", "link_days": "30", "listed_days": "0", "listed_by": "days", "vote": "1", "vote_passes": "unanimous",
+                "reapply_months": "24", "keep_days": "90", "statement": club.membership["statement"], "invite": club.membership["invite"],
+                "label0": "Bands", "type0": "grid", "qrows0": "20 m\n2 m", "qcols0": "Fixed\nMobile", "place0": "1",
+                "label1": "Licensed?", "type1": "yesno", "place1": "2", "required1": "1",
+                "label2": "Modes", "type2": "several", "options2": "SSB\nCW\nFT8", "place2": "3"}
+    page = admin.post("/admin/site/membership/preview", data=settings).text
+    assert 'name="name" value="Jane Doe"' in page and 'name="signature" value="Jane Doe"' in page and 'value="Yes" data-o="0" required checked' in page
+    assert '<input type="hidden" name="s.label0" value="Bands">' in page and "Preview the PDF</button>" in page and 'class="watermark"' in page
+    m = web._membership_form(FormData(list(settings.items())), club)
+    typed = applications.sample_form(club, m)
+    f, answers, _ = applications.check(club, FormData(typed), m)  # the filled form passes a guest's checks, as sample() answers it
+    assert answers == applications.sample(club, m)["answers"] and f["name"] == "Jane Doe"
+    sent = [(k, "Pat Example" if k in ("name", "signature") else v) for k, v in typed] + [("s." + k, v) for k, v in settings.items()]
+    post = lambda pairs: admin.post("/admin/site/membership/preview/pdf", content=urlencode(pairs), headers={"content-type": "application/x-www-form-urlencoded"})  # repeated names
+    pdf = post(sent)
+    assert pdf.headers["content-type"] == "application/pdf", re.findall(r'class="msg err"[^>]*>([^<]*)', pdf.text)
+    text = "".join(pg.extract_text() for pg in pypdf.PdfReader(io.BytesIO(pdf.content)).pages)
+    assert "Pat Example" in text and "Modes" in text and "typed by the applicant: John Doe" in " ".join(text.split()) and "NOT A REAL APPLICATION" in " ".join(text.split())
+    refused = post([x for x in sent if x[0] != "signature"])
+    assert "text/html" in refused.headers["content-type"] and "Your signature is needed" in refused.text  # as a guest's: asked first
+    assert as_("n0cccc").post("/admin/site/membership/preview/pdf", content=urlencode(sent), headers={"content-type": "application/x-www-form-urlencoded"}).status_code == 404
+    real = pdfmod.application(club, applications.sample(club, m))
+    assert "PREVIEW" not in "".join(pg.extract_text() for pg in pypdf.PdfReader(io.BytesIO(real)).pages)
 
 
 def test_a_club_with_its_own_secretary_role_still_gets_the_new_permission(tmp_path, monkeypatch):

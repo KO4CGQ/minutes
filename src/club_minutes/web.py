@@ -43,6 +43,7 @@ from starlette.background import BackgroundTask
 from starlette.concurrency import (
     run_in_threadpool,  # async routes hand slow work (the roster sheet, email, S3) to a thread
 )
+from starlette.datastructures import FormData
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from . import (
@@ -3431,7 +3432,23 @@ async def site_membership_pdf(request: Request):
         v = _membership_form(await request.form(), archive.club) if request.method == "POST" else archive.club.membership
     except ValueError as e:
         return page(request, "apply.html", a=None, preview=True, error=str(e).removeprefix("club.yaml membership: "), form={})
-    pdf = await run_in_threadpool(pdfmod.application, archive.club, applications.sample(archive.club, v), authn.rp_id)
+    pdf = await run_in_threadpool(pdfmod.application, archive.club, applications.sample(archive.club, v), authn.rp_id, True)
+    return Response(pdf, media_type="application/pdf", headers={"Cache-Control": "no-store", "Content-Disposition": 'inline; filename="application-preview.pdf"'})
+
+
+@app.post("/admin/site/membership/preview/pdf")
+async def site_membership_preview_pdf(request: Request):
+    """Preview the form's Preview the PDF: the application as typed on the preview, checked as a guest's is, with the
+    tab's settings as typed (carried as s.<name>; none: the saved ones). Nothing saved or sent."""
+    _site_admin(request)
+    form = await request.form()
+    kept = FormData([(k[2:], x) for k, x in form.multi_items() if k.startswith("s.")])
+    try:
+        v = _membership_form(kept, archive.club) if kept else archive.club.membership
+        rec = applications.from_preview(archive.club, form, v)
+    except ValueError as e:
+        return page(request, "apply.html", a=None, preview=True, error=str(e).removeprefix("club.yaml membership: "), form={})
+    pdf = await run_in_threadpool(pdfmod.application, archive.club, rec, authn.rp_id, True)
     return Response(pdf, media_type="application/pdf", headers={"Cache-Control": "no-store", "Content-Disposition": 'inline; filename="application-preview.pdf"'})
 
 
@@ -3440,11 +3457,13 @@ async def site_membership_preview(request: Request):
     """Preview the form: the application form as a guest sees it, with the settings as typed on the tab; nothing saved or sendable.
     Opened as an address (a reload, a bookmark): the saved settings."""
     _site_admin(request)
+    sent = await request.form() if request.method == "POST" else FormData()
     try:
-        v = _membership_form(await request.form(), archive.club) if request.method == "POST" else archive.club.membership
+        v = _membership_form(sent, archive.club) if request.method == "POST" else archive.club.membership
     except ValueError as e:
         return page(request, "apply.html", a=None, preview=True, error=str(e).removeprefix("club.yaml membership: "), form={})
-    return page(request, "apply.html", a={"guest": ""}, preview=True, form={}, error="", token="", classes=[*archive.club.license_classes, applications.NO_LICENSE],
+    # filled in with Preview the PDF's made-up applicant; the settings as typed go along to its own Preview the PDF
+    return page(request, "apply.html", a={"guest": ""}, preview=True, form=FormData(applications.sample_form(archive.club, v)), settings=list(sent.multi_items()), error="", token="", classes=[*archive.club.license_classes, applications.NO_LICENSE],
                 qh="", statement=richtext.render(applications.statement(archive.club, v["statement"])), welcome=richtext.render(applications.statement(archive.club, v["welcome"], guest="Jane Doe")), has_bylaws=(DATA / "bylaws.md").exists(),
                 fields=v["fields"], hints=_form_hints(v), accept=v["accept"], questions=v["questions"], conds=applications.conditions(v["questions"], question_details(v["fields"], archive.club.license_classes if archive.club.ham else None)), today=dt.date.today())
 
