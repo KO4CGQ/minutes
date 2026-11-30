@@ -15,7 +15,8 @@ h2 { font-size: 11pt; margin: 12pt 0 4pt; padding: 2pt 6pt; background: {{ sheet
 .f small { display: block; font-size: 7.5pt; color: #555; text-transform: uppercase; letter-spacing: .03em; }
 .f span { white-space: pre-wrap; }
 /* what a page break mustn't split: a question and its answer (up to half a page; a longer one flows on, its question with its first lines), the details, the sponsor's part; the signature never starts a page alone */
-.qa, .fields, .sponsor { break-inside: avoid; } .sig { break-before: avoid; }
+.qa, .fields, .sponsor, .keep, .statement p, .statement li { break-inside: avoid; } .sig, .agreed { break-before: avoid; }  /* .keep: the statement and its signature, up to half a page; a longer one breaks between paragraphs */
+body { orphans: 3; widows: 3; }
 .q { margin: 4pt 0 0; font-weight: 600; break-after: avoid; } .a { margin: 0 0 0 8pt; white-space: pre-wrap; }
 table.grid { border-collapse: collapse; font-size: 8.5pt; line-height: 1.1; margin: 2pt 0 0 8pt; }
 table.grid th, table.grid td { border: 0.5pt solid #999; padding: 1pt 7pt; text-align: center; } table.grid tr:first-child th { background: #f2f2f2; }
@@ -68,10 +69,12 @@ header .title { flex: 1; } .requirements { margin-top: 6pt; }
 {% for r in rows %}{% if r|length == 2 %}<div class="two">{% for col in r %}<div>{% for q in col %}{{ question(q) }}{% endfor %}</div>{% endfor %}</div>{% else %}{{ question(r[0][0]) }}{% endif %}{% endfor %}{% endif %}{% endmacro %}
 {% if doc.order != 'after' %}{{ questions() }}{% endif %}
 
+<div{% if (a.statement or '').count('\n') + (a.statement or '')|length // 100 <= 25 %} class="keep"{% endif %}>
 {% if a.statement %}<h2>{{ doc.headings.statement }}</h2><div class="statement">{{ statement }}</div>{% endif %}
 {% if a.paper %}<p><b>Handed in on paper; recorded by {{ recorder }} on {{ when(a.signed.at) }}. The details are on the paper form.</b></p>
-{% else %}{% if a.accepted %}<p class="statement"><b>Agreed to:</b> {{ a.accepted }}</p>{% endif %}<div class="sig"><span class="x">✗</span><span class="name">{{ a.signed.name }}</span></div>
+{% else %}{% if a.accepted %}<p class="statement agreed"><b>Agreed to:</b> {{ a.accepted }}</p>{% endif %}<div class="sig"><span class="x">✗</span><span class="name">{{ a.signed.name }}</span></div>
 <p class="siglabel">Signature of the applicant, signed electronically on {{ when(a.signed.at) }}</p>{% endif %}
+</div>
 
 <div class="sponsor"><h2>{{ doc.headings.sponsor }}</h2>
 <p>{% if a.sponsor.id %}{{ sponsor }}{% else %}No sponsor named{% endif %}{% if a.sponsor.get('typed') %} (typed by the applicant: {{ a.sponsor.typed }}){% endif %}{% if a.sponsor.id %}: {% if a.sponsor.get('on_paper') %}signed the paper form (as recorded by {{ recorder }}){% elif a.sponsor.answer == 'yes' %}confirmed on {{ when(a.sponsor.at) }}{% elif a.sponsor.answer == 'no' %}declined on {{ when(a.sponsor.at) }}{% else %}hasn't answered yet{% endif %}{% endif %}.</p>

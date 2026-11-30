@@ -649,6 +649,24 @@ def test_a_question_shown_only_when_an_earlier_one_has_an_answer(env, monkeypatc
     assert "<h2>Built-in fields" in page and 'value="license_class:General"' in page  # License class can be picked too
 
 
+def test_a_page_break_never_splits_the_statement_from_its_signature(env):
+    club, *_ = env
+    a = applications.sample(club, club.membership)
+    words = "\n\n".join(f"Start{i} " + "and more words here " * 12 + f"End{i}." for i in range(4))
+
+    def pages(statement, lines):
+        a["statement"], a["answers"] = statement, [{"label": f"Q{i}?", "type": "short", "value": "Yes"} for i in range(lines)]
+        return [" ".join(p.extract_text().split()) for p in pypdf.PdfReader(io.BytesIO(pdfmod.application(club, a))).pages]
+    for n in range(6, 24):  # the questions push it down the page, across the break
+        got = pages(words, n)
+        assert len({i for i, t in enumerate(got) for w in ("Start0", "End3.", "Signature of the applicant") if w in t}) == 1, n
+    long = "\n\n".join(f"Start{i} " + "and more words here " * 12 + f"End{i}." for i in range(16))  # too long to keep whole
+    for n in range(6, 24, 4):
+        got = pages(long, n)
+        assert all([f"Start{i} " in t for t in got] == [f"End{i}." in t for t in got] for i in range(16)), n  # between paragraphs
+        assert ["End15." in t for t in got] == ["Signature of the applicant" in t for t in got], n  # the last one with the signature
+
+
 def test_a_grid_is_half_width_only_when_it_fits():
     def half(rows, cols, **more):
         return clubmod.clean_questions([{"label": "Grid", "type": "grid", "rows": rows, "cols": cols, "half": True, **more}])[0].get("half")
