@@ -78,7 +78,9 @@ AUDIT = """() => {
   for (const [n, rows] of Object.entries(byName)) if (new Set(rows.values()).size > 1) out.repeated.push(`"${n}" x${rows.size}`);
   for (const el of document.querySelectorAll(".card + .card")) {  // two cards one under another need a gap
     const a = el.previousElementSibling.getBoundingClientRect(), b = el.getBoundingClientRect();
-    if (a.height && b.height && b.top >= a.bottom - 1 && b.top - a.bottom < 4) out.touching.push(el.textContent.trim().slice(0, 30)); }
+    if (a.height && b.height && b.top >= a.bottom - 1 && b.top - a.bottom < 4) out.touching.push(el.textContent.trim().slice(0, 30));
+    // a grid's or flex row's own gap spaces its cards: a margin too would set a row's cards at different heights
+    if (/grid|flex/.test(getComputedStyle(el.parentElement).display) && getComputedStyle(el).marginTop !== "0px") out.touching.push("margin in a grid: " + el.textContent.trim().slice(0, 30)); }
   for (const g of document.querySelectorAll(".fmtgrid")) if ([...g.children].filter((c) => c.type !== "hidden").length % 3) out.grid.push(`${g.children.length} cells: ${g.textContent.trim().slice(0, 30)}`);
   return out;
 }"""
