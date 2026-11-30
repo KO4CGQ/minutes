@@ -58,7 +58,7 @@ AUDIT = """() => {
     return [...el.childNodes].map(nm).join(""); };
   const name = (el) => (el.getAttribute("aria-label") || (el.getAttribute("aria-labelledby") || "").split(/\\s+/).map((i) => document.getElementById(i)?.textContent || "").join(" ")
     || [...el.childNodes].map(nm).join("") || el.title || "").replace(/\\s+/g, " ").trim().toLowerCase();
-  const out = { unlabelled: [], small: [], repeated: [], grid: [] };
+  const out = { unlabelled: [], small: [], repeated: [], grid: [], touching: [] };
   const desc = (el) => `${el.tagName.toLowerCase()}[${el.name || el.id || el.type || ""}]`;
   for (const el of document.querySelectorAll("input, select, textarea")) {
     if (["hidden", "submit", "button", "reset", "image"].includes(el.type)) continue;
@@ -76,6 +76,9 @@ AUDIT = """() => {
     if (row && n && shown(el)) (byName[n] ??= new Map()).set(row, el.matches("a") ? el.getAttribute("href") : el);
   }
   for (const [n, rows] of Object.entries(byName)) if (new Set(rows.values()).size > 1) out.repeated.push(`"${n}" x${rows.size}`);
+  for (const el of document.querySelectorAll(".card + .card")) {  // two cards one under another need a gap
+    const a = el.previousElementSibling.getBoundingClientRect(), b = el.getBoundingClientRect();
+    if (a.height && b.height && b.top >= a.bottom - 1 && b.top - a.bottom < 4) out.touching.push(el.textContent.trim().slice(0, 30)); }
   for (const g of document.querySelectorAll(".fmtgrid")) if ([...g.children].filter((c) => c.type !== "hidden").length % 3) out.grid.push(`${g.children.length} cells: ${g.textContent.trim().slice(0, 30)}`);
   return out;
 }"""
@@ -173,6 +176,10 @@ def test_every_page_fits_a_phone(tmp_path, monkeypatch, engine):
             page.goto("http://testserver" + path)
             seen.append(path)
             inspect(path)
+        # the console's New Business: its Items and Motions cards
+        page.goto(f"http://testserver/console/{open_.slug}")
+        page.get_by_role("button", name="New Business").click()
+        inspect("the console's New Business")
         # a recovery under way (the page above showed no recovery), and the correction's preview, which only a POST shows
         recovery.start(club, "n0admn", "n0nomn", [], "Motion to restore admin access", "http://testserver")
         page.goto("http://testserver/recover")
@@ -251,7 +258,7 @@ def test_every_page_fits_a_phone(tmp_path, monkeypatch, engine):
     assert hexed == ["#44ff66", "true", "#44ff66", True], hexed  # the box follows Cancel too
     assert dropped == (1, 0, "+ Add a guest", 1), dropped  # added, removed at once, focus on + Add; the saved item keeps Keep it
     assert lists == [["(nobody)", "Jane Doe"]] * 2, lists  # Amy is left out of the other box, whichever she is in
-    assert not audit, f"labels, touch targets, repeated button names, form grids: {audit}"
+    assert not audit, f"labels, touch targets, repeated button names, form grids, touching cards: {audit}"
     assert not too_wide, f"pages wider than a 375px phone: {too_wide}"
     assert not blocked, f"blocked by the security policy, or a script error: {blocked}"
 
