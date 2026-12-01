@@ -74,7 +74,7 @@ OK_CALLS = {"KO4CGQ", "W8LBZ", "W3PD", "NL2BR"}  # W3PD: a group in an example b
 EMAIL = re.compile(r"[\w.%+-]+@([\w-]+(?:\.[\w-]+)+)")
 OK_DOMAINS = re.compile(r"(?:.*\.)?(example(\.(org|com|net))?|test|invalid|localhost)$|google\.com$", re.IGNORECASE)  # google.com: calendar ids in .ics tests
 PHONE = re.compile(r"(?:\(\d{3}\) ?|\b\d{3}[-.])(\d{3})[-.](\d{4})\b")
-SKIP = re.compile(r"\.(png|ico|jpe?g|gif|webp|woff2?|pdf|xlsx)$|^uv\.lock$|simple_icons\.json$")
+SKIP = re.compile(r"\.(png|ico|jpe?g|gif|webp|woff2?|pdf|xlsx)$|^uv\.lock$|simple_icons\.json$|^src/club_minutes/static/fonts/[\w-]+-OFL\.txt$")  # the fonts' license texts ship as they came, their designers' addresses included
 
 
 def test_no_real_looking_contact_details():

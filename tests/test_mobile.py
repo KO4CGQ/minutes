@@ -797,9 +797,11 @@ def test_site_enter_saves_and_leaving_unsaved_asks(tmp_path, monkeypatch, engine
     sync_api = pytest.importorskip("playwright.sync_api")
     from fastapi.testclient import TestClient
 
+    from club_minutes import branding, limits, web
     from club_minutes import club as clubmod
-    from club_minutes import web
     monkeypatch.setattr(clubmod, "DATA", tmp_path)
+    monkeypatch.setattr(branding, "DATA", tmp_path)
+    monkeypatch.setattr(limits, "DATA", tmp_path, raising=False)
     club = Club(FIX / "test-club.yaml", roster=[{"id": "n0admn", "first": "Amy", "last": "Appleseed", "email": "amy@example.org", "role": "President", "officer": True}])
     club.save_app_admins({"n0admn"})
     a = Auth(club, tmp_path / "auth.sqlite")
@@ -845,6 +847,20 @@ def test_site_enter_saves_and_leaving_unsaved_asks(tmp_path, monkeypatch, engine
         except Exception:  # noqa: BLE001, S110  # the dismissed "Leave site?" stops the navigation
             pass
         assert asked == ["beforeunload"]
+        # Membership's second picture: chosen, it shows; saved with the tab
+        page = browser.new_page()
+        page.route("http://testserver/**", serve)
+        asked.clear()
+        page.on("dialog", lambda d: (asked.append(d.type), d.dismiss()))
+        page.goto("http://testserver/admin/site/membership")
+        pic = {"name": "x.png", "mimeType": "image/png", "buffer": (Path(branding.HERE) / "static" / "favicon.png").read_bytes()}
+        page.locator("details:has(#m-order) > summary").click()
+        page.set_input_files("#m-second", pic)
+        page.wait_for_selector("#second img[src^='data:image/png']")
+        if engine != "webkit":  # Playwright's WebKit leaves the file out of an intercepted upload
+            with page.expect_navigation():
+                page.click("form.sitemembership > p.row button:text-is('Save')")
+            assert page.locator("[name=second_remove]").count() == 1 and branding.path("second").exists() and not asked
         browser.close()
 
 

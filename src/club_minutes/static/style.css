@@ -214,15 +214,20 @@ nav.tabs a:hover { color: var(--text); } nav.tabs a.on { background: var(--surfa
   font: italic 1.6rem Georgia, "DejaVu Serif", serif; color: var(--ink); }  /* ink: a signature, in each theme */
 .login.apply .sigline:focus-within { outline: 2px solid var(--accent); outline-offset: 2px; }
 .login.apply .sigline input[name=signature]:focus { outline: none; }
+.sigfonts { margin: .3rem 0 .8rem; } .sigfonts > summary { width: fit-content; cursor: pointer; color: var(--accent-text); font-size: .9rem; } .sigfonts fieldset { margin-top: .4rem; }  /* under the signature line: the styles, folded */
+.check [class^="sf-"] { padding: 0 .3rem; } .check [class^="sf-"] + .muted { margin-left: .5rem; }  /* a signature style and its name */
 textarea.grow { width: 100%; field-sizing: content; min-height: 3.4em; }  /* grows with its words (older browsers: two rows, resizable) */
 .req { color: var(--danger-text); font-weight: 700; margin-left: .15rem; }  /* the form's * on a required detail */
 @media (min-width: 48rem) {  /* desktop: short fields share a row; phones keep one column */
   .login.apply form.profile { max-width: none; display: grid; grid-template-columns: repeat(12, 1fr); column-gap: 1rem; align-items: start; }
   .login.apply form.profile :is(input:not([type=checkbox]):not([type=radio]), select) { box-sizing: border-box; height: 2.6rem; padding: .45rem .65rem; }  /* boxes side by side match (the sign-in page's email box is bigger) */
+  .login.apply form.profile > .half { grid-column: span 6; margin: .9rem 0 0; }  /* a question ticked Half width */
+  .login.apply form.profile > .half:has(table.ticks) { grid-column: 1 / -1; }
   .login.apply form.profile > * { grid-column: 1 / -1; } .login.apply form.profile > label { margin: .9rem 0 0; }
   .login.apply form.profile > label:is(:has([name=callsign]), :has([name=first_licensed]), :has([name=license_class]), :has([name=expires]), :has([name=state]), :has([name=zip])) { grid-column: span 3; }
   .login.apply form.profile > label:is(:has([name=city]), :has([name=phone]), :has([name=email])) { grid-column: span 6; }
 }
+@media (min-width: 64rem) { .login.apply form.profile > .half:has(table.ticks) { grid-column: span 6; grid-row: span 3; } }  /* a grid that fits half (club.grid_fits), up to three questions stacked beside it */
 .login .help { color: var(--muted); font-size: .85rem; margin-bottom: .3rem; } .login .small { margin-top: 1.6rem; }
 .or { color: var(--faint); margin: 1rem 0; }
 
@@ -616,7 +621,7 @@ li.dup .caltitle, li.dup > strong { background: var(--warn-soft); border-radius:
 .sitepic .thumbs { display: grid; gap: .3rem; } .sitepic .thumbs .thumb { height: 3.6rem; background: #fff; border: 1px solid var(--border); }
 .sitepic .thumbs .thumb.ondark { background: #1b1f17; } .sitepic .thumbs img { max-height: 3.1rem; max-width: 5.5rem; }
 .sitepic form.backing { margin: .35rem 0 0; } .sitepic form.backing select { margin-left: .3rem; max-width: 100%; }
-.sitepic .about { min-width: 0; }  /* lets the text and the menu wrap instead of widening the page */
+.sitepic .about input[type=file] { max-width: 100%; } .sitepic .about { min-width: 0; }  /* lets the text and the menu wrap instead of widening the page */
 .sitepic .thumb.favicon img { width: 32px; height: 32px; } .sitepic .thumb.icon img { width: 60px; height: 60px; border-radius: 13px; }
 .sitepic .acts { display: flex; gap: .4rem; align-items: center; } .sitepic .acts form { margin: 0; }
 @media (max-width: 560px) { .sitepic { grid-template-columns: 5rem 1fr; } .sitepic .thumb { width: 5rem; } .sitepic .acts { grid-column: 1 / -1; }

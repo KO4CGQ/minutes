@@ -20,6 +20,11 @@
 {% if is_me %}<p class="muted small">Officers can always see your details. {% if member.share %}Other members see: {{ member.share|join(', ') }}.{% else %}You haven't shared anything with other members.{% endif %}</p>
 {% elif is_officer and shown %}<p class="muted small">{{ lock() }} marks details {{ member.first }} hasn't shared with other members.</p>{% endif %}{% endif %}
 
+{% if application %}<h2>Membership application</h2>
+{% if error %}<p class="msg err" role="alert">{{ error }}</p>{% endif %}{% if note %}<p class="msg ok">{{ note }}</p>{% endif %}
+<p><a href="/applications/{{ application.id }}/pdf">The application (PDF)</a></p>
+{% for n, label in lines %}<form method="post" action="/applications/{{ application.id }}/sign" class="inline" data-confirm="Sign “{{ label }}” on {{ member.first }}'s application? It can't be undone."><input type="hidden" name="line" value="{{ n }}"><button class="btn small ghost">Sign: {{ label }}</button></form>{% endfor %}
+{% if lines %}<p class="muted small">Or print it and sign in pen.</p>{% endif %}{% endif %}
 <h2>Meetings</h2>
 <p>Attended {{ h.present|length }} of {{ total }} meetings
 ({{ h.present|selectattr(1, 'eq', 'in person')|list|length }} in person,

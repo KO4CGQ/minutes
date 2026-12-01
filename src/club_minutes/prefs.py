@@ -14,7 +14,7 @@ import logging
 import os
 from pathlib import Path
 
-from . import branding, business, calview, chow, meetings
+from . import branding, business, calview, chow, meetings, signatures
 from .club import DATA, Club, num, show_date
 from .richtext import plain, title
 
@@ -98,13 +98,15 @@ def save(mid: str, choices: dict) -> dict:
 # ---------------- other settings (Your profile → Settings), in settings.json ----------------
 
 SETTINGS = {"week_start": ("First day of the week", {"sunday": "Sunday", "monday": "Monday"}, "sunday"),
-            "support_link": ("Support Club Minutes in the menu", {"show": "Show it", "hide": "Hide it: I already give toward the app's development and upkeep"}, "show")}
+            "support_link": ("Support Club Minutes in the menu", {"show": "Show it", "hide": "Hide it: I already give toward the app's development and upkeep"}, "show"),
+            "signature": ("Your signature", {k: name for k, (name, *_) in signatures.FONTS.items()}, None)}  # None: a random one that stays theirs (signatures.assigned)
 
 
 def settings(mid: str | None) -> dict:
     """A member's settings, defaults filled in (and the defaults for someone not signed in)."""
     saved = _read("settings.json").get(mid, {}) if mid else {}
-    return {k: saved.get(k) if saved.get(k) in choices else default for k, (_, choices, default) in SETTINGS.items()}
+    return {k: saved.get(k) if saved.get(k) in choices else signatures.assigned(mid) if default is None else default
+            for k, (_, choices, default) in SETTINGS.items()}
 
 
 def save_settings(mid: str, choices: dict) -> dict:
@@ -269,6 +271,11 @@ def purge_removed(load_club=Club, today: dt.date | None = None) -> tuple[int, in
         if purged:
             log.info("purge_removed: personal details of %d member(s) deleted, %d days after they left", purged, PURGE_DAYS)
     return len(gone), purged
+
+
+def held() -> set[str]:
+    """The members a big night took off the roster, until an admin confirms it (purge_removed)."""
+    return set(_read("purge-hold.json"))
 
 
 def purge_hold() -> list[str]:

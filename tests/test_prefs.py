@@ -102,7 +102,8 @@ def test_week_start_setting_and_month_grid(tmp_path, monkeypatch):
 
     from club_minutes import web
     from club_minutes.auth import Auth
-    assert prefs.settings("n0aaaa") == prefs.settings(None) == {"week_start": "sunday", "support_link": "show"}
+    for who in ("n0aaaa", None):  # their signature: a random font, theirs alone (test_applications)
+        assert prefs.settings(who) | {"signature": None} == {"week_start": "sunday", "support_link": "show", "signature": None}
     assert prefs.save_settings("n0aaaa", {"week_start": "friday", "evil": "x"})["week_start"] == "sunday"  # not a choice
     c = club()
     a = Auth(c, tmp_path / "auth.sqlite")
@@ -139,7 +140,7 @@ def test_support_link_member_hides_it_club_turns_it_off(tmp_path, monkeypatch):
     t.post("/profile/settings", data={"support_link": "hide"})
     assert link not in t.get("/").text and "I already give toward the app" in (st := t.get("/profile/settings").text)
     assert 'href="https://github.com/sponsors/jflattery"' in st and 'href="https://ko-fi.com/jflattery"' in st
-    assert prefs.settings("n0aaaa") == {"week_start": "monday", "support_link": "hide"}  # a form with one setting keeps the other
+    assert prefs.settings("n0aaaa") | {"signature": None} == {"week_start": "monday", "support_link": "hide", "signature": None}  # a form with one setting keeps the other
     t.post("/profile/settings", data={"support_link": "<script>"})  # not a choice: nothing changes
     assert prefs.settings("n0aaaa")["support_link"] == "hide"
     t.post("/profile/settings", data={"support_link": "show"})

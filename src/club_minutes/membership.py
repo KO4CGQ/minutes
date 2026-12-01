@@ -24,7 +24,7 @@ from .club import (
     show_date,
     valid_email,
 )
-from .roster import Sheet, SheetError
+from .roster import SHAREABLE, Sheet, SheetError
 
 log = logging.getLogger("club_minutes.membership")
 LOG_TAB = "Membership Log"
@@ -74,10 +74,13 @@ def new_id(club: Club) -> str:
 
 
 @roster_locked
-def add_member(club: Club, form: dict, by: str, sheet: Sheet | None = None, url: str = "", admin_ok: bool = False) -> str:
+def add_member(club: Club, form: dict, by: str, sheet: Sheet | None = None, url: str = "", admin_ok: bool = False,
+               share: list[str] | tuple = ()) -> str:
     """Add a member to the roster sheet and the app. Returns their id. Raises ValueError or SheetError. A callsign on the
-    admins lists (which would make them an admin) only with admin_ok: an admin in admin mode, or the server's own commands."""
+    admins lists (which would make them an admin) only with admin_ok: an admin in admin mode, or the server's own commands.
+    share: the details they chose on their application for members to see (never from `form`, what the keeper sent)."""
     f = clean(form, club.ham, club.license_classes)
+    share = [k for k in SHAREABLE if k in share and f.get(k)]
     name = f"{f['first']} {f['last']}"
     for m in club.members.values():
         if f["callsign"] and m.callsign == f["callsign"]:
@@ -91,8 +94,8 @@ def add_member(club: Club, form: dict, by: str, sheet: Sheet | None = None, url:
         raise ValueError("That callsign is on the admins list: only an admin, in admin mode, can give it to a member (or remove it from the list first).")
     sheet = sheet or Sheet()
     sheet.add_row({"id": mid, "callsign": f["callsign"], "full_name": name, "email": f["email"], "phone": f["phone"],
-                   "address": f["address"], "class": f["license_class"], "status": "Active"},
-                  optional=("phone", "address", "class"))
+                   "address": f["address"], "class": f["license_class"], "status": "Active", "share": ", ".join(share)},
+                  optional=("phone", "address", "class", "share"))
     try:
         sheet.add_row({"callsign": f["callsign"], "full_name": name, "date": f["joined"], "event": "Joined",
                        "note": "The roster's first member, added on the server" if by == "first-member"
@@ -105,7 +108,7 @@ def add_member(club: Club, form: dict, by: str, sheet: Sheet | None = None, url:
                  "email": f["email"] or None, "role": None, "officer": False, "board": False,
                  "license_class": f["license_class"] or None, "aliases": [], "minutes_editor": False,
                  "status": "Active", "phone": f["phone"] or None, "address": f["address"] or None,
-                 "birthday": None, "share": [], "member_since": f["joined"],
+                 "birthday": None, "share": share, "member_since": f["joined"],
                  "events": [{"date": f["joined"], "event": "Joined", "note": None}]})
     ROSTER_CACHE.parent.mkdir(parents=True, exist_ok=True)
     atomic.write(ROSTER_CACHE, json.dumps(rows, indent=1), 0o600)

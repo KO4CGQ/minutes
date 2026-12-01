@@ -5,23 +5,28 @@ Kept in applications.json in the data folder ({"items": [...]}, mode 0600), read
 (`edit`), by the web app and the daily job alike. One item per application:
   id, guest (the name on the Guests page), email, state, updated (when it last changed),
   token_hash, sent, expires, used     the link: only a hash is kept; it works until `expires` and once
-  form {name, callsign, first_licensed, license_class, expires, street, city, state, zip, phone, email, occupation}
-  answers [{label, type, value}]      the club's questions as they were asked, so a later edit of them changes nothing
-  statement, accepted, signed {name, at}  the club's statement shown above the signature, the sentence beside the box they ticked (none on paper), and the typed signature (name and time; no address is kept)
+  form {name, callsign, first_licensed, license_class, expires, street, city, state, zip, phone, email, occupation, share}
+                                      share: which of email, phone, address members may see once they're one (only when the club asks)
+  answers [{label, type, value, half}]  the club's questions as they were asked, so a later edit of them changes nothing
+  statement, accepted, signed {name, at, font}  the club's statement shown above the signature, the sentence beside the box they ticked (none on paper), and the typed signature (name and time; no address is kept)
   sponsor {typed, id, asked, answer, at}  what the applicant typed; the member id (None until it matched exactly one
                                       Active member, or someone on the Guests page picked one); answer None, "yes" or "no";
-                                      likely: the one member it may be (`likely_sponsors`), asked to claim it; not_me: who said it isn't them
+                                      likely: the one member it may be (`likely_sponsors`), asked to claim it; not_me: who said it isn't them;
+                                      declined: who said no; name: the sponsor's when they signed (the PDF's signature)
   club {voted, initiated, fee_paid, bond_paid, ballot}   "For the club" on the PDF, empty until the vote and the fees
                                       (the fees are read from the Treasurer's records when the PDF is made); ballot: the
                                       vote recorded in a meeting's console {meeting, yes, no, passed} or {meeting, accepted,
                                       passed}, settled when those minutes are submitted (`settle`)
-  doc {club, contact, logo, ham, certificate, club_lines, amounts, dates, credit}   what the PDF shows of the club, as
+  doc {club, contact, logo, second, ham, certificate, requirements, order, size, confirms, headings, club_lines, amounts, dates, credit}   what the PDF shows of the club, as
                                       it stood when the application was signed (`_doc`), so later changes to Site or the
                                       Treasurer's amounts leave it as it was; sponsor.name and paper_by_name likewise
+  ink [{slot, text, font, who, by, at, done}], slots   what's added to the kept PDF after signing, once for each place on it (done:
+                                      it's on the PDF), and where the places are (papers.py)
+  left                                when their member was first seen gone (off the roster, Inactive or a Silent Key)
   ended, member                       when it was turned down or withdrawn; the member id it led to
   paper, paper_by                     True for one handed in on paper and recorded on the Guests page (`record_paper`), and
                                       the member who recorded it: no link, no email, the form holding only the name
-state: sent (link out), submitted (waiting for the sponsor), declined (the sponsor said no; the applicant may be sent a
+state: sent (link out), submitted (waiting for the sponsor), declined (the sponsor said no: another may be asked, or the applicant sent a
 new link to pick another), candidate (sponsored: for the club to vote on), turned_down, withdrawn, member.
 Part of this is personal: `purge` (the daily job) deletes what the settings say, and nothing here is logged.
 """
@@ -40,13 +45,14 @@ import time
 import unicodedata
 from zoneinfo import ZoneInfo
 
-from . import auth, branding, meetings, richtext, theme
+from . import auth, branding, meetings, richtext, signatures, theme
 from .club import (
     DATA,
     DATES,
     DETAIL_LABELS,
     INVITE_WORDS,
     NO_LICENSE,
+    PDF_HEADINGS,
     STATEMENT_WORDS,
     VOTE_PASSES,
     WELCOME_WORDS,
@@ -63,6 +69,7 @@ log = logging.getLogger("club_minutes.applications")
 SHOWN = {"sent": "Application sent", "submitted": "Waiting for the sponsor", "declined": "Sponsor declined",
          "candidate": "Candidate", "turned_down": "Turned down", "withdrawn": "Withdrawn", "member": "Became a member"}
 MONTH = 30.4375 * 86400
+LEAVER_DAYS = 90  # a leaver's application goes with their other details (prefs.PURGE_DAYS)
 OWN_COPY_SECONDS = 3600  # the applicant may download their own PDF from the thank-you page this long after sending it
 SECTION = "Membership Applications"  # the minutes' section for candidates, made by the console
 
@@ -161,14 +168,18 @@ def statement(club: Club, text: str, now: float | None = None, guest: str | None
     return fill(text, words | {"guest": guest, "first_name": split_name(guest)[0]}, WELCOME_WORDS)
 
 
-def _doc(club: Club, now: float, keep: bool = True) -> dict:
+def _doc(club: Club, now: float, keep: bool = True, m: dict | None = None) -> dict:
     """The club's side of the application's PDF as it is now, kept with the application (the docstring's `doc`).
-    keep=False: for a PDF never stored (the preview), today's logo rather than a kept copy of it."""
+    keep=False: for a PDF never stored (the preview), today's pictures rather than kept copies; m: its settings as typed."""
     from . import treasurer
+    m = m or club.membership
     w = treasurer.fee_words(dt.date.fromtimestamp(now).isoformat())
     return {"club": club_name(club), "contact": [v for k in ("address", "phone", "website") if (v := club.info.get(k))],
-            "logo": branding.keep_logo() if keep else None, "ham": club.ham, "certificate": club.certificate["name"] if club.certificate else "",
-            "club_lines": list(club.membership["club_lines"]), "amounts": {"initiation": w.get("initiation_fee"), "certificate": w.get("certificate_fee")},
+            "logo": branding.keep_logo() if keep else None, "second": branding.keep_logo("second") if keep else None,
+            "ham": club.ham, "certificate": club.certificate["name"] if club.certificate else "",
+            "requirements": statement(club, m["requirements"], now) if m["requirements_pdf"] else "", "order": m["pdf_order"], "size": m["pdf_size"],
+            "confirms": statement(club, m["sponsor_confirms"], now), "headings": {k: m["pdf_headings"][k] or v for k, v in PDF_HEADINGS.items()},
+            "club_lines": list(m["club_lines"]), "amounts": {"initiation": w.get("initiation_fee"), "certificate": w.get("certificate_fee")},
             "dates": DATES["list"], "credit": not club.info.get("supports_app"), "sheet": sheet_colour()}
 
 
@@ -238,7 +249,7 @@ def likely_sponsors(club: Club, typed: str, skip: str = "") -> list[str]:
 
 def qhash(club: Club) -> str:
     """A short hash of the club's questions and field settings, carried in the form to notice a change between showing and sending it."""
-    return hashlib.sha256(json.dumps([club.membership["questions"], club.membership["fields"]], sort_keys=True).encode()).hexdigest()[:12]
+    return hashlib.sha256(json.dumps([club.membership["questions"], club.membership["fields"], club.membership["directory"]], sort_keys=True).encode()).hexdigest()[:12]
 
 
 def _year(v: str) -> str:
@@ -308,8 +319,13 @@ def _answers(form, f: dict, questions: list[dict]) -> list[dict]:
         if must and not (any(value["rows"].values()) if q["type"] == "grid" else value):
             raise ValueError(f"Please answer: {q['label']}")
         asked[q["id"]] = value
-        out.append({"label": q["label"], "type": q["type"], "value": value})
+        out.append({"label": q["label"], "type": q["type"], "value": value, **({"half": True} if q.get("half") else {})})
     return out
+
+
+def shareable(fields: dict) -> list[str]:
+    """The details an applicant may let members see in the roster: the ones the form asks for (never the birthday)."""
+    return ["email", *(["phone"] if fields["phone"] != "hidden" else []), *(["address"] if fields["street"] != "hidden" else [])]
 
 
 def check(club: Club, form, m: dict | None = None) -> tuple[dict, list[dict], str]:
@@ -349,6 +365,10 @@ def check(club: Club, form, m: dict | None = None) -> tuple[dict, list[dict], st
             f["expires"] = dt.date.fromisoformat(f["expires"]).isoformat() if f["expires"] else ""
         except ValueError:
             raise ValueError("License expiry isn't a date.") from None
+        if f["expires"] and modes["expires"] == "required" and f["expires"] < dt.date.today().isoformat():
+            raise ValueError("Your license has expired: the club asks for a current one.")
+    if m["directory"]:  # which of their details members may see, once a member; never one they left empty
+        f["share"] = [k for k in shareable(modes) if k in form.getlist("share") and (f["street"] if k == "address" else f[k])]
     answers = _answers(form, f, m["questions"])
     if not form.get("accept"):
         raise ValueError("Tick that you accept the conditions.")
@@ -360,7 +380,7 @@ def check(club: Club, form, m: dict | None = None) -> tuple[dict, list[dict], st
 def sample_form(club: Club, m: dict) -> list[tuple[str, str]]:
     """sample() as the application form's fields, to open Site → Membership's Preview the form filled in (signed too)."""
     s = sample(club, m)
-    out = [(k, v) for k, v in s["form"].items() if v] + [("sponsor", "John Doe"), ("accept", "1"), ("signature", s["signed"]["name"])]
+    out = [(k, x) for k, v in s["form"].items() for x in (v if isinstance(v, list) else [v]) if x] + [("sponsor", "John Doe"), ("accept", "1"), ("signature", s["signed"]["name"]), ("sigfont", s["signed"]["font"])]
     answers, asked = iter(s["answers"]), {k: s["form"].get(k, "") for k in DETAIL_LABELS}
     for i, q in enumerate(m["questions"]):  # sample()'s answers are the shown questions', in order
         if not shown(q, asked):
@@ -373,12 +393,76 @@ def sample_form(club: Club, m: dict) -> list[tuple[str, str]]:
     return out
 
 
+def _font(form) -> str:
+    """The signature font picked on the form; a random one if it isn't one of ours."""
+    k = str(form.get("sigfont") or "")
+    return k if k in signatures.FONTS else signatures.pick()
+
+
+def ink(a: dict, slot: str, text: str, **more) -> None:
+    """Something to add to the kept PDF (papers.py), once: a place already written on stays as it is."""
+    if text and not any(i["slot"] == slot for i in a.get("ink") or []):
+        a.setdefault("ink", []).append({"slot": slot, "text": text, **more})
+
+
+def _day(a: dict, iso: str) -> str:
+    """A date as the application's club wrote dates."""
+    return dt.date.fromisoformat(iso).strftime(a["doc"]["dates"])
+
+
+def _when(a: dict, at: float) -> str:
+    return dt.datetime.fromtimestamp(at).strftime(a["doc"]["dates"] + ", %-I:%M %p")
+
+
+def _printed(club: Club, mid: str) -> str:
+    m = club.members[mid]
+    return club.name(mid) + (f" {m.callsign}" if club.ham and m.callsign else "")
+
+
+def ink_fees(club: Club) -> None:
+    """The daily job: the Treasurer's dates for a new member's initiation fee and certificate, written on their application."""
+    if any(isinstance(a, dict) and a.get("state") == "member" and a.get("doc") and any(fees(a)) for a in load()["items"]):
+        with edit() as items:
+            for a in items:
+                if isinstance(a, dict) and a.get("state") == "member" and a.get("doc"):
+                    for slot, day in zip(("fee", "bond"), fees(a), strict=True):
+                        if day:
+                            ink(a, slot, _day(a, day))
+
+
+def signable(a: dict) -> list[tuple[int, str]]:
+    """The club's own lines on the application an officer may sign: not written on yet, and not a Date line (filled in by
+    signing the line before it). [(number, label)], once the club has voted."""
+    if not a.get("doc") or not (a["state"] == "member" or a["state"] == "candidate" and a["club"].get("voted")):
+        return []
+    taken = {i["slot"] for i in a.get("ink") or []}
+    return [(n, x) for n, x in enumerate(a["doc"]["club_lines"]) if f"line-{n}" not in taken and x.strip().lower() != "date"]
+
+
+def sign_line(club: Club, aid: str, mid: str, n: int, now: float | None = None) -> dict:
+    """An officer signs one of the club's lines in the app: their signature on it, and the date on the line after it if
+    that's a Date line. ValueError says why not."""
+    from . import prefs
+    now = now or time.time()
+    with edit() as items:
+        a = next((x for x in items if x["id"] == aid), None)
+        if not a or n not in dict(signable(a)):
+            raise ValueError("That line can't be signed: it may be signed already.")
+        if a.get("member") == mid:
+            raise ValueError("Someone else signs your own application.")
+        ink(a, f"line-{n}", club.name(mid), font=prefs.settings(mid)["signature"], who=_printed(club, mid), by=mid, at=int(now))  # by, at: who signed and when, in the record
+        lines = a["doc"]["club_lines"]
+        if n + 1 < len(lines) and lines[n + 1].strip().lower() == "date":
+            ink(a, f"line-{n + 1}", _day(a, dt.date.fromtimestamp(now).isoformat()))
+        return json.loads(json.dumps(a))
+
+
 def from_preview(club: Club, form, m: dict) -> dict:
     """What's typed on Site → Membership's form preview, for its Preview the PDF: sample()'s record with the typed
     details, answers and signature, checked as a guest's form is (ValueError says what's missing). Never stored."""
     f, answers, typed = check(club, form, m)
     signed, a = _text(form, "signature", "Your signature", 100), sample(club, m)
-    return a | {"form": f, "answers": answers, "signed": {"name": signed, "at": int(time.time())}, "sponsor": a["sponsor"] | {"typed": typed}}
+    return a | {"form": f, "answers": answers, "signed": {"name": signed, "at": int(time.time()), "font": _font(form)}, "sponsor": a["sponsor"] | {"typed": typed}}
 
 
 def submit(club: Club, token: str, form, now: float | None = None) -> dict:
@@ -391,8 +475,8 @@ def submit(club: Club, token: str, form, now: float | None = None) -> dict:
         f, answers, typed = check(club, form)
         sponsor = sponsor_match(club, typed)
         likely = [] if sponsor or not typed else [i for i in likely_sponsors(club, typed) if club.members[i].email]
-        a.update(state="submitted", used=now, updated=now, form=f, answers=answers, statement=statement(club, club.membership["statement"], now), accepted=club.membership["accept"], doc=_doc(club, now),
-                 signed={"name": _text(form, "signature", "Your signature", 100), "at": now},
+        a.update(state="submitted", used=now, updated=now, form=f, answers=answers, statement=statement(club, club.membership["statement"], now), accepted=club.membership["accept"], doc=_doc(club, now), ink=[], slots=None,
+                 signed={"name": _text(form, "signature", "Your signature", 100), "at": now, "font": _font(form)},
                  sponsor={"typed": typed, "id": sponsor, "asked": now if sponsor else None, "answer": None, "at": None,
                           **({"likely": likely[0]} if len(likely) == 1 else {})}, email=f["email"])
         return json.loads(json.dumps(a))
@@ -470,7 +554,9 @@ def record_paper(club: Club, guest: str, mid: str, signed: bool, url: str, by: s
         a.update(paper=True, paper_by=by, paper_by_name=club.name(by), doc=_doc(club, now), email="", state="candidate" if signed else "submitted", token_hash=None, sent=now, used=now, updated=now,
                  expires=now, form=form, answers=[], statement="", signed={"name": form["name"], "at": now},
                  sponsor={"typed": "", "id": mid, "asked": now, "answer": "yes" if signed else None, "at": now if signed else None, "on_paper": signed,
-                          **({"name": club.name(mid)} if signed else {})})
+                          **({"name": club.name(mid)} if signed else {})}, ink=[], slots=None)
+        if signed:
+            ink(a, "sponsor", f"{club.name(mid)} signed the paper form (as recorded by {club.name(by)})")
         a = json.loads(json.dumps(a))
     if not signed:
         try:
@@ -481,18 +567,20 @@ def record_paper(club: Club, guest: str, mid: str, signed: bool, url: str, by: s
 
 
 def ask_sponsor(club: Club, aid: str, mid: str, url: str, now: float | None = None) -> None:
-    """Someone with the permission picks the member for a sponsor the applicant typed that matched no one: they are asked
-    as if it had matched. ValueError says why not."""
+    """Someone with the permission picks the member for a sponsor the applicant typed that matched no one, or another one
+    after a sponsor said no: they are asked as if the name had matched. ValueError says why not."""
     now = int(now or time.time())
     with edit() as items:
         a = next((x for x in items if x["id"] == aid), None)
-        if not a or a["state"] != "submitted" or a["sponsor"].get("id"):
+        if not a or not (a["state"] == "declined" or a["state"] == "submitted" and not a["sponsor"].get("id")):
             raise ValueError("That application isn't waiting for a sponsor to be picked.")
+        if mid in a["sponsor"].get("declined", []):
+            raise ValueError("They've said they can't sponsor this applicant: pick someone else.")
         if mid not in club.members or club.members[mid].status.lower() != "active":
             raise ValueError("Pick an Active member.")
-        a["sponsor"].update(id=mid, asked=now)
+        a["sponsor"].update(id=mid, asked=now, answer=None, at=None)
         a["sponsor"].pop("likely", None)
-        a["updated"] = now
+        a.update(state="submitted", updated=now)
         a = json.loads(json.dumps(a))
     try:
         _ask(club, a, url)
@@ -503,6 +591,7 @@ def ask_sponsor(club: Club, aid: str, mid: str, url: str, now: float | None = No
 def sponsor_answer(club: Club, aid: str, mid: str, yes: bool, now: float | None = None) -> dict:
     """The sponsor's answer, or the likely member's (`likely_sponsors`): yes makes them the sponsor; no, from them, means it
     isn't them (or they can't), and the application waits for someone to pick one. ValueError if this isn't theirs to answer."""
+    from . import prefs
     now = int(now or time.time())
     with edit() as items:
         a = next((x for x in items if x["id"] == aid), None)
@@ -518,8 +607,12 @@ def sponsor_answer(club: Club, aid: str, mid: str, yes: bool, now: float | None 
             a["sponsor"].update(id=mid, asked=now)
         a["sponsor"].update(answer="yes" if yes else "no", at=now)
         if yes:
-            a["sponsor"]["confirmed"] = statement(club, club.membership["sponsor_confirms"], now)  # what they confirmed, as worded then, for the PDF
-            a["sponsor"]["name"] = club.name(a["sponsor"]["id"])
+            a["sponsor"]["confirmed"] = a["doc"]["confirms"]  # what they confirmed: the words on the form when it was signed
+            a["sponsor"]["name"] = club.name(mid)
+            ink(a, "sponsor", club.name(mid), font=prefs.settings(mid)["signature"], who=_printed(club, mid))
+            ink(a, "sponsor-when", f"Signed electronically on {_when(a, now)}")
+        else:  # nothing on the paper: the place stays open for another sponsor (ask_sponsor)
+            a["sponsor"].setdefault("declined", []).append(mid)
         a.update(state="candidate" if yes else "declined", updated=now)
         return json.loads(json.dumps(a))
 
@@ -540,7 +633,7 @@ def notify_sponsor_answered(club: Club, a: dict, url: str) -> None:
                     f"on the Guests page ({url}/guests): sign in to download the PDF.\n\n{club.sign_off}\n{branding.name(club)}"))
             else:
                 auth.send_email(to, f"{sponsor} can't sponsor {name}", only_to=only, body=(
-                    f"{sponsor} can't sponsor {name}. The application waits: send {name} a new link on the Guests page to pick another sponsor.\n\n"
+                    f"{sponsor} can't sponsor {name}. The application waits: pick another sponsor on the Guests page ({url}/guests), or send {name} a new link there.\n\n"
                     f"{club.sign_off}\n{branding.name(club)}"))
         if a["state"] == "declined" and a["form"]["email"]:  # a paper one has no email
             auth.send_email(a["form"]["email"], f"Your application to {club_name(club)}", only_to=only, to_self=True, body=(
@@ -574,19 +667,44 @@ def _since(a: dict) -> float:
     return dt.datetime.fromisoformat(voted).timestamp() if voted else a["sponsor"]["at"]
 
 
-def _purge_one(a: dict, items: list[dict], now: float, keep: float, window: float) -> int:
+def kept_for(m: dict, what: str) -> float:
+    """How long, in seconds, an application is kept (what: member, turned or withdrawn), as Site → Membership says."""
+    return m[f"keep_{what}_n"] * {"days": 86400, "months": MONTH, "years": 12 * MONTH}[m[f"keep_{what}_unit"]]
+
+
+def _member_done(club: Club, a: dict, now: float) -> bool:
+    """Whether a member's application has been kept long enough. Leaving is when they're first seen gone; back, and it's undone."""
+    m = club.membership
+    if m["keep_member"] == "signed":
+        return (a.get("signed") or {}).get("at", a["updated"]) + kept_for(m, "member") < now
+    if not club.members:  # a roster that didn't load isn't everyone leaving
+        return False
+    from . import prefs
+    if a["member"] in prefs.held():  # a big night, waiting for an admin: no clock starts for them here either
+        return False
+    who = club.members.get(a["member"])
+    if who and who.status.lower() not in ("inactive", "silent key"):
+        a.pop("left", None)
+        return False
+    left = a.setdefault("left", int(now))
+    return left + (kept_for(m, "member") if m["keep_member"] == "left" else LEAVER_DAYS * 86400) < now
+
+
+def _purge_one(a: dict, items: list[dict], now: float, club: Club) -> int:
     """Delete or trim one application as `purge` says; 1 if it changed."""
-    s = a["state"]
+    s, m = a["state"], club.membership
+    keep, window = m["keep_days"] * 86400, m["reapply_months"] * MONTH
     if s == "turned_down":
-        if a["ended"] + max(window, keep) < now:
+        turned = kept_for(m, "turned")
+        if a["ended"] + max(window, turned) < now:
             items.remove(a)
-        elif a["ended"] + keep < now and "form" in a:
-            for k in ("form", "answers", "statement", "accepted", "signed", "sponsor", "club", "token_hash", "doc", "paper_by_name"):
+        elif a["ended"] + turned < now and "form" in a:
+            for k in ("form", "answers", "statement", "accepted", "signed", "sponsor", "club", "token_hash", "doc", "paper_by_name", "ink", "slots"):
                 a.pop(k, None)
         else:
             return 0
-    elif s == "member" and a["updated"] + keep < now or s == "candidate" and _since(a) + keep < now or (s == "sent" and a["expires"] + keep < now) \
-            or (s in ("submitted", "declined") and a["updated"] + keep < now) or (s == "withdrawn" and a["ended"] + keep < now):
+    elif s == "member" and _member_done(club, a, now) or s == "candidate" and _since(a) + keep < now or (s == "sent" and a["expires"] + keep < now) \
+            or (s in ("submitted", "declined") and a["updated"] + keep < now) or (s == "withdrawn" and a["ended"] + kept_for(m, "withdrawn") < now):
         items.remove(a)
     else:
         return 0
@@ -594,18 +712,18 @@ def _purge_one(a: dict, items: list[dict], now: float, keep: float, window: floa
 
 
 def purge(club: Club, now: float | None = None) -> int:
-    """The daily job: delete what's kept too long, `keep_days` after the link ran out unused, after the sponsor said no or
-    never answered, or after a withdrawal; a turn-down loses its answers and keeps only name and email until the
-    reapply period ends, so the refusal can still be checked; a new member's item is deleted `keep_days`
-    after joining (the roster holds their details); a candidate never added as a member goes `keep_days` after the
-    vote passed, or after becoming a candidate if no vote passed. Returns how many items were changed or deleted."""
+    """The daily job: delete what's kept too long: `keep_days` after the link ran out unused, or after the sponsor said no
+    or never answered; a withdrawn one, one turned down and a member's own for as long as the club says (`kept_for`; a
+    member's by default until LEAVER_DAYS after they leave). A turn-down that has lost its answers keeps name and email
+    until the reapply period ends, so the refusal can still be checked; a candidate never added as a member goes
+    `keep_days` after the vote passed, or after becoming a candidate if no vote passed. The PDFs follow (papers.daily).
+    Returns how many items were changed or deleted."""
     now = now or time.time()
-    keep, window = club.membership["keep_days"] * 86400, club.membership["reapply_months"] * MONTH
     n = 0
     with edit() as items:
         for a in list(items):
             try:  # one damaged item must not stop the rest
-                n += _purge_one(a, items, now, keep, window)
+                n += _purge_one(a, items, now, club)
             except Exception:
                 log.exception("Purge skipped application %s", a.get("id") if isinstance(a, dict) else "?")
     return n
@@ -697,6 +815,8 @@ def settle(slug: str) -> None:
             if a["state"] == "candidate" and not a["club"].get("voted") and b.get("meeting") == slug:
                 if b["passed"]:
                     a["club"]["voted"] = slug
+                    if a.get("doc"):
+                        ink(a, "voted", _day(a, slug))
                 else:
                     failed.append(a["id"])
     for aid in failed:
@@ -705,12 +825,17 @@ def settle(slug: str) -> None:
 
 def became_member(aid: str, mid: str, now: float | None = None) -> None:
     """They were added to the roster from their application: it points at the member, with today as the initiation date."""
+    from . import prefs
     now = now or time.time()
     with edit() as items:
         a = next((x for x in items if x["id"] == aid), None)
         if a and a["state"] == "candidate" and a["club"].get("voted"):
             a.update(state="member", member=mid, updated=int(now))
             a["club"]["initiated"] = dt.date.fromtimestamp(now).isoformat()
+            if a.get("doc"):
+                ink(a, "initiated", _day(a, a["club"]["initiated"]))
+            if font := (a.get("signed") or {}).get("font"):  # the signature they chose is theirs from here on (Your profile → Settings)
+                prefs.save_settings(mid, {"signature": font})
 
 
 def fees(a: dict) -> tuple[str, str]:
@@ -739,7 +864,9 @@ def sample(club: Club, m: dict, now: float | None = None) -> dict:
          "state": ask("state", "OH"), "zip": ask("zip", "45000"), "phone": ask("phone", "555-0100"), "occupation": ask("occupation", "Nurse")}
     if club.ham:
         f |= {"callsign": ask("callsign", "N0CALL"), "first_licensed": ask("first_licensed", "2019"),
-              "license_class": ask("license_class", club.license_classes[0]), "expires": ask("expires", "2029-06-30")}
+              "license_class": ask("license_class", club.license_classes[0]), "expires": ask("expires", f"{dt.date.today().year + 3}-06-30")}
+    if m["directory"]:
+        f["share"] = shareable(m["fields"])[:2]
     answers, asked = [], {k: f.get(k, "") for k in DETAIL_LABELS}
     for q in m["questions"]:
         if not shown(q, asked):
@@ -748,8 +875,10 @@ def sample(club: Club, m: dict, now: float | None = None) -> dict:
                  "long": "A longer sample answer.\nIt can run over several lines.",
                  "grid": {"cols": q.get("cols", []), "rows": {r: q.get("cols", [])[:1] for r in q.get("rows", [])}}}[q["type"]]
         asked[q["id"]] = value
-        answers.append({"label": q["label"], "type": q["type"], "value": value})
+        answers.append({"label": q["label"], "type": q["type"], "value": value, **({"half": True} if q.get("half") else {})})
     now = int(now or time.time())
-    return {"form": f, "answers": answers, "statement": statement(club, m["statement"], now), "accepted": m["accept"], "signed": {"name": "Jane Doe", "at": now},
-            "sponsor": {"typed": "", "id": None, "asked": None, "answer": None, "at": None, "confirmed": statement(club, m["sponsor_confirms"], now)},
-            "club": dict.fromkeys(("voted", "initiated", "fee_paid", "bond_paid"), ""), "doc": _doc(club, now, False) | {"club_lines": m["club_lines"]}}
+    return {"form": f, "answers": answers, "statement": statement(club, m["statement"], now), "accepted": m["accept"], "signed": {"name": "Jane Doe", "at": now, "font": "delafield"},
+            "sponsor": {"typed": "", "id": None, "name": "John Doe", "asked": now, "answer": "yes", "at": now},
+            "ink": [{"slot": "sponsor", "text": "John Doe", "font": "sacramento", "who": "John Doe" + " W0DEMO" * club.ham},
+                    {"slot": "sponsor-when", "text": f"Signed electronically on {dt.datetime.fromtimestamp(now).strftime(DATES['list'] + ', %-I:%M %p')}"}],
+            "club": dict.fromkeys(("voted", "initiated", "fee_paid", "bond_paid"), ""), "doc": _doc(club, now, False, m)}

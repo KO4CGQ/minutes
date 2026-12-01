@@ -152,16 +152,25 @@
 {% elif tab == 'membership' %}
 <p class="muted">When a guest may apply to join, what happens to the application, and what it asks. Each change is in the admin log. Changes here win over club.yaml on the server. Who receives the applications is the "Receives membership applications" permission, under Roles.</p>
 {% set m = club.membership %}
-<form method="post" action="/admin/site/membership" class="profile sitemembership">
+<form method="post" action="/admin/site/membership" class="profile sitemembership" enctype="multipart/form-data">
 <input type="hidden" name="rows" value="{{ m.questions|length }}">
 <details class="card sitesec" open><summary><h2>Applying</h2></summary>
 <div class="fmtgrid">
 <label for="m-inv">Visits before a guest may apply</label><span><input id="m-inv" type="number" name="invite_after_visits" min="1" max="50" value="{{ club.info.get('invite_after_visits', 3) }}" required> visits</span>{{ origin('club.invite_after_visits') }}
 <label for="m-link">Days the application link works</label><span><input id="m-link" type="number" name="link_days" min="1" max="365" value="{{ m.link_days }}" required> days</span>{{ origin('membership.link_days') }}
 <label for="m-again">Months before someone turned down may apply again</label><span><input id="m-again" type="number" name="reapply_months" min="0" max="120" value="{{ m.reapply_months }}" required> months</span>{{ origin('membership.reapply_months') }}
-<label for="m-keep">Days an application is kept</label><span><input id="m-keep" type="number" name="keep_days" min="1" max="3650" value="{{ m.keep_days }}" required> days</span>{{ origin('membership.keep_days') }}
 </div>
-<p class="hint">The leader console reminds the leader when a guest reaches that many visits, and the Guests page then offers to email them the application. An application is deleted, answers and all, that many days after its link ran out unused, after the sponsor said no, or after it was withdrawn; one the club turned down keeps only the name and email until the months are up, so they can't apply again sooner.</p></details>
+<p class="hint">The leader console reminds the leader when a guest reaches that many visits, and the Guests page then offers to email them the application.</p></details>
+<details class="card sitesec"><summary><h2>How long applications are kept {{ origin('membership.keep_member' if 'membership.keep_member' in here_keys else 'membership.keep_turned_n' if 'membership.keep_turned_n' in here_keys else 'membership.keep_days') }}</h2></summary>
+{% macro period(k, label) %}<span><input id="m-{{ k }}" type="number" name="{{ k }}_n" min="1" max="1200" value="{{ m[k ~ '_n'] }}" required> <select name="{{ k }}_unit" aria-label="{{ label }}: counted in">{% for u, ul in keep_units.items() %}<option value="{{ u }}"{{ ' selected' if m[k ~ '_unit'] == u }}>{{ ul }}</option>{% endfor %}</select></span>{% endmacro %}
+<div class="fmtgrid">
+<label for="m-km">A new member's</label><select id="m-km" name="keep_member">{% for k, label in keep_member.items() %}<option value="{{ k }}"{{ ' selected' if m.keep_member == k }}>{{ label }}</option>{% endfor %}</select><span></span>
+<label for="m-keep_member">That long after signing or leaving</label>{{ period('keep_member', "A new member's") }}<span></span>
+<label for="m-keep_turned">One the club turned down</label>{{ period('keep_turned', 'Turned down') }}<span></span>
+<label for="m-keep_withdrawn">A withdrawn one</label>{{ period('keep_withdrawn', 'Withdrawn') }}<span></span>
+<label for="m-keep">An unfinished one</label><span><input id="m-keep" type="number" name="keep_days" min="1" max="3650" value="{{ m.keep_days }}" required> days</span><span></span>
+</div>
+<p class="hint">Then it's deleted, answers, PDF and all. While they're a member: until 90 days after they leave, as with their other details. One turned down then keeps only the name and email until they may apply again. Unfinished: after its link ran out unused, after the sponsor said no, or when nobody voted.</p></details>
 <details class="card sitesec"><summary><h2>The vote</h2></summary>
 <div class="fmtgrid">
 <label for="m-listed">How long a candidate is listed in the minutes before the vote</label><span><input id="m-listed" type="number" name="listed_days" min="0" max="365" value="{{ m.listed_days }}" required> <select name="listed_by" aria-label="Counted in">{% for k, label in listed_by.items() %}<option value="{{ k }}"{{ ' selected' if m.listed_by == k }}>{{ label }}</option>{% endfor %}</select></span>{{ origin('membership.listed_by' if 'membership.listed_by' in set_here or 'membership.listed_by' in here_keys else 'membership.listed_days') }}
@@ -180,6 +189,10 @@
 <details class="card sitesec"><summary><h2>The form's welcome text {{ origin('membership.welcome') }}</h2></summary>
 <label class="sr" for="m-welcome">The form's welcome text</label><textarea data-format id="m-welcome" name="welcome" rows="4" maxlength="5000">{{ m.welcome }}</textarea>
 <p class="hint">Under the form's heading. Bold, lists and links are allowed; a line break shows as typed. Empty: a short thank-you is shown.</p>{{ words(welcome_words, 'welcome', "the form's welcome text") }}</details>
+<details class="card sitesec"><summary><h2>Who may apply {{ origin('membership.requirements') }}</h2></summary>
+<label class="sr" for="m-req">Who may apply</label><textarea data-format id="m-req" name="requirements" rows="3" maxlength="1000">{{ m.requirements }}</textarea>
+<p class="hint">What the club asks of an applicant, e.g. the visits before applying or an age. Shown on the form under the welcome text. Bold, lists and links are allowed. Empty: nothing is shown.</p>
+<label class="check"><input type="checkbox" name="requirements_pdf" value="1"{{ ' checked' if m.requirements_pdf }}> <span>Print it on the PDF too, under the title</span></label>{{ words(statement_words, 'requirements', 'who may apply') }}</details>
 <details class="card sitesec"><summary><h2>Built-in fields {{ origin('membership.fields') }}</h2></summary>
 <p class="hint">Name, email and the signature are always required; the form marks each required one with *. A hint is the small text under a detail (empty: none).</p>
 <div class="fmtgrid">
@@ -189,6 +202,8 @@
 <input name="hint_{{ k }}" value="{{ m.hints[k] }}" maxlength="300" placeholder="Hint (optional)" aria-label="{{ label }}: hint">
 {% endfor %}
 </div>
+<label class="check"><input type="checkbox" name="directory" value="1"{{ ' checked' if m.directory }}> <span>Ask which details members may see in the roster (email, phone, address)</span></label>{{ origin('membership.directory') }}
+<p class="hint">Off until they tick them. When they're added as a member from the application, their choices become their profile's; they can change them there. The PDF shows them.</p>
 </details>
 <details class="card sitesec"><summary><h2>The club's own questions {{ origin('membership.questions') }}</h2></summary>
 <p class="hint">Asked after the core details (name, address, phone, email, occupation{% if club.ham %}, callsign and license{% endif %}). ▲ and ▼ set the order; the pencil opens one to change it; the trash can removes it (on Save). "Show only when" asks a question only after an earlier one is answered a certain way (a new question can be picked there once saved).</p>
@@ -200,6 +215,7 @@
   <label class="small">Type <select name="type{{ i }}">{% for k, label in question_types.items() %}<option value="{{ k }}"{{ ' selected' if q.type == k }}>{{ label }}</option>{% endfor %}</select></label>
   <label class="small">The question <input name="label{{ i }}" value="{{ q.label }}" maxlength="200"></label>
   <label class="check small"><input type="checkbox" name="required{{ i }}" value="1"{{ ' checked' if (q.required if q.required is defined else q.type in ('yesno', 'one')) }}> Must be answered{% if q.show_if %} <span class="muted">(when shown)</span>{% endif %}</label>
+  <label class="check small" data-for="yesno one several short grid"><input type="checkbox" name="half{{ i }}" value="1"{{ ' checked' if q.half }}> Half width <span class="muted">(two in a row share a line, on the PDF and on a wide screen; a grid too wide for it is unticked on Save)</span></label>
   <input type="hidden" name="qid{{ i }}" value="{{ q.id }}">
   <div class="small"><span id="qi{{ i }}">Show only when</span> <span class="muted">(any one ticked; empty: always)</span>
   <details class="multi" aria-labelledby="qi{{ i }}"><summary data-none="Always shown">{% for c in q.show_if or [] %}<span class="chip">{{ (detail_labels[c.q] if c.q in detail_labels else ((m.questions|selectattr('id', 'equalto', c.q)|first) or {}).label)|truncate(40) }}: {{ c.is }}</span>{% else %}Always shown{% endfor %}</summary><div class="multi-list">
@@ -218,10 +234,23 @@
 </details>
 <details class="card sitesec"><summary><h2>What the sponsor confirms {{ origin('membership.sponsor_confirms') }}</h2></summary>
 <label class="sr" for="m-sponsor">What the sponsor confirms</label><textarea data-format id="m-sponsor" name="sponsor_confirms" rows="4" maxlength="3000">{{ m.sponsor_confirms }}</textarea>
-<p class="hint">Shown to the sponsor above "I sponsor …", and printed under Sponsor on the PDF as they confirmed it. Bold, lists and links are allowed. Empty: "{{ default_sponsor }}"</p>{{ words(statement_words, 'sponsor', 'what the sponsor confirms') }}</details>
+<p class="hint">Shown to the sponsor above "Sign as sponsor …", and printed under Sponsor on the PDF, above their signature, as they confirmed it. Bold, lists and links are allowed. Empty: "{{ default_sponsor }}"</p>{{ words(statement_words, 'sponsor', 'what the sponsor confirms') }}</details>
+<details class="card sitesec"><summary><h2>How the PDF looks {{ origin('membership.pdf_order' if 'membership.pdf_order' in here_keys else 'membership.pdf_size' if 'membership.pdf_size' in here_keys else 'membership.pdf_headings') }}</h2></summary>
+<div class="fmtgrid">
+<label for="m-order">The club's questions come</label><select id="m-order" name="pdf_order">{% for k, label in pdf_orders.items() %}<option value="{{ k }}"{{ ' selected' if m.pdf_order == k }}>{{ label }}</option>{% endfor %}</select><span></span>
+<label for="m-size">Text size</label><select id="m-size" name="pdf_size">{% for k, label in pdf_sizes.items() %}<option value="{{ k }}"{{ ' selected' if m.pdf_size == k }}>{{ label }}</option>{% endfor %}</select><span></span>
+{% for k, label in pdf_headings.items() %}<label for="m-h-{{ k }}">Heading: {{ label }}</label><input id="m-h-{{ k }}" name="heading_{{ k }}" value="{{ m.pdf_headings[k] }}" maxlength="60" placeholder="{{ label }}"><span></span>{% endfor %}
+</div>
+<p class="hint">The PDF only: on the form, the signature always comes last. A heading left empty keeps the one shown. Questions side by side: tick "Half width" in each question.</p>
+{% set own = source("second") == "own" %}
+<h3>Second picture</h3>
+<div class="sitepic" id="second"><div class="thumb"><img{% if own %} src="{{ brand('second') }}"{% endif %} alt="{{ 'The second picture, now' if own }}"></div>
+<div class="about"><label for="m-second" class="small">{{ 'Change it' if own else 'None yet: choose one' }}</label> <input id="m-second" type="file" name="second" accept="image/png,image/jpeg,image/webp">
+{% if own %}<label class="check small"><input type="checkbox" name="second_remove" value="1"> <span>Remove it</span></label>{% endif %}</div></div>
+<p class="hint">Printed opposite the club's logo: an organization the club belongs to, say. Optional; like the logo, anyone can see it. PNG (best: it can have a see-through background), JPEG or WebP, up to {{ upload_mb }} MB. Saved with the rest; the previews show the saved one.</p></details>
 <details class="card sitesec"><summary><h2>The PDF's lines for the club {{ origin('membership.club_lines') }}</h2></summary>
 <span id="m-lines">More lines</span>{{ lines('club_lines', m.club_lines, 'Line for the club', 'Add a line', 80, 'm-lines') }}
-<p class="hint">The PDF ends with "For the club": the date voted on, the initiation date and the initiation fee{% if club.certificate %} and {{ club.certificate.name }}{% endif %} paid, filled in by the app. Each one here is added as a blank line to sign or fill in, e.g. "Secretary signature" and "Date".</p></details>
+<p class="hint">The PDF ends with "{{ m.pdf_headings.club or pdf_headings.club }}": the date voted on, the initiation date and the initiation fee{% if club.certificate %} and {{ club.certificate.name }}{% endif %} paid, filled in by the app. Each one here is added as a blank line to sign or fill in, e.g. "Secretary signature" and "Date".</p></details>
 <p class="row"><button class="btn">Save</button> <button class="btn ghost" formaction="/admin/site/membership/preview" formtarget="_blank" formnovalidate>Preview the form</button> <button class="btn ghost" formaction="/admin/site/membership/pdf" formtarget="_blank" formnovalidate>Preview the PDF</button> <button type="button" class="btn ghost" data-discard hidden>Discard changes</button></p>
 </form>
 {% include "_multi.html" %}
@@ -375,7 +404,7 @@
               "icon": "A phone's home screen, when the app is added to it. Shown on white."} %}
 {% set FROM = {"own": "The club's own", "logo": "Made from the logo", "plain": "The plain one that comes with the app"} %}
 <div class="sitepics">
-{% for kind, label in pictures.items() %}{% set src = source(kind) %}
+{% for kind, label in pictures.items() if kind != "second" %}{% set src = source(kind) %}
 <div class="sitepic">
   {% if kind == "logo" %}<div class="thumbs"><div class="thumb onlight"><img src="{{ brand() }}" alt="The logo on a light page" class="{{ logo_class() }}"></div>
     <div class="thumb ondark"><img src="{{ brand() }}" alt="The logo in dark mode" class="{{ logo_class() }}"></div></div>
@@ -450,7 +479,8 @@
   });
 })();
 </script>
-<script nonce="{{ csp_nonce }}">
+{% endif %}
+{% if tab == 'look' %}<script nonce="{{ csp_nonce }}">
 // Preview, then Save: a chosen picture (or a new "behind it") shows in its card first; Cancel puts it back.
 // The chosen file is read as a data: address (the security policy allows those, not blob: ones).
 document.querySelectorAll("form[data-preview]").forEach((f) => {
@@ -589,6 +619,13 @@ for (const b of document.querySelectorAll("[data-add]")) {
 // A question shows only the boxes its type uses (choices for pick one or several, rows and columns for a grid)
 function qboxes(box) { box.hidden = !box.dataset.for.split(" ").includes(box.closest("details").querySelector("select[name^=type]").value); }
 document.querySelectorAll("[data-for]").forEach(qboxes);
+// the second picture as chosen, before Save (a data: address: the security policy allows those)
+document.getElementById("m-second")?.addEventListener("change", (e) => {
+  const img = document.querySelector("#second .thumb img"), f = e.target.files[0];
+  img.dataset.was ??= img.getAttribute("src") || "";
+  if (!f) { img.src = img.dataset.was; return; }
+  const r = new FileReader(); r.onload = () => { img.src = r.result; }; r.readAsDataURL(f);
+});
 document.addEventListener("change", (e) => { if (e.target.matches("select[name^=type]")) e.target.closest("details").querySelectorAll("[data-for]").forEach(qboxes); });
 </script>{% endif %}
 {% endblock %}

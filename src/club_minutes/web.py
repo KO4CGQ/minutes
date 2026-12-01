@@ -61,6 +61,7 @@ from . import (
     meetings,
     membership,
     offices,
+    papers,
     pictures,
     plugins,
     prefs,
@@ -68,6 +69,7 @@ from . import (
     recovery,
     regions,
     richtext,
+    signatures,
     snapshot,
     theme,
     treasurer,
@@ -94,8 +96,13 @@ from .club import (
     FIELD_MODES,
     HINT_FIELDS,
     INVITE_WORDS,
+    KEEP_MEMBER,
+    KEEP_UNITS,
     LISTED_BY,
     MEMBERSHIP_DEFAULTS,
+    PDF_HEADINGS,
+    PDF_ORDERS,
+    PDF_SIZES,
     PERMISSIONS,
     PREVIEW,
     QUESTION_TYPES,
@@ -245,6 +252,7 @@ templates.env.globals.update(club=archive.club, VERSION=version("club-minutes"),
                              brand=lambda kind="logo", pdf=False: branding.path(kind).as_uri() if pdf else
                              f"/brand/{branding.FILES[kind]}?v={branding.stamp()}",
                              logo_class=lambda: f"logo bg-{branding.backing()}",  # what's behind it (Site)
+                             sig_fonts=signatures.FONTS, sig_css=lambda: Markup(signatures.page_css()),  # fixed text, nothing typed
                              picture_src=pictures.src, pictures_per_day=lambda: pictures.per_day(archive.club))
 
 
@@ -630,7 +638,7 @@ def brand_picture(name: str):
     """The club's logo and icons (uploaded on Site), or the plain ones that come with the app. Public: the sign-in
     page shows the logo."""
     kind = {v: k for k, v in branding.FILES.items()}.get(name)
-    if not kind:
+    if not kind or not branding.path(kind).exists():  # no second picture uploaded
         raise HTTPException(404)
     return FileResponse(branding.path(kind), media_type="image/png", headers={"Cache-Control": "public, max-age=86400"})
 
@@ -1767,7 +1775,7 @@ def clean_address(text: str) -> str:
 def profile_page(request: Request, saved: int = 0, email_sent: str = "", error: str = "", photo: int = 0,
                  mid: str = Depends(me)):
     return page(request, "profile.html", m=archive.club.members[mid], shareable=SHAREABLE,
-                saved=saved, email_sent=email_sent, error=error, photo=photo)
+                saved=saved, email_sent=email_sent, error=error, photo=photo, application=_application_of(mid))
 
 
 @app.get("/profile/email", response_class=HTMLResponse)
@@ -1910,7 +1918,7 @@ def roster_add_form(request: Request, guest: str = "", application: str = "", er
     first, last = membership.split_name(g["name"]) if g else ("", "")
     f = {"first": first, "last": last, "callsign": (g or {}).get("callsign") or ""}
     if a := next((x for x in applications.load()["items"] if x["id"] == application and x["state"] == "candidate" and x["club"].get("voted")), None):
-        f = applications.prefill(a) | {"application": a["id"]}  # what they wrote, so nothing is typed twice
+        f = applications.prefill(a) | {"application": a["id"], **({"share": a["form"]["share"]} if "share" in a["form"] else {})}  # what they wrote, so nothing is typed twice
     return page(request, "roster_add.html", ready=ready, guest=g, f=f, error=error, classes=archive.club.license_classes,
                 today=dt.date.today().isoformat(), invite_after=archive.club.info.get("invite_after_visits", 3))
 
@@ -1918,13 +1926,16 @@ def roster_add_form(request: Request, guest: str = "", application: str = "", er
 @app.post("/roster/add", response_class=HTMLResponse)
 async def roster_add(request: Request, mid: str = Depends(roster_keeper)):
     form = dict(await request.form())
-    if not any(x["id"] == form.get("application") and x["state"] == "candidate" and x["club"].get("voted") for x in applications.load()["items"]):
+    a = next((x for x in applications.load()["items"] if x["id"] == form.get("application") and x["state"] == "candidate" and x["club"].get("voted")), None)
+    if not a:
         form.pop("application", None)  # only a candidate the club voted in is added from an application
+    chose = {"share": a["form"]["share"]} if a and "share" in a["form"] else {}  # their own choices, never what's posted here
+    form.pop("share", None)
     try:
-        new = await run_in_threadpool(membership.add_member, archive.club, form, mid, url=base_url(request), admin_ok=admin_mode(request))
+        new = await run_in_threadpool(membership.add_member, archive.club, form, mid, url=base_url(request), admin_ok=admin_mode(request), **chose)
     except (ValueError, SheetError) as e:
         ready = membership.ready_guests(archive.guests(), int(archive.club.info.get("invite_after_visits", 3)))
-        return page(request, "roster_add.html", ready=ready, guest=None, f=form, error=str(e),
+        return page(request, "roster_add.html", ready=ready, guest=None, f=form | chose, error=str(e),
                     classes=archive.club.license_classes, today=dt.date.today().isoformat(),
                     invite_after=archive.club.info.get("invite_after_visits", 3))
     if form.get("application"):
@@ -2353,15 +2364,16 @@ def _member_or_404(who: str) -> str:
 
 
 @app.get("/members/{who}", response_class=HTMLResponse)
-def member(request: Request, who: str):
+def member(request: Request, who: str, note: str = "", error: str = ""):
     mid = _member_or_404(who)
+    a = _application_of(mid) if _sees_applications(request) or mid == request.state.member else None
     m, viewer, club = archive.club.members[mid], request.state.member, archive.club
     values = {"email": (m.email, f"mailto:{m.email}"), "phone": (m.phone, f"tel:{m.phone}"),
               "address": (m.address, None), "birthday": (monthday(m.birthday), None)}
     # (field, value, link), with the value blank unless this viewer may see it (club.can_see)
     elevated = admin_mode(request)
     contact = [(f, v if v and club.can_see(viewer, mid, f, elevated) else None, href) for f, (v, href) in values.items()]
-    return page(request, "member.html", member=m, h=archive.member_history(mid), total=len(archive.meetings),
+    return page(request, "member.html", note=note, error=error, application=a, lines=applications.signable(a) if a and mid != viewer and _sees_applications(request) else [], member=m, h=archive.member_history(mid), total=len(archive.meetings),
                 contact=contact, is_me=viewer == mid, is_officer=privileged(request), can_moderate=moderates(request),
                 can_view_as=elevated and mid != request.state.real_member, can_act_as=test_server(),
                 can_edit_roster=archive.club.keeps_roster(viewer) or elevated, member_roles=archive.club.role_names(mid),
@@ -3058,7 +3070,7 @@ def site_page(request: Request, tab: str = "look", error: str = "", note: str = 
     fmts = {k: v for k, v in DATES.items() if k in ("list", "document", "short", "long")}
     sample = dt.date.today()  # the examples and the live preview show today
     return page(request, "site.html", tab=tab, error=error, note=note,
-                question_types=QUESTION_TYPES, vote_passes=VOTE_PASSES, listed_by=LISTED_BY, field_modes=FIELD_MODES, default_accept=DEFAULT_ACCEPT, default_sponsor=DEFAULT_SPONSOR, detail_labels=DETAIL_LABELS,
+                question_types=QUESTION_TYPES, vote_passes=VOTE_PASSES, listed_by=LISTED_BY, field_modes=FIELD_MODES, keep_member=KEEP_MEMBER, keep_units=KEEP_UNITS, pdf_orders=PDF_ORDERS, pdf_sizes=PDF_SIZES, pdf_headings=PDF_HEADINGS, default_accept=DEFAULT_ACCEPT, default_sponsor=DEFAULT_SPONSOR, detail_labels=DETAIL_LABELS,
                 q_details=question_details(club.membership["fields"], club.license_classes if club.ham else None), invite_words=INVITE_WORDS, statement_words=STATEMENT_WORDS, welcome_words=WELCOME_WORDS, may_money=is_treasurer(request), word_builtin=treasurer.fee_words(sample.isoformat(), builtin=True), word_values=dict.fromkeys(FEE_WORDS) | applications.club_words(club) | treasurer.fee_words(sample.isoformat()), membership_here=any(k == "club.invite_after_visits" or k.startswith("membership.") for k in [f"{sec}.{k}" for sec, keys in club.site_settings.items() for k in keys]),
                 presets=DATE_PRESETS, fmts=fmts, preset=next((k for k, (_, v) in DATE_PRESETS.items() if v == fmts), "custom"),
                 dates_here="date_formats" in club.site_settings.get("club", {}), sample=sample,
@@ -3345,11 +3357,17 @@ def _membership_form(form, club) -> dict:
     v = {}
     for k, label, lo, hi in (("invite_after_visits", "Visits before a guest may apply", 1, 50), ("link_days", "Days the application link works", 1, 365),
                              ("listed_days", "How long a candidate is listed", 0, 365), ("reapply_months", "Months before applying again", 0, 120),
-                             ("keep_days", "Days an application is kept", 1, 3650)):
-        n = num(form.get(k))
+                             ("keep_days", "Days an unfinished application is kept", 1, 3650), ("keep_member_n", "How long a new member's application is kept", 1, 1200),
+                             ("keep_turned_n", "How long one turned down is kept", 1, 1200), ("keep_withdrawn_n", "How long a withdrawn one is kept", 1, 1200)):
+        n = num(form.get(k, str(MEMBERSHIP_DEFAULTS[k]) if k.startswith("keep_") and k.endswith("_n") else None))
         if n is None or not lo <= n <= hi:
             raise ValueError(f"{label}: a whole number from {lo} to {hi}.")
         v[k] = n
+    v["keep_member"] = form.get("keep_member") or "member"
+    for w in ("member", "turned", "withdrawn"):
+        v[f"keep_{w}_unit"] = form.get(f"keep_{w}_unit") or MEMBERSHIP_DEFAULTS[f"keep_{w}_unit"]
+    if v["keep_member"] not in KEEP_MEMBER or any(v[f"keep_{w}_unit"] not in KEEP_UNITS for w in ("member", "turned", "withdrawn")):
+        raise ValueError("How long applications are kept: pick from the lists.")
     v["listed_by"] = form.get("listed_by") or ""
     if v["listed_by"] not in LISTED_BY:
         raise ValueError("How long a candidate is listed: days or meetings.")
@@ -3390,14 +3408,26 @@ def _membership_form(form, club) -> dict:
             qs.append((place, i, {"id": form.get(f"qid{i}"), "show_if": ifs,
                                   "label": label, "type": form.get(f"type{i}"), "options": _lines(form, f"options{i}"),
                                   "rows": _lines(form, f"qrows{i}"), "cols": _lines(form, f"qcols{i}"),
-                                  "required": bool(form.get(f"required{i}"))}))
+                                  "required": bool(form.get(f"required{i}")), "half": bool(form.get(f"half{i}"))}))
     v["questions"] = clean_questions([q for *_, q in sorted(qs, key=lambda t: t[:2])], question_details(v["fields"], club.license_classes if club.ham else None))
     v["club_lines"] = clean_lines(_lines(form, "club_lines"), "Lines for the club", 10, 80)
     v["sponsor_confirms"] = "\n".join(x.rstrip() for x in str(form.get("sponsor_confirms") or "").splitlines()).strip() or DEFAULT_SPONSOR
     if len(v["sponsor_confirms"]) > 3000:
         raise ValueError("What the sponsor confirms is too long (3000 characters at most).")
     check_words(v["sponsor_confirms"], STATEMENT_WORDS, "What the sponsor confirms")
-    if missing := [w for w in FEE_WORDS if "{" + w + "}" in v["sponsor_confirms"] and w not in treasurer.fee_words(dt.date.today().isoformat())]:
+    v["requirements"] = "\n".join(x.rstrip() for x in str(form.get("requirements") or "").splitlines()).strip()
+    if len(v["requirements"]) > 1000:
+        raise ValueError("Who may apply is too long (1000 characters at most).")
+    check_words(v["requirements"], STATEMENT_WORDS, "Who may apply")
+    v["directory"] = bool(form.get("directory"))
+    v["requirements_pdf"] = bool(form.get("requirements_pdf"))
+    v["pdf_order"], v["pdf_size"] = form.get("pdf_order") or "before", form.get("pdf_size") or "normal"
+    if v["pdf_order"] not in PDF_ORDERS or v["pdf_size"] not in PDF_SIZES:
+        raise ValueError("The PDF: pick the questions' place and the text size from the lists.")
+    v["pdf_headings"] = {k: " ".join(str(form.get("heading_" + k) or "").split()) for k in PDF_HEADINGS}
+    if any(len(x) > 60 for x in v["pdf_headings"].values()):
+        raise ValueError("A heading is too long (60 characters at most).")
+    if missing := [w for w in FEE_WORDS if "{" + w + "}" in v["sponsor_confirms"] + v["requirements"] and w not in treasurer.fee_words(dt.date.today().isoformat())]:
         raise ValueError(f"{{{missing[0]}}} needs its amount: save it on the Treasurer pages (Settings) first.")
     return v
 
@@ -3408,7 +3438,11 @@ async def site_membership(request: Request):
     questions (a number for the place, like the Agenda's sections). Only what differs from club.yaml's is kept."""
     _mid, form, club = _site_admin(request), await request.form(), archive.club
     keys = [("club", "invite_after_visits"), *(("membership", k) for k in MEMBERSHIP_DEFAULTS)]
+    pic = form.get("second")  # the PDF's second picture, if one was chosen
+    data = await pic.read(limits.max_upload() + 1) if hasattr(pic, "read") else b""
     try:
+        if data:
+            await run_in_threadpool(branding.check, data)  # before anything is saved
         if form.get("back"):
             values = dict.fromkeys(keys)
         else:
@@ -3418,6 +3452,12 @@ async def site_membership(request: Request):
             values = {("club", "invite_after_visits"): None if inv == int(yc.get("invite_after_visits") or 3) else inv,
                       **{("membership", k): None if x == base[k] else x for k, x in v.items()}}
         club.save_site_settings(values)
+        if data:
+            await run_in_threadpool(branding.save, "second", data)
+        elif form.get("second_remove"):
+            branding.reset("second")
+        if data or form.get("second_remove"):
+            _admin_log(request, site_picture="Second picture on the membership application: " + ("uploaded" if data else "removed"))
     except ValueError as e:
         return RedirectResponse("/admin/site/membership?error=" + quote(str(e).removeprefix("club.yaml membership: ")), status_code=303)
     _admin_log(request, site_membership="club.yaml" if form.get("back") else ", ".join(k for (_, k), x in values.items() if x is not None) or "club.yaml")
@@ -3464,9 +3504,9 @@ async def site_membership_preview(request: Request):
     except ValueError as e:
         return page(request, "apply.html", a=None, preview=True, error=str(e).removeprefix("club.yaml membership: "), form={})
     # filled in with Preview the PDF's made-up applicant; the settings as typed go along to its own Preview the PDF
-    return page(request, "apply.html", a={"guest": ""}, preview=True, form=FormData(applications.sample_form(archive.club, v)), settings=list(sent.multi_items()), error="", token="", classes=[*archive.club.license_classes, applications.NO_LICENSE],
-                qh="", statement=richtext.render(applications.statement(archive.club, v["statement"])), welcome=richtext.render(applications.statement(archive.club, v["welcome"], guest="Jane Doe")), has_bylaws=(DATA / "bylaws.md").exists(),
-                fields=v["fields"], hints=_form_hints(v), accept=v["accept"], questions=v["questions"], conds=applications.conditions(v["questions"], question_details(v["fields"], archive.club.license_classes if archive.club.ham else None)), today=dt.date.today())
+    return page(request, "apply.html", a={"guest": ""}, preview=True, form=FormData(applications.sample_form(archive.club, v)), settings=[(k, x) for k, x in sent.multi_items() if isinstance(x, str)], error="", token="", classes=[*archive.club.license_classes, applications.NO_LICENSE],
+                qh="", statement=richtext.render(applications.statement(archive.club, v["statement"])), welcome=richtext.render(applications.statement(archive.club, v["welcome"], guest="Jane Doe")), requirements=richtext.render(applications.statement(archive.club, v["requirements"])), has_bylaws=(DATA / "bylaws.md").exists(),
+                fields=v["fields"], share=applications.shareable(v["fields"]) if v["directory"] else [], hints=_form_hints(v), accept=v["accept"], questions=v["questions"], conds=applications.conditions(v["questions"], question_details(v["fields"], archive.club.license_classes if archive.club.ham else None)), today=dt.date.today())
 
 
 def _roles_stamp() -> str:
@@ -4084,6 +4124,11 @@ def stats(request: Request, period: str = "", p: str = Query("1", alias="page"),
                 period=period, label=label, years=years())
 
 
+def _application_of(mid: str) -> dict | None:
+    """A member's own application, while it's kept."""
+    return next((a for a in applications.load()["items"] if a["state"] == "member" and a.get("member") == mid and a.get("form")), None)
+
+
 def _sees_applications(request: Request) -> bool:
     return archive.club.may(request.state.member, "applications") or admin_mode(request)
 
@@ -4099,7 +4144,7 @@ def guests(request: Request, note: str = "", error: str = ""):
     items = applications.load()["items"] if sends else []
     return page(request, "guests.html", guests=gs, note=note, error=error, sends=sends, sees=_sees_applications(request), ready=ready,
                 adds=archive.club.keeps_roster(request.state.member) or admin_mode(request),
-                apps=(apps := {g["name"]: a for g in gs if (a := applications.for_guest(items, g["name"]))}), app_states=applications.SHOWN, now=time.time(),
+                apps=(apps := {g["name"]: a for g in gs if (a := applications.for_guest(items, g["name"]))}), app_states=applications.SHOWN, signable=applications.signable, now=time.time(),
                 likely={a["id"]: applications.likely_sponsors(archive.club, a["sponsor"]["typed"], a["sponsor"].get("not_me", ""))
                         for a in apps.values() if a["state"] == "submitted" and not a["sponsor"]["id"] and a["sponsor"]["typed"]},
                 actives=sorted(((m.id, m.name) for m in archive.club.members.values() if m.status.lower() == "active"), key=lambda c: c[1].lower()))
@@ -4129,6 +4174,7 @@ async def application_paper(request: Request):
             raise ValueError("That guest hasn't visited enough yet.")
         a = await run_in_threadpool(applications.record_paper, archive.club, guest, str(form.get("sponsor") or ""), bool(form.get("signed")),
                                      base_url(request), request.state.member)
+        await run_in_threadpool(_make_paper, a["id"])
     except ValueError as e:
         return RedirectResponse("/guests?error=" + quote(str(e)), status_code=303)
     return RedirectResponse("/guests?note=" + quote(f"{guest}'s paper application is recorded: "
@@ -4171,24 +4217,42 @@ async def guests_apply(request: Request):
 
 @app.get("/applications/{aid}/pdf")
 def application_pdf(request: Request, aid: str):
+    """The kept application: for those who receive them, and the member it's about."""
     a = next((x for x in applications.load()["items"] if x["id"] == aid and x.get("form")), None)
-    if not _sees_applications(request) or not a:
+    if not a or not (_sees_applications(request) or a["state"] == "member" and a.get("member") == request.state.member):
         raise HTTPException(404)
-    return Response(pdfmod.application(archive.club, a, authn.rp_id), media_type="application/pdf",
+    return Response(papers.read(archive.club, a["id"], authn.rp_id), media_type="application/pdf",
                     headers={"Cache-Control": "no-store", "Content-Disposition": f'attachment; filename="membership-application-{a["id"]}.pdf"'})
+
+
+@app.post("/applications/{aid}/sign")
+async def application_sign(request: Request, aid: str):
+    """An officer signs one of the club's own lines on an application (or prints it and signs in pen instead)."""
+    if not _sees_applications(request):
+        raise HTTPException(403)
+    line = num((await request.form()).get("line"))
+    try:
+        a = await run_in_threadpool(applications.sign_line, archive.club, aid, request.state.member, -1 if line is None else line)
+    except ValueError as e:
+        a = next((x for x in applications.load()["items"] if x["id"] == aid), None)
+        back = "/guests" if not a or a["state"] != "member" or a["member"] not in archive.club.members else archive.club.member_url(a["member"])
+        return RedirectResponse(f"{back}?error=" + quote(str(e)), status_code=303)
+    back = archive.club.member_url(a["member"]) if a["state"] == "member" and a["member"] in archive.club.members else "/guests"
+    return RedirectResponse(f"{back}?note=" + quote("Signed."), status_code=303)
 
 
 def _mine_to_sponsor(request: Request, aid: str) -> dict:
     a = next((x for x in applications.load()["items"] if x["id"] == aid), None)
     me = request.state.member
-    if not a or not a.get("sponsor") or me not in (a["sponsor"]["id"], a["sponsor"].get("likely"), a["sponsor"].get("not_me")):
+    if not a or not a.get("sponsor") or me not in (a["sponsor"]["id"], a["sponsor"].get("likely"), a["sponsor"].get("not_me"), *a["sponsor"].get("declined", [])):
         raise HTTPException(404)  # only the sponsor named sees it (or the one member it may be, asked to claim it)
     return a
 
 
 @app.get("/applications/{aid}/sponsor", response_class=HTMLResponse)
 def sponsor_page(request: Request, aid: str):
-    r = page(request, "sponsor.html", a=_mine_to_sponsor(request, aid), confirms=richtext.render(applications.statement(archive.club, archive.club.membership["sponsor_confirms"])))
+    a = _mine_to_sponsor(request, aid)  # the words on the form as it was signed
+    r = page(request, "sponsor.html", a=a, sigfont=prefs.settings(request.state.member)["signature"], confirms=richtext.render((a.get("doc") or {}).get("confirms") or ""))
     r.headers["Cache-Control"] = "no-store"
     return r
 
@@ -4212,9 +4276,9 @@ def _form_hints(m: dict) -> dict:
 
 def _apply_page(request: Request, token: str, a: dict | None, form=None, error: str = "", status: int = 200) -> HTMLResponse:
     r = page(request, "apply.html", a=a, form=form or {}, error=error, token=token, classes=[*archive.club.license_classes, applications.NO_LICENSE],
-             qh=applications.qhash(archive.club), statement=richtext.render(applications.statement(archive.club, archive.club.membership["statement"])),  # no names: a public page
-             welcome=richtext.render(applications.statement(archive.club, archive.club.membership["welcome"], guest=(a or {}).get("guest", ""))), has_bylaws=(DATA / "bylaws.md").exists(), fields=archive.club.membership["fields"],
-             hints=_form_hints(archive.club.membership), accept=archive.club.membership["accept"], questions=archive.club.membership["questions"], conds=applications.conditions(archive.club.membership["questions"], question_details(archive.club.membership["fields"], archive.club.license_classes if archive.club.ham else None)), today=dt.date.today())
+             qh=applications.qhash(archive.club), sigfont=signatures.pick(), statement=richtext.render(applications.statement(archive.club, archive.club.membership["statement"])),  # no names: a public page
+             welcome=richtext.render(applications.statement(archive.club, archive.club.membership["welcome"], guest=(a or {}).get("guest", ""))), requirements=richtext.render(applications.statement(archive.club, archive.club.membership["requirements"])), has_bylaws=(DATA / "bylaws.md").exists(), fields=archive.club.membership["fields"],
+             share=applications.shareable(archive.club.membership["fields"]) if archive.club.membership["directory"] else [], hints=_form_hints(archive.club.membership), accept=archive.club.membership["accept"], questions=archive.club.membership["questions"], conds=applications.conditions(archive.club.membership["questions"], question_details(archive.club.membership["fields"], archive.club.license_classes if archive.club.ham else None)), today=dt.date.today())
     r.status_code = status
     r.headers["Cache-Control"] = "no-store"
     return r
@@ -4250,8 +4314,16 @@ def apply_pdf(request: Request, token: str):
         _bad_link(request, "application link")
     if not a or not a.get("form") or time.time() - (a.get("signed") or {}).get("at", 0) > applications.OWN_COPY_SECONDS:
         return _apply_page(request, token, None, status=404)
-    return Response(pdfmod.application(archive.club, a, authn.rp_id), media_type="application/pdf",
+    return Response(papers.read(archive.club, a["id"], authn.rp_id), media_type="application/pdf",
                     headers={"Cache-Control": "no-store", "Content-Disposition": 'attachment; filename="membership-application.pdf"'})
+
+
+def _make_paper(aid: str) -> None:
+    """The application's PDF made as it's signed; if that fails, the daily job makes it (the application itself is saved)."""
+    try:
+        papers.read(archive.club, aid, authn.rp_id)
+    except Exception:  # noqa: BLE001
+        _log.exception("couldn't make the PDF of application %s", one_line(aid))
 
 
 @app.post("/apply/{token}", response_class=HTMLResponse)
@@ -4270,6 +4342,7 @@ async def apply_submit(request: Request, token: str, background: BackgroundTasks
         ok = applications.find(token)
         ok = ok if applications.usable(ok) else None
         return _apply_page(request, token, ok, form, str(e), 400 if ok else 404)
+    await run_in_threadpool(_make_paper, a["id"])
     background.add_task(applications.notify_submitted, archive.club, a, base_url(request))
     r = page(request, "apply_done.html", a=a, token=token)
     r.headers["Cache-Control"] = "no-store"

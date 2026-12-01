@@ -1,4 +1,5 @@
 """Membership applications: the emailed link, the form, the sponsor, who may send, see and download, the purge, the settings."""
+import datetime as dt
 import io
 import json
 import re
@@ -117,7 +118,7 @@ def test_the_form_is_checked_and_each_kind_of_question_is_stored(env):
     sent.clear()
     assert anon.post(f"/apply/{token}", data=good(club, token)).status_code == 200
     a = applications.find(token)
-    assert a["state"] == "submitted" and a["form"]["callsign"] == "N0CALL" and a["signed"] == {"name": "pat VISITOR", "at": a["used"]}
+    assert a["state"] == "submitted" and a["form"]["callsign"] == "N0CALL" and (a["signed"]["name"], a["signed"]["at"]) == ("pat VISITOR", a["used"])
     assert a["answers"] == [{"label": "Been to a meeting before?", "type": "yesno", "value": "Yes"},
                             {"label": "Which modes?", "type": "several", "value": ["Digital"]},
                             {"label": "Why join?", "type": "short", "value": "Friends"},
@@ -189,7 +190,7 @@ def test_the_sponsor_confirms_or_declines(env):
     assert as_("n0aaaa").get(f"/applications/{aid}/sponsor").status_code == 404  # only the sponsor
     assert as_("n0aaaa").post(f"/applications/{aid}/sponsor", data={"answer": "yes"}).status_code == 404
     page = as_("n0cccc").get(f"/applications/{aid}/sponsor").text
-    assert "I sponsor Pat Visitor" in page and "I can't sponsor them" in page and "What happens next" not in page
+    assert "Sign as sponsor of Pat Visitor" in page and "on the application as your signature" in page and "I can't sponsor them" in page and "What happens next" not in page
     home = as_("n0cccc").get("/").text  # the request waits on the sponsor's Home too, and nobody else's
     assert "has asked you to sponsor" in home and f"/applications/{aid}/sponsor" in home and f"/applications/{aid}/sponsor" not in as_("n0aaaa").get("/").text
     sent.clear()
@@ -276,6 +277,7 @@ def test_membership_settings_defaults_save_and_back_to_club_yaml(env, monkeypatc
     assert "NOT A REAL APPLICATION" in " ".join(text.split())  # the watermark
     assert as_("n0cccc").post("/admin/site/membership/pdf", data=form).status_code == 404
     saved = admin.get("/admin/site/membership/preview")  # a reload or bookmark: the saved settings, not an error
+    assert '<a href="/admin/site/membership">‹ Membership</a>' in saved.text and '‹ Admin</a>' not in saved.text  # back to the tab it came from
     assert saved.status_code == 200 and "Preview:" in saved.text and 'name="q0"' in saved.text
     got = admin.get("/admin/site/membership/pdf")
     assert got.headers["content-type"] == "application/pdf" and as_("n0cccc").get("/admin/site/membership/pdf").status_code == 404
@@ -312,7 +314,7 @@ def test_the_form_preview_opens_filled_in_and_makes_its_pdf_from_what_is_typed(e
     pdf = post(sent)
     assert pdf.headers["content-type"] == "application/pdf", re.findall(r'class="msg err"[^>]*>([^<]*)', pdf.text)
     text = "".join(pg.extract_text() for pg in pypdf.PdfReader(io.BytesIO(pdf.content)).pages)
-    assert "Pat Example" in text and "Modes" in text and "typed by the applicant: John Doe" in " ".join(text.split()) and "NOT A REAL APPLICATION" in " ".join(text.split())
+    assert "Pat Example" in text and "Modes" in text and "Named by the applicant: John Doe" in " ".join(text.split()) and "NOT A REAL APPLICATION" in " ".join(text.split())
     refused = post([x for x in sent if x[0] != "signature"])
     assert "text/html" in refused.headers["content-type"] and "Your signature is needed" in refused.text  # as a guest's: asked first
     assert as_("n0cccc").post("/admin/site/membership/preview/pdf", content=urlencode(sent), headers={"content-type": "application/x-www-form-urlencoded"}).status_code == 404
@@ -648,6 +650,140 @@ def test_a_question_shown_only_when_an_earlier_one_has_an_answer(env, monkeypatc
     assert "<h2>Built-in fields" in page and 'value="license_class:General"' in page  # License class can be picked too
 
 
+def test_a_signature_keeps_the_font_it_was_signed_in(env, monkeypatch, tmp_path):
+    from club_minutes import prefs, signatures
+    monkeypatch.setattr(prefs, "DATA", tmp_path)
+    club, as_, sent, _ = env
+    for k, (_name, f, _size) in signatures.FONTS.items():
+        assert not f or ((signatures.HERE / "static" / "fonts" / f).exists() and (signatures.HERE / "static" / "fonts" / f.replace(".ttf", "-OFL.txt")).exists()), k
+    assert signatures.assigned("n0cccc") == signatures.assigned("n0cccc") == prefs.settings("n0cccc")["signature"] != signatures.PLAIN  # random, but theirs
+    _, token = send_link(as_, sent)
+    page = as_(None).get(f"/apply/{token}").text
+    assert "<summary>Change signature style</summary>" in page and page.count('name="sigfont"') == len(signatures.FONTS) and len(re.findall(r'name="sigfont" value="\w+" checked', page)) == 1
+    assert "<script>" not in as_(None).post(f"/apply/{token}", data=good(club, token) | {"sigfont": "<script>", "accept": ""}).text
+    as_(None).post(f"/apply/{token}", data=good(club, token) | {"sigfont": "dafoe"})
+    a = applications.find(token)
+    prefs.save_settings("n0cccc", {"signature": "whisper"})
+    assert 'class="sf-whisper"' in as_("n0cccc").get(f"/applications/{a['id']}/sponsor").text
+    as_("n0cccc").post(f"/applications/{a['id']}/sponsor", data={"answer": "yes"})
+    prefs.save_settings("n0cccc", {"signature": "reenie"})  # changed after signing
+    a = applications.find(token)
+    assert a["signed"]["font"] == "dafoe" and a["ink"][0]["font"] == "whisper"
+    fonts = {str(f["/BaseFont"]) for p in pypdf.PdfReader(io.BytesIO(pdfmod.application(club, a))).pages for f in (x.get_object() for x in p["/Resources"]["/Font"].values())}
+    assert {f.partition("+")[2] for f in fonts if "sf-" in f} == {"sf-dafoe", "sf-whisper"}
+    assert applications._font(FormData({"sigfont": "nope"})) in signatures.FONTS
+    with applications.edit() as items:
+        items[0]["club"]["voted"] = "2026-11-12"
+    applications.became_member(a["id"], "mnew001")
+    assert prefs.settings("mnew001")["signature"] == "dafoe"  # theirs from here on
+
+
+def test_the_sponsors_signature_is_on_the_pdf_below_what_they_confirm(env):
+    club, as_, sent, _ = env
+
+    def read(a):
+        return " ".join("".join(p.extract_text() for p in pypdf.PdfReader(io.BytesIO(pdfmod.application(club, a))).pages).split())
+    _, token = send_link(as_, sent)
+    as_(None).post(f"/apply/{token}", data=good(club, token))
+    a = applications.find(token)
+    assert "Signature of the sponsor" in read(a) and "Bob Member" not in read(a) and read(a).count("signed electronically") == 1  # the applicant's only
+    as_("n0cccc").post(f"/applications/{a['id']}/sponsor", data={"answer": "yes"})
+    a = applications.find(token)
+    text = read(a)
+    assert "Bob Member N0CCCC" in text and "Signed electronically on" in text
+    club.members["n0cccc"].callsign = "N0NEWC"  # a later change: the signed one stays
+    assert "Bob Member N0CCCC" in read(a)
+
+
+def test_a_page_break_never_splits_the_statement_from_its_signature(env):
+    club, *_ = env
+    a = applications.sample(club, club.membership)
+    words = "\n\n".join(f"Start{i} " + "and more words here " * 12 + f"End{i}." for i in range(4))
+
+    def pages(statement, lines):
+        a["statement"], a["answers"] = statement, [{"label": f"Q{i}?", "type": "short", "value": "Yes"} for i in range(lines)]
+        return [" ".join(p.extract_text().split()) for p in pypdf.PdfReader(io.BytesIO(pdfmod.application(club, a))).pages]
+    for n in range(6, 24):  # the questions push it down the page, across the break
+        got = pages(words, n)
+        assert len({i for i, t in enumerate(got) for w in ("Start0", "End3.", "Signature of the applicant") if w in t}) == 1, n
+    long = "\n\n".join(f"Start{i} " + "and more words here " * 12 + f"End{i}." for i in range(16))  # too long to keep whole
+    for n in range(6, 24, 4):
+        got = pages(long, n)
+        assert all([f"Start{i} " in t for t in got] == [f"End{i}." in t for t in got] for i in range(16)), n  # between paragraphs
+        assert ["End15." in t for t in got] == ["Signature of the applicant" in t for t in got], n  # the last one with the signature
+
+
+def test_a_grid_is_half_width_only_when_it_fits():
+    def half(rows, cols, **more):
+        return clubmod.clean_questions([{"label": "Grid", "type": "grid", "rows": rows, "cols": cols, "half": True, **more}])[0].get("half")
+    assert half(["160M", "Microwave"], ["Fixed/Base", "Portable", "Mobile"]) and not half(["160M"], ["Portable"], half=False)
+    assert not half(["160M"], ["Fixed or base station", "Portable", "Mobile", "At work"]) and not half(["A row with a long label"], ["Portable", "Mobile", "Fixed"])
+    g = {"label": "G", "type": "grid", "half": True}
+    q = {"label": "Q", "type": "short", "half": True}
+    assert [[len(col) for col in r] for r in pdfmod._rows([g, q, q, q, q, q])] == [[1, 3], [1, 1]]  # three beside a grid, then as usual
+    assert [[len(col) for col in r] for r in pdfmod._rows([q, g, {"label": "L", "type": "long"}, q])] == [[1, 1], [1], [1]]
+
+
+def test_a_required_license_expiry_cant_be_past(env):
+    club, as_, sent, _ = env
+    _, token = send_link(as_, sent)
+    past = {"expires": "2020-01-01"}
+    assert 'min="' not in as_(None).get(f"/apply/{token}").text  # optional: any date
+    club.save_site_settings({("membership", "fields"): {**club.membership["fields"], "expires": "required"}})
+    assert f'min="{dt.date.today()}"' in as_(None).get(f"/apply/{token}").text
+    r = as_(None).post(f"/apply/{token}", data=good(club, token) | past)
+    assert r.status_code == 400 and "has expired" in r.text
+    assert as_(None).post(f"/apply/{token}", data=good(club, token) | {"expires": dt.date.today().isoformat()}).status_code == 200  # good through its last day
+
+
+def test_the_pdfs_look_is_the_clubs_own_and_a_signed_one_keeps_it(env, monkeypatch, tmp_path):
+    from PIL import Image
+
+    from club_minutes import branding
+    from club_minutes import pdf as pdfmod
+    club, as_, sent, _ = env
+    monkeypatch.setattr(branding, "DATA", tmp_path)
+    monkeypatch.setattr(web, "admin_mode", lambda request: True)
+    club.save_app_admins({"n0bbbb"})
+    admin = as_("n0bbbb")
+
+    def read(a):
+        return " ".join("".join(p.extract_text() for p in pypdf.PdfReader(io.BytesIO(pdfmod.application(club, a))).pages).split())
+    text = read(applications.sample(club, club.membership))  # as it ships
+    assert text.index("Questions") < text.index("Signature of the applicant") and "21 or older" not in text
+    form = {"invite_after_visits": "3", "link_days": "30", "listed_days": "0", "listed_by": "days", "reapply_months": "24", "keep_days": "90",
+            "vote": "1", "vote_passes": "unanimous", "statement": "We agree.", "invite": "Hi {link}", "rows": "3", "requirements": "Be **21 or older**.",
+            "requirements_pdf": "1", "pdf_order": "after", "pdf_size": "small", "heading_questions": " Background  information ",
+            "label0": "One?", "type0": "yesno", "half0": "1", "label1": "Two?", "type1": "short", "half1": "1", "label2": "Tell us", "type2": "long", "half2": "1"}
+    assert "pick the questions" in admin.post("/admin/site/membership", data=form | {"pdf_order": "sideways"}).text
+    assert "heading is too long" in admin.post("/admin/site/membership", data=form | {"heading_club": "x" * 61}).text
+    assert "can use only" in admin.post("/admin/site/membership", data=form | {"requirements": "{guest}"}).text
+    admin.post("/admin/site/membership", data=form)
+    m = club.membership
+    assert m["pdf_headings"]["questions"] == "Background information" and [bool(q.get("half")) for q in m["questions"]] == [True, True, False]  # never a long one
+    page = admin.get("/admin/site/membership").text
+    assert 'name="half0" value="1" checked' in page and 'value="Background information"' in page
+    _, token = send_link(as_, sent)
+    page = as_(None).get(f"/apply/{token}").text
+    assert "<strong>21 or older</strong>" in page and page.count('class="half"') == 2  # side by side on a wide screen too
+    b = io.BytesIO()
+    Image.new("RGB", (40, 40)).save(b, "PNG")
+    branding.save("second", b.getvalue())
+    answers = {k: v for k, v in good(club, token).items() if not k.startswith("q") or k == "qh"} | {"q0": "Yes", "q1": "Two here", "q2": "Long"}
+    as_(None).post(f"/apply/{token}", data=answers)
+    a = applications.find(token)
+    assert [len(r) for r in pdfmod._rows(a["answers"])] == [2, 1] and a["doc"]["second"]
+    text = read(a)
+    assert "21 or older" in text.split("Applicant")[0] and "Questions" not in text
+    assert text.index("Signature of the applicant") < text.index("Sponsor") < text.index("Background information") < text.index("For the club")
+    branding.reset("second")  # later changes leave the signed one as it was
+    admin.post("/admin/site/membership", data={"back": "1"})
+    assert read(a) == text and pdfmod._kept_second(a["doc"]["second"]) and pdfmod._kept_second("") is None and pdfmod._kept_second(None) is None
+    for bad in ({"pdf_size": "huge"}, {"pdf_headings": {"nope": "x"}}, {"requirements_pdf": "yes"}, {"requirements": "x" * 1001}):
+        with pytest.raises(ValueError):
+            clubmod._membership(bad)
+
+
 def test_the_pdf_is_compact_with_the_clubs_details_and_the_amounts_in_its_box(env, monkeypatch):
     import os
 
@@ -682,7 +818,7 @@ def test_a_page_break_never_splits_a_question_from_its_answer(env):
     a["answers"] = [{"label": "Long one?", "type": "long", "value": "\n".join(f"Line {n}." for n in range(130))}]  # over a page: it flows on
     pages = [" ".join(p.extract_text().split()) for p in pypdf.PdfReader(io.BytesIO(pdfmod.application(club, a))).pages]
     assert "Questions Long one? Line 0." in pages[0] and all(f"Line {n}." in " ".join(pages) for n in range(130))
-    assert [t for t in pages if "Sponsor No sponsor named" in t]
+    assert [t for t in pages if "Sponsor What the sponsor confirms:" in t and "John Doe W0DEMO" in t and "Signature of the sponsor" in t]
 
 def test_a_question_shown_for_any_of_several_answers_or_a_license_class(env):
     club, as_, sent, _ = env
@@ -727,7 +863,7 @@ def test_the_statement_and_the_email_fill_in_the_amounts_once_saved(env, monkeyp
     assert "not {guest}" in admin.post("/admin/site/membership", data=base | {"sponsor_confirms": "{guest} is fine"}).text
     base["sponsor_confirms"] = "They know {club} asks {initiation_fee}."
     assert "Saved" in admin.post("/admin/site/membership", data=base).text
-    assert applications.sample(club, club.membership)["sponsor"]["confirmed"] == "They know Test Club asks $25.00."
+    assert applications.sample(club, club.membership)["doc"]["confirms"] == "They know Test Club asks $25.00."
     legend = admin.get("/admin/site/membership").text
     assert "Placeholders you can use" in legend and 'href="/admin/site/club" target="_blank"' in legend and "<strong>W0TEST</strong>" in legend and "<strong>$25.00</strong>" in legend and "set for each guest" in legend
     sent.clear()

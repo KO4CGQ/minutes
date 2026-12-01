@@ -280,15 +280,33 @@ INVITE_WORDS = {"guest": "the guest's name", "first_name": "the guest's first na
                 "next_meeting": "the next club meeting, e.g. Thursday, December 3 at 7:30 PM (empty if none)",
                 "visits": "how many times they have visited", "bylaws": "a link to the club's bylaws, which they can read without signing in", **FEE_WORDS}
 WELCOME_WORDS = {"guest": INVITE_WORDS["guest"], "first_name": INVITE_WORDS["first_name"], **STATEMENT_WORDS}  # the form's welcome text: only its guest sees it
+# The application PDF's section headings, as they ship; Site → Membership may reword each ("" keeps it)
+PDF_HEADINGS = {"applicant": "Applicant", "questions": "Questions", "statement": "Statement", "sponsor": "Sponsor", "club": "For the club"}
 MEMBERSHIP_DEFAULTS = {"link_days": 30, "listed_days": 0, "listed_by": "days", "vote": True, "vote_passes": "unanimous", "reapply_months": 24,
                        "keep_days": 90, "statement": DEFAULT_STATEMENT, "questions": [], "welcome": "", "fields": FIELD_DEFAULTS,
                        "hints": DEFAULT_HINTS, "accept": DEFAULT_ACCEPT,
-                       "invite": DEFAULT_INVITE, "sponsor_confirms": DEFAULT_SPONSOR, "club_lines": []}
+                       "invite": DEFAULT_INVITE, "sponsor_confirms": DEFAULT_SPONSOR, "club_lines": [],
+                       "keep_member": "member", "keep_member_n": 7, "keep_member_unit": "years", "keep_turned_n": 90, "keep_turned_unit": "days",
+                       "keep_withdrawn_n": 90, "keep_withdrawn_unit": "days", "directory": False, "requirements": "","requirements_pdf": False, "pdf_order": "before", "pdf_size": "normal", "pdf_headings": dict.fromkeys(PDF_HEADINGS, "")}
+PDF_ORDERS = {"before": "Before the statement", "after": "After the sponsor"}  # short: a phone's width
+KEEP_MEMBER = {"member": "While they're a member", "signed": "After it was signed", "left": "After they leave"}  # a new member's application
+KEEP_UNITS = {"days": "days", "months": "months", "years": "years"}
+PDF_SIZES = {"normal": "Normal", "small": "Small"}
+HALF_TYPES = ("yesno", "one", "several", "short", "grid")  # a question that may share a line: a long answer needs the width, a grid fits or not
+
+
+def grid_fits(rows: list[str], cols: list[str]) -> bool:
+    """Whether a grid of ticks fits half the width, on the form (wide screens) and the PDF: from its labels' lengths."""
+    chars = max(map(len, rows)) + sum(map(len, cols))
+    return 7 * chars + 24 * (len(cols) + 1) <= 340  # px on the form, the tighter of the two for most grids
+
+
 FIELD_MODES = {"required": "Required", "optional": "Optional", "hidden": "Not asked"}  # name, email and the signature are always required
 LISTED_BY = {"days": "days", "meetings": "meetings"}
 VOTE_PASSES = {"unanimous": "Unanimous", "two_thirds": "Two thirds", "majority": "A majority"}
 QUESTION_TYPES = {"yesno": "Yes or no", "one": "Pick one", "several": "Pick several", "short": "Short text", "long": "Long text", "grid": "Grid of ticks"}
-_MEMBERSHIP_RANGES = {"link_days": (1, 365), "listed_days": (0, 365), "reapply_months": (0, 120), "keep_days": (1, 3650)}
+_MEMBERSHIP_RANGES = {"link_days": (1, 365), "listed_days": (0, 365), "reapply_months": (0, 120), "keep_days": (1, 3650),
+                      "keep_member_n": (1, 1200), "keep_turned_n": (1, 1200), "keep_withdrawn_n": (1, 1200)}
 
 
 def must_answer(q: dict) -> bool:
@@ -318,7 +336,8 @@ def clean_questions(raw, details: dict | None = None) -> list[dict]:
     """The club's own application questions, checked: each {id, label, type} plus options (one, several) or rows and cols
     (grid), lists of distinct non-empty lines, and optionally show_if: [{q, is}, ...], shown when any is met; q is an
     earlier question's id or a built-in field in details (field -> its choices), is one of its answers. The id is kept
-    (the editor carries it), else made from the label, the same in every process. Raises ValueError."""
+    (the editor carries it), else made from the label, the same in every process. half: two of these in a row share a
+    line, on the PDF and on a wide screen. Raises ValueError."""
     details = details or {}
     if not isinstance(raw, list) or len(raw) > 40:
         raise ValueError("The questions are a list of at most 40.")
@@ -341,6 +360,8 @@ def clean_questions(raw, details: dict | None = None) -> list[dict]:
                 if not lines or len(lines) > 40:
                     raise ValueError(f"{label}: give {key} (one to 40).")
                 item[key] = lines
+        if q.get("half") and q["type"] in HALF_TYPES and (q["type"] != "grid" or grid_fits(item["rows"], item["cols"])):
+            item["half"] = True
         conds = q.get("show_if") or []
         conds = [conds] if isinstance(conds, dict) else conds  # one, as written by hand
         if not isinstance(conds, list) or len(conds) > 40:
@@ -406,6 +427,16 @@ def _membership(raw, classes: list[str] | None = None) -> dict:
     if not isinstance(out["sponsor_confirms"], str) or len(out["sponsor_confirms"]) > 3000:
         raise ValueError("club.yaml membership: sponsor_confirms is text of at most 3000 characters")
     out["sponsor_confirms"] = out["sponsor_confirms"].strip() or DEFAULT_SPONSOR
+    if not isinstance(out["requirements"], str) or len(out["requirements"]) > 1000 or not all(isinstance(out[k], bool) for k in ("requirements_pdf", "directory")):
+        raise ValueError("club.yaml membership: requirements is text of at most 1000 characters, requirements_pdf and directory true or false")
+    if out["keep_member"] not in KEEP_MEMBER or any(out[f"keep_{w}_unit"] not in KEEP_UNITS for w in ("member", "turned", "withdrawn")):
+        raise ValueError("club.yaml membership: keep_member is member, signed or left, each keep_..._unit days, months or years")
+    if out["pdf_order"] not in PDF_ORDERS or out["pdf_size"] not in PDF_SIZES:
+        raise ValueError("club.yaml membership: pdf_order is before or after, pdf_size normal or small")
+    h = out["pdf_headings"]
+    if not isinstance(h, dict) or set(h) - set(PDF_HEADINGS) or not all(isinstance(x, str) and len(x) <= 60 for x in h.values()):
+        raise ValueError("club.yaml membership: pdf_headings maps " + ", ".join(PDF_HEADINGS) + " to text of at most 60 characters")
+    out["pdf_headings"] = {k: " ".join(h.get(k, "").split()) for k in PDF_HEADINGS}
     return out
 
 

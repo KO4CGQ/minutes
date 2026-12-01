@@ -98,8 +98,50 @@ def test_a_passed_vote_then_add_as_a_member_marks_it_and_the_fees_come_from_the_
                                                                  {"member": "n0cccc", "kind": "certificate", "date": "2026-01-01"}]})
     assert applications.fees(item) == ("2026-11-20", "")
     now = time.time()
+    assert applications.purge(club, now) == 0  # not on the roster: the 90 days start (the default: while they're a member)
     assert applications.purge(club, now + 89 * 86400) == 0 and applications.purge(club, now + 91 * 86400) == 1
     assert applications.load()["items"] == []  # the whole item goes, nothing reads it after that
+
+
+def test_what_members_may_see_is_the_applicants_choice_applied_when_added(with_env, monkeypatch):
+    import io
+
+    import pypdf
+
+    from club_minutes import membership
+    from club_minutes import pdf as pdfmod
+    club, as_, sent, _ = with_env
+    _, token = send_link(as_, sent)
+    assert 'name="share"' not in as_(None).get(f"/apply/{token}").text  # not asked unless the club turns it on
+    club.save_site_settings({("membership", "directory"): True, ("membership", "fields"): {**club.membership["fields"], "phone": "hidden"}})
+    page = as_(None).get(f"/apply/{token}").text
+    assert 'name="share" value="email"' in page and 'value="address"' in page and 'name="share" value="phone"' not in page
+    as_(None).post(f"/apply/{token}", data=good(club, token) | {"share": ["email", "phone", "birthday"]})
+    a = applications.find(token)
+    assert a["form"]["share"] == ["email"]  # never one not asked for, nor the birthday
+    text = " ".join("".join(p.extract_text() for p in pypdf.PdfReader(io.BytesIO(pdfmod.application(club, a))).pages).split())
+    assert "MEMBERS MAY SEE, IN THE ROSTER Email" in text.replace("Members may see, in the roster", "MEMBERS MAY SEE, IN THE ROSTER")
+    with applications.edit() as items:
+        items[0].update(state="candidate")
+        items[0]["club"]["voted"] = "2026-11-12"
+    assert "members may see: email;" in as_("n0bbbb").get(f"/roster/add?application={a['id']}").text
+    got, real = {}, membership.add_member
+    monkeypatch.setattr(web.membership, "add_member", lambda club, form, by, **kw: got.update(kw, form=form) or "mnew001")
+    as_("n0bbbb").post("/roster/add", data={"first": "Pat", "last": "Visitor", "application": a["id"], "share": "address"})  # a keeper can't choose for them
+    assert got["share"] == ["email"] and "share" not in got["form"]
+    rows = []
+
+    class Sheet:
+        def add_row(self, values, tab=None, optional=()):
+            rows.append(values)
+    monkeypatch.setattr(membership, "ROSTER_CACHE", with_env[3] / "roster.json")
+    monkeypatch.setattr(membership.profile, "log_added", lambda *a: None)
+    monkeypatch.setattr(membership.chow, "load", lambda: {"order": []})
+    monkeypatch.setattr(membership.chow, "add_to_rotation", lambda *a: None)
+    monkeypatch.setattr(membership.chow, "save", lambda s: None)
+    monkeypatch.setattr(membership.auth, "send_email", lambda *a, **k: None)
+    mid = real(club, {"first": "Pat", "last": "New", "email": "pat@example.org", "share": "address"}, by="n0bbbb", sheet=Sheet(), share=["email", "phone"])
+    assert rows[0]["share"] == "email" and club.members[mid].share == ["email"]  # no phone given: nothing to share
 
 
 def test_one_malformed_item_does_not_stop_the_purge(with_env, caplog):

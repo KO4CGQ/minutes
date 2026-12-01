@@ -1,4 +1,4 @@
-{% extends "base.html" %}{% block title %}Membership application · {{ app_name() }}{% endblock %}{% block body %}
+{% extends "base.html" %}{% block title %}Membership application · {{ app_name() }}{% endblock %}{% block crumb %}{% if preview %}{{ crumb('/admin/site/membership', 'Membership') }}{% else %}{{ super() }}{% endif %}{% endblock %}{% block body %}
 {% macro got(k) %}{{ form.get(k) or '' }}{% endmacro %}
 <div class="login apply">
 <img src="{{ brand() }}" alt="" class="loginlogo {{ logo_class() }}">
@@ -12,6 +12,7 @@
 {% else %}
 <h1>Apply to join {{ club.info.get('name') or club.label }}</h1>
 {% if welcome %}<div>{{ welcome }}</div>{% else %}<p>Thank you for your interest in joining {{ club.info.get('name') or club.label }}. Please fill in the form below; the club will be in touch.</p>{% endif %}
+{% if requirements %}<div>{{ requirements }}</div>{% endif %}
 {% if error %}<p class="msg err" role="alert">{{ error }}</p>{% endif %}
 <p class="hint"><span class="req" aria-hidden="true">*</span> Required</p>
 <form method="post" action="/apply/{{ token }}" class="profile">
@@ -25,7 +26,7 @@
   {% if fields.callsign != 'hidden' %}<label>Callsign{{ star(fields.callsign == 'required') }} <input name="callsign" value="{{ got('callsign') }}"{{ req('callsign') }} maxlength="7" autocapitalize="characters" spellcheck="false">{{ hint('callsign') }}</label>{% endif %}
   {% if fields.first_licensed != 'hidden' %}<label>First licensed (year){{ star(fields.first_licensed == 'required') }} <input name="first_licensed" value="{{ got('first_licensed') }}"{{ req('first_licensed') }} inputmode="numeric" maxlength="4" size="6">{{ hint('first_licensed') }}</label>{% endif %}
   {% if fields.license_class != 'hidden' %}<label>License class{{ star(fields.license_class == 'required') }} <select name="license_class"{{ req('license_class') }}><option value="">(choose)</option>{% for c in (classes[:-1] if fields.license_class == 'required' else classes) %}<option data-o="{{ loop.index0 }}"{{ ' selected' if form.get('license_class') == c }}>{{ c }}</option>{% endfor %}</select>{{ hint('license_class') }}</label>{% endif %}
-  {% if fields.expires != 'hidden' %}<label>License expires{{ star(fields.expires == 'required') }} <input name="expires" type="date" value="{{ got('expires') }}"{{ req('expires') }}>{{ hint('expires') }}</label>{% endif %}
+  {% if fields.expires != 'hidden' %}<label>License expires{{ star(fields.expires == 'required') }} <input name="expires" type="date" value="{{ got('expires') }}"{{ req('expires') }}{% if fields.expires == 'required' %} min="{{ today }}"{% endif %}>{{ hint('expires') }}</label>{% endif %}
   {% endif %}
   {% if fields.street != 'hidden' %}<label>Street address{{ star(fields.street == 'required') }} <input name="street" value="{{ got('street') }}"{{ req('street') }} maxlength="100" autocomplete="street-address">{{ hint('street') }}</label>{% endif %}
   {% if fields.city != 'hidden' %}<label>City{{ star(fields.city == 'required') }} <input name="city" value="{{ got('city') }}"{{ req('city') }} maxlength="60" autocomplete="address-level2">{{ hint('city') }}</label>{% endif %}
@@ -35,9 +36,13 @@
   <label>Email{{ star() }} <input name="email" type="email" value="{{ got('email') }}" required maxlength="254" autocomplete="email">{{ hint('email') }}</label>
   {% if fields.occupation != 'hidden' %}<label>Occupation{{ star(fields.occupation == 'required') }} <input name="occupation" value="{{ got('occupation') }}"{{ req('occupation') }} maxlength="100">{{ hint('occupation') }}</label>{% endif %}
 
+  {% if share %}<fieldset><legend>Members may see, in the roster</legend>
+    <span class="hint">For when you're a member; officers can always see your details. You can change this in your profile then.</span>
+    {% set mine = form.getlist('share') if form.getlist is defined else [] %}{% for k in share %}<label class="check"><input type="checkbox" name="share" value="{{ k }}"{{ ' checked' if k in mine }}> <span>My {{ k }}</span></label>{% endfor %}</fieldset>{% endif %}
+
   {% for q in questions %}{% set i = loop.index0 %}{% set must = q.required if q.required is defined else q.type in ('yesno', 'one') %}
 {% set have = form.getlist('q' ~ i) if form.getlist is defined else [] %}{% set ask = must and not q.show_if %}{# a dependent question: required by the server only when shown #}
-{% set qa %} data-q="{{ q.id }}"{% if i in conds %} class="qif" data-c="{% for way in conds[i] %}{% for p, o in way %}{{ p }}.{{ o }}{{ ' ' if not loop.last }}{% endfor %}{{ '|' if not loop.last }}{% endfor %}"{% endif %}{% endset %}
+{% set qa %} data-q="{{ q.id }}"{% if i in conds or q.half %} class="{{ ['qif' if i in conds else '', 'half' if q.half else '']|select|join(' ') }}"{% endif %}{% if i in conds %} data-c="{% for way in conds[i] %}{% for p, o in way %}{{ p }}.{{ o }}{{ ' ' if not loop.last }}{% endfor %}{{ '|' if not loop.last }}{% endfor %}"{% endif %}{% endset %}
   {% if q.type == 'yesno' %}<fieldset{{ qa }}><legend>{{ q.label }}{{ star(must) }}</legend>
     <label class="check"><input type="radio" name="q{{ i }}" value="Yes" data-o="0"{{ ' required' if ask }}{{ ' checked' if 'Yes' in have }}> <span>Yes</span></label>
     <label class="check"><input type="radio" name="q{{ i }}" value="No" data-o="1"{{ ' checked' if 'No' in have }}> <span>No</span></label></fieldset>
@@ -73,6 +78,11 @@
   {% if statement %}<h2>The club's statement</h2><div>{{ statement }}</div>{% if has_bylaws %}<p><a href="{{ '/bylaws' if preview else '/apply/' ~ token ~ '/bylaws' }}" target="_blank" rel="noopener">Read the club's bylaws</a></p>{% endif %}{% endif %}
   <label class="check"><input type="checkbox" name="accept" value="1" required{{ ' checked' if form.get('accept') }}> <span>{{ accept }}{{ star() }}</span></label>
   <label class="sign">Type your full name to sign{{ star() }} <span class="sigline"><span class="x" aria-hidden="true">✗</span><input name="signature" value="{{ got('signature') }}" required maxlength="100" autocomplete="off"></span></label>
+  {% set sf = form.get('sigfont') or sigfont %}<details class="sigfonts"><summary>Change signature style</summary><fieldset aria-label="Signature style">
+    {% for k, f in sig_fonts.items() %}<label class="check"><input type="radio" name="sigfont" value="{{ k }}"{{ ' checked' if k == sf }}> <span class="sf-{{ k }}">{{ f[0] }}</span></label>{% endfor %}</fieldset></details>
+  <style>{{ sig_css() }}
+  {% for k, f in sig_fonts.items() if f[1] %}.login.apply form.profile:has([name=sigfont][value="{{ k }}"]:checked) .sigline input[name=signature] { font: {{ f[2] }}pt "sf-{{ k }}", cursive; }
+  {% endfor %}</style>
   <p><button class="btn big"{{ ' disabled' if preview }}>Send my application</button></p>
   {% if preview %}<p><button class="btn big ghost" formaction="/admin/site/membership/preview/pdf" formtarget="_blank">Preview the PDF</button></p>{% endif %}
 </form>

@@ -138,7 +138,7 @@ BACKED_UP = {
     "calendar-log.jsonl": "calendar edits", "chow-log.jsonl": "chow changes", "treasurer-log.jsonl": "treasurer changes",
     "profile-changes.jsonl": "roster changes", "email-log.jsonl": "the Email log", "preview-outbox.jsonl": "a preview's emails",
     "auth.sqlite": "sign-ins: copied with SQLite's backup API",
-    "admins.json": "settings", "admins-suspended.json": "settings", "applications.json": "membership applications",
+    "admins.json": "settings", "admins-suspended.json": "settings", "applications.json": "membership applications", "applications": "their kept PDFs",
     "ask-about.json": "members' settings", "branding.json": "the club's look", "business.json": "business items",
     "calendar-feeds.json": "feed links", "chow.json": "the chow list", "email-prefs.json": "members' email choices",
     "events.json": "club calendars", "limits.json": "upload limit", "links.json": "the club's links",

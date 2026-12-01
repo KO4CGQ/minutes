@@ -9,7 +9,16 @@ from pathlib import Path
 import jinja2
 from markupsafe import Markup, escape
 
-from . import atomic, branding, corrections, pictures, richtext, snapshot, theme
+from . import (
+    atomic,
+    branding,
+    corrections,
+    pictures,
+    richtext,
+    signatures,
+    snapshot,
+    theme,
+)
 from .club import DATA, DATES, show_date
 
 HERE = Path(__file__).parent
@@ -42,12 +51,16 @@ def _env(club, rp_id: str | None) -> jinja2.Environment:
 PAGE_NUMBERS = '@page { @bottom-center { content: "Page " counter(page) " of " counter(pages); font: 9pt sans-serif; color: #666; } }'
 
 
-def _write(html: str, numbers: bool = True) -> bytes:
+def _layout(html: str, numbers: bool = True):
     from weasyprint import CSS, HTML
     doc = HTML(string=html, base_url=str(HERE)).render()
     if numbers and len(doc.pages) > 1:
         doc = HTML(string=html, base_url=str(HERE)).render(stylesheets=[CSS(string=PAGE_NUMBERS)])
-    return doc.write_pdf()
+    return doc
+
+
+def _write(html: str, numbers: bool = True) -> bytes:
+    return _layout(html, numbers).write_pdf()
 
 
 def credit_from() -> str:
@@ -73,21 +86,78 @@ def render_pdf(archive, m, rp_id: str | None) -> tuple[str, bytes]:
 
 
 def application(club, rec: dict, rp_id: str | None = None, preview: bool = False) -> bytes:
-    """A membership application as a PDF: the club's name and logo, the answers, the signature and the sponsor's
-    confirmation, and a block for the club's own part (applications.py). preview: Site → Membership's, watermarked."""
+    """A membership application as a PDF with its ink (the previews'; a real one is papers.read's, kept)."""
+    data, slots = application_base(club, rec, rp_id, preview)
+    return stamp(data, slots, rec.get("ink") or [])
+
+
+INKED = "/ClubMinutesInk"  # in the PDF's own details: the places already written on
+
+
+def inked(data: bytes) -> set[str]:
+    import io
+
+    from pypdf import PdfReader
+    return {s for s in str((PdfReader(io.BytesIO(data)).metadata or {}).get(INKED) or "").split(",") if s}
+
+
+def stamp(data: bytes, slots: dict, inks: list[dict]) -> bytes:
+    """The PDF with each ink on top, in its place: {slot, text} for plain words, plus font (a signature, in that style)
+    and who (the printed name at the line's end). Nothing already on the page is drawn again."""
+    import io
+
+    from pypdf import PdfReader, PdfWriter
+    pages: dict[int, list[str]] = {}
+    for i in inks:
+        if not (at := slots.get(i["slot"])):  # a line this paper doesn't have
+            continue
+        n, x1, y1, x2, y2 = at
+        sign, small = "font" in i, i["slot"].endswith("-when")
+        # both on the line: smaller when the names are long (a letter is about .42 of its size wide, in points)
+        size, print_size, who = signatures.FONTS.get(i.get("font"), signatures.FONTS[signatures.PLAIN])[2], 10 if i["slot"] == "sponsor" else 8, i.get("who") or ""
+        k = min(1.0, ((x2 - x1) * .75 - 40) / max(1, (len(i["text"]) * size + len(who) * print_size * 1.2) * .42))
+        words = (f'<span class="name sf-{escape(i["font"])}" style="font-size:{size * k:.1f}pt">{escape(i["text"])}</span>'
+                 f'<span class="who" style="font-size:{print_size * k:.1f}pt">{escape(who)}</span>'
+                 if sign else f"<span>{escape(i['text'])}</span>")
+        pages.setdefault(n, []).append(f'<div class="ink {"sign" if sign else "when" if small else "text"}{" x" if i["slot"] == "sponsor" else ""}" '
+                                       f'style="left:{x1:.2f}px;top:{y1:.2f}px;width:{x2 - x1:.2f}px;height:{y2 - y1:.2f}px">{words}</div>')
+    if not pages:
+        return data
+    writer = PdfWriter(clone_from=io.BytesIO(data))
+    fonts = signatures.pdf_css({i.get("font") for i in inks} | {signatures.PLAIN})
+    for n, divs in pages.items():
+        box = writer.pages[n].mediabox
+        html = (f"<style>@page {{ size: {float(box.width)}pt {float(box.height)}pt; margin: 0 }} body {{ margin: 0; font: 10pt sans-serif; color: #111; }}\n"
+                ".ink { position: absolute; box-sizing: border-box; display: flex; align-items: flex-end; padding: 0 4pt 1pt; overflow: visible; white-space: nowrap; }\n"
+                ".ink.x { padding-left: 24pt; } .ink .name { color: #1f3a93; } .ink .who { margin-left: auto; padding-left: 8pt; }\n"
+                ".ink.when { padding: 0; font-size: 8pt; line-height: 1.35; font-weight: 600; color: #333; }\n"
+                f"{fonts}</style>{''.join(divs)}")
+        writer.pages[n].merge_page(PdfReader(io.BytesIO(_layout(html, False).write_pdf())).pages[0])
+    writer.add_metadata({INKED: ",".join(sorted(inked(data) | {i["slot"] for i in inks}))})
+    out = io.BytesIO()
+    writer.write(out)
+    return out.getvalue()
+
+
+def application_base(club, rec: dict, rp_id: str | None = None, preview: bool = False) -> tuple[bytes, dict]:
+    """The application's paper as it's signed: the club's name and logo, the answers and the applicant's signature, with
+    empty places for what comes later; and where each is ({slot: [page, x1, y1, x2, y2]}, in CSS pixels).
+    preview: Site → Membership's, watermarked."""
     from . import applications
-    sponsor = rec.get("sponsor") or {}
     # the club as it was when it was signed (doc); one from before doc was kept follows today's settings
     doc = rec.get("doc") or applications._doc(club, (rec.get("signed") or {}).get("at") or 0, keep=False)
 
     def when(t):
         return dt.datetime.fromtimestamp(t).strftime(doc["dates"] + ", %-I:%M %p") if t else ""
     html = _env(club, rp_id).get_template("application_doc.html").render(
-        a=rec, doc=doc, logo=_kept_logo(doc["logo"]), statement=richtext.render(rec.get("statement") or "", True),
-        sponsor=sponsor.get("name") or club.name(sponsor.get("id")), recorder=rec.get("paper_by_name") or club.name(rec.get("paper_by")),
-        when=when, fees=applications.fees(rec), confirmed=richtext.render(sponsor.get("confirmed") or "", True), credit=doc["credit"],
+        a=rec, doc=doc, logo=_kept_logo(doc["logo"]), second=_kept_second(doc["second"]), requirements=richtext.render(doc["requirements"], True),
+        rows=_rows(rec.get("answers") or []), sig_css=Markup(signatures.pdf_css({(rec.get("signed") or {}).get("font"), signatures.PLAIN})), statement=richtext.render(rec.get("statement") or "", True),
+        recorder=rec.get("paper_by_name") or club.name(rec.get("paper_by")),
+        when=when, confirms=richtext.render(doc["confirms"], True), credit=doc["credit"],
         sheet=doc.get("sheet") or applications.sheet_colour(), preview=preview)  # sheet: one signed before the colour was kept: today's
-    return _write(html)
+    laid = _layout(html)
+    slots = {name[4:]: [n, *rect] for n, page in enumerate(laid.pages) for name, rect in page.anchors.items() if name.startswith("ink-")}
+    return laid.write_pdf(), slots
 
 
 def _kept_logo(kid: str | None) -> str:
@@ -97,6 +167,30 @@ def _kept_logo(kid: str | None) -> str:
     if kid and (p := branding.kept_logo(kid)).exists():
         return p.as_uri()
     return branding.path("logo").as_uri()
+
+
+def _kept_second(kid: str | None) -> str | None:
+    """The second picture kept with an application ("": it had none), or today's (None, or its file is gone), if any."""
+    if kid == "":
+        return None
+    if kid and (p := branding.kept_logo(kid)).exists():
+        return p.as_uri()
+    return p.as_uri() if (p := branding.path("second")).exists() else None
+
+
+def _rows(answers: list[dict]) -> list[list[list[dict]]]:
+    """The answers as the PDF's lines, each its columns of answers: two half-width ones in a row share a line (up to three
+    stack beside a grid, which is tall; as the form does), any other has its own."""
+    rows = []
+    for q in answers:
+        last = rows[-1] if q.get("half") and rows and rows[-1][0][0].get("half") else None
+        if last and len(last) == 1:
+            last.append([q])
+        elif last and last[0][0]["type"] == "grid" and len(last[1]) < 3:
+            last[1].append(q)
+        else:
+            rows.append([[q]])
+    return rows
 
 
 def kept(archive, m, rp_id: str | None) -> tuple[str, bytes]:
