@@ -98,6 +98,7 @@ def test_a_passed_vote_then_add_as_a_member_marks_it_and_the_fees_come_from_the_
                                                                  {"member": "n0cccc", "kind": "certificate", "date": "2026-01-01"}]})
     assert applications.fees(item) == ("2026-11-20", "")
     now = time.time()
+    assert applications.purge(club, now) == 0  # not on the roster: the 90 days start (the default: while they're a member)
     assert applications.purge(club, now + 89 * 86400) == 0 and applications.purge(club, now + 91 * 86400) == 1
     assert applications.load()["items"] == []  # the whole item goes, nothing reads it after that
 

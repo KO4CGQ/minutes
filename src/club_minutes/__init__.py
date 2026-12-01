@@ -204,9 +204,10 @@ def main() -> None:
             except Exception as e:  # noqa: BLE001
                 print(f"couldn't drop the settings of members who left: {e}")
             try:
-                from . import applications
+                from . import applications, papers
                 if n := applications.purge(club):
                     print(f"deleted or trimmed {n} old membership application(s)")
+                papers.daily(club)
             except Exception as e:  # noqa: BLE001
                 print(f"couldn't purge old membership applications: {e}")
             try:

@@ -36,7 +36,14 @@ club:
 #   vote: true             # members vote on a candidate; false: the officers accept the application
 #   vote_passes: unanimous # unanimous, two_thirds or majority
 #   reapply_months: 24     # months before someone turned down may apply again
-#   keep_days: 90          # days an application that didn't lead to membership is kept, then deleted
+#   keep_days: 90          # days an unfinished application is kept, then deleted
+#   keep_member: member    # a new member's: while they're a member (until 90 days after they leave), or keep_member_n after it was signed or after they left
+#   keep_member_n: 7       # with keep_member signed or left; keep_member_unit: days, months or years
+#   keep_member_unit: years
+#   keep_turned_n: 90      # one the club turned down; keep_turned_unit: days, months or years (the name and email stay until they may apply again)
+#   keep_turned_unit: days
+#   keep_withdrawn_n: 90   # a withdrawn one
+#   keep_withdrawn_unit: days
 #   statement: "By signing, you agree to follow the club's bylaws."   # shown above the signature; may be empty; {club}, {short}, {dues}, {initiation_fee}, {certificate_fee} filled in
 #   welcome: "Thank you for your interest in joining us."   # under the form's heading; empty: a short thank-you
 #   invite: "Hello {guest}, here is your application to {club}: {link} (it works for {days})."   # the invitation email; {link} is required; also {first_name}, {short}, {until}, {next_meeting}, {visits}, {bylaws}

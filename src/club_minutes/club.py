@@ -286,8 +286,11 @@ MEMBERSHIP_DEFAULTS = {"link_days": 30, "listed_days": 0, "listed_by": "days", "
                        "keep_days": 90, "statement": DEFAULT_STATEMENT, "questions": [], "welcome": "", "fields": FIELD_DEFAULTS,
                        "hints": DEFAULT_HINTS, "accept": DEFAULT_ACCEPT,
                        "invite": DEFAULT_INVITE, "sponsor_confirms": DEFAULT_SPONSOR, "club_lines": [],
-                       "directory": False, "requirements": "","requirements_pdf": False, "pdf_order": "before", "pdf_size": "normal", "pdf_headings": dict.fromkeys(PDF_HEADINGS, "")}
+                       "keep_member": "member", "keep_member_n": 7, "keep_member_unit": "years", "keep_turned_n": 90, "keep_turned_unit": "days",
+                       "keep_withdrawn_n": 90, "keep_withdrawn_unit": "days", "directory": False, "requirements": "","requirements_pdf": False, "pdf_order": "before", "pdf_size": "normal", "pdf_headings": dict.fromkeys(PDF_HEADINGS, "")}
 PDF_ORDERS = {"before": "Before the statement", "after": "After the sponsor"}  # short: a phone's width
+KEEP_MEMBER = {"member": "While they're a member", "signed": "After it was signed", "left": "After they leave"}  # a new member's application
+KEEP_UNITS = {"days": "days", "months": "months", "years": "years"}
 PDF_SIZES = {"normal": "Normal", "small": "Small"}
 HALF_TYPES = ("yesno", "one", "several", "short", "grid")  # a question that may share a line: a long answer needs the width, a grid fits or not
 
@@ -302,7 +305,8 @@ FIELD_MODES = {"required": "Required", "optional": "Optional", "hidden": "Not as
 LISTED_BY = {"days": "days", "meetings": "meetings"}
 VOTE_PASSES = {"unanimous": "Unanimous", "two_thirds": "Two thirds", "majority": "A majority"}
 QUESTION_TYPES = {"yesno": "Yes or no", "one": "Pick one", "several": "Pick several", "short": "Short text", "long": "Long text", "grid": "Grid of ticks"}
-_MEMBERSHIP_RANGES = {"link_days": (1, 365), "listed_days": (0, 365), "reapply_months": (0, 120), "keep_days": (1, 3650)}
+_MEMBERSHIP_RANGES = {"link_days": (1, 365), "listed_days": (0, 365), "reapply_months": (0, 120), "keep_days": (1, 3650),
+                      "keep_member_n": (1, 1200), "keep_turned_n": (1, 1200), "keep_withdrawn_n": (1, 1200)}
 
 
 def must_answer(q: dict) -> bool:
@@ -425,6 +429,8 @@ def _membership(raw, classes: list[str] | None = None) -> dict:
     out["sponsor_confirms"] = out["sponsor_confirms"].strip() or DEFAULT_SPONSOR
     if not isinstance(out["requirements"], str) or len(out["requirements"]) > 1000 or not all(isinstance(out[k], bool) for k in ("requirements_pdf", "directory")):
         raise ValueError("club.yaml membership: requirements is text of at most 1000 characters, requirements_pdf and directory true or false")
+    if out["keep_member"] not in KEEP_MEMBER or any(out[f"keep_{w}_unit"] not in KEEP_UNITS for w in ("member", "turned", "withdrawn")):
+        raise ValueError("club.yaml membership: keep_member is member, signed or left, each keep_..._unit days, months or years")
     if out["pdf_order"] not in PDF_ORDERS or out["pdf_size"] not in PDF_SIZES:
         raise ValueError("club.yaml membership: pdf_order is before or after, pdf_size normal or small")
     h = out["pdf_headings"]

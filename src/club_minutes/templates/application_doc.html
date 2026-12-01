@@ -26,7 +26,7 @@ table.grid th:first-child { text-align: left; }
 .sig { display: flex; align-items: baseline; gap: 8pt; width: 60%; border-bottom: 0.75pt solid #333; margin-top: 10pt; padding: 0 4pt 1pt; break-inside: avoid; }
 .sig .x { font-size: 12pt; color: #333; } .sig .name { color: #1f3a93; }
 {{ sig_css }}
-.sig .who { margin-left: auto; padding-left: 8pt; text-align: right; }  /* the printed name, at the line's end */
+#ink-sponsor { min-height: 26pt; align-items: flex-end; } .sponsorlabel { display: flex; gap: 8pt; } #ink-sponsor-when { flex: 1; }  /* places for ink: pdf.stamp */
 .siglabel { margin: 1pt 0 0; font-size: 8pt; color: #333; font-weight: 600; break-before: avoid; }
 /* "For the club": a box of label-and-line pairs, two to a line, tall enough to sign or write in */
 .office { border: 1pt solid #999; border-radius: 6pt; padding: 8pt 10pt 8pt; margin-top: 12pt; break-inside: avoid; }
@@ -79,22 +79,19 @@ header .title { flex: 1; } .requirements { margin-top: 6pt; }
 </div>
 
 <div class="sponsor"><h2>{{ doc.headings.sponsor }}</h2>
-{% set named = a.sponsor.id or a.sponsor.get('name') %}{% set signed = a.sponsor.answer == 'yes' and not a.sponsor.get('on_paper') %}
-{% if not signed %}<p>{% if named %}{{ sponsor }}{% else %}No sponsor named{% endif %}{% if a.sponsor.get('typed') %} (typed by the applicant: {{ a.sponsor.typed }}){% endif %}{% if named %}: {% if a.sponsor.get('on_paper') %}signed the paper form (as recorded by {{ recorder }}){% elif a.sponsor.answer == 'no' %}declined on {{ when(a.sponsor.at) }}{% else %}hasn't answered yet{% endif %}{% endif %}.</p>{% endif %}
-{% if confirmed %}<div class="statement"><b>What the sponsor confirms:</b> {{ confirmed }}</div>{% endif %}
-{% if signed %}<div class="sig"><span class="x">✗</span><span class="name sf-{{ a.sponsor.font or 'plain' }}">{{ sponsor }}</span><span class="who">{{ sponsor }}{{ ' ' ~ a.sponsor.callsign if a.sponsor.get('callsign') }}</span></div>
-<p class="siglabel">Signature of the sponsor, signed electronically on {{ when(a.sponsor.at) }}{% if a.sponsor.get('typed') %} (typed by the applicant: {{ a.sponsor.typed }}){% endif %}</p>
-{% elif not a.sponsor.get('on_paper') and a.sponsor.answer != 'no' %}<div class="sig"><span class="x">✗</span></div>
-<p class="siglabel">Signature of the sponsor: waiting for the sponsor</p>{% endif %}</div>
+{% if a.sponsor.get('typed') %}<p>Named by the applicant: {{ a.sponsor.typed }}</p>{% endif %}
+{% if confirms %}<div class="statement"><b>What the sponsor confirms:</b> {{ confirms }}</div>{% endif %}
+<div class="sig" id="ink-sponsor"><span class="x">✗</span></div>
+<p class="siglabel sponsorlabel">Signature of the sponsor <span id="ink-sponsor-when">&nbsp;</span></p></div>
 
 {% if doc.order == 'after' %}{{ questions() }}{% endif %}
 
 <div class="office"><h2>{{ doc.headings.club }}</h2>
 <div class="lines">
-<div class="line"><span>{{ a.club.voted }}</span><b>Date voted on</b></div>
-<div class="line"><span>{{ a.club.initiated }}</span><b>Initiation date</b></div>
-<div class="line"><span>{{ fees[0] }}</span><b>Initiation fee{{ ' (' ~ doc.amounts.initiation ~ ')' if doc.amounts.initiation }} paid</b></div>
-{% if doc.certificate %}<div class="line"><span>{{ fees[1] }}</span><b>{{ doc.certificate }}{{ ' (' ~ doc.amounts.certificate ~ ')' if doc.amounts.certificate }} paid</b></div>{% endif %}
-{% for line in doc.club_lines %}<div class="line"><span></span><b>{{ line }}</b></div>{% endfor %}
+<div class="line"><span id="ink-voted"></span><b>Date voted on</b></div>
+<div class="line"><span id="ink-initiated"></span><b>Initiation date</b></div>
+<div class="line"><span id="ink-fee"></span><b>Initiation fee{{ ' (' ~ doc.amounts.initiation ~ ')' if doc.amounts.initiation }} paid</b></div>
+{% if doc.certificate %}<div class="line"><span id="ink-bond"></span><b>{{ doc.certificate }}{{ ' (' ~ doc.amounts.certificate ~ ')' if doc.amounts.certificate }} paid</b></div>{% endif %}
+{% for line in doc.club_lines %}<div class="line"><span id="ink-line-{{ loop.index0 }}"></span><b>{{ line }}</b></div>{% endfor %}
 </div></div>
 </body></html>

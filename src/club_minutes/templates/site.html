@@ -159,9 +159,18 @@
 <label for="m-inv">Visits before a guest may apply</label><span><input id="m-inv" type="number" name="invite_after_visits" min="1" max="50" value="{{ club.info.get('invite_after_visits', 3) }}" required> visits</span>{{ origin('club.invite_after_visits') }}
 <label for="m-link">Days the application link works</label><span><input id="m-link" type="number" name="link_days" min="1" max="365" value="{{ m.link_days }}" required> days</span>{{ origin('membership.link_days') }}
 <label for="m-again">Months before someone turned down may apply again</label><span><input id="m-again" type="number" name="reapply_months" min="0" max="120" value="{{ m.reapply_months }}" required> months</span>{{ origin('membership.reapply_months') }}
-<label for="m-keep">Days an application is kept</label><span><input id="m-keep" type="number" name="keep_days" min="1" max="3650" value="{{ m.keep_days }}" required> days</span>{{ origin('membership.keep_days') }}
 </div>
-<p class="hint">The leader console reminds the leader when a guest reaches that many visits, and the Guests page then offers to email them the application. An application is deleted, answers and all, that many days after its link ran out unused, after the sponsor said no, or after it was withdrawn; one the club turned down keeps only the name and email until the months are up, so they can't apply again sooner.</p></details>
+<p class="hint">The leader console reminds the leader when a guest reaches that many visits, and the Guests page then offers to email them the application.</p></details>
+<details class="card sitesec"><summary><h2>How long applications are kept {{ origin('membership.keep_member' if 'membership.keep_member' in here_keys else 'membership.keep_turned_n' if 'membership.keep_turned_n' in here_keys else 'membership.keep_days') }}</h2></summary>
+{% macro period(k, label) %}<span><input id="m-{{ k }}" type="number" name="{{ k }}_n" min="1" max="1200" value="{{ m[k ~ '_n'] }}" required> <select name="{{ k }}_unit" aria-label="{{ label }}: counted in">{% for u, ul in keep_units.items() %}<option value="{{ u }}"{{ ' selected' if m[k ~ '_unit'] == u }}>{{ ul }}</option>{% endfor %}</select></span>{% endmacro %}
+<div class="fmtgrid">
+<label for="m-km">A new member's</label><select id="m-km" name="keep_member">{% for k, label in keep_member.items() %}<option value="{{ k }}"{{ ' selected' if m.keep_member == k }}>{{ label }}</option>{% endfor %}</select><span></span>
+<label for="m-keep_member">That long after signing or leaving</label>{{ period('keep_member', "A new member's") }}<span></span>
+<label for="m-keep_turned">One the club turned down</label>{{ period('keep_turned', 'Turned down') }}<span></span>
+<label for="m-keep_withdrawn">A withdrawn one</label>{{ period('keep_withdrawn', 'Withdrawn') }}<span></span>
+<label for="m-keep">An unfinished one</label><span><input id="m-keep" type="number" name="keep_days" min="1" max="3650" value="{{ m.keep_days }}" required> days</span><span></span>
+</div>
+<p class="hint">Then it's deleted, answers, PDF and all. While they're a member: until 90 days after they leave, as with their other details. One turned down then keeps only the name and email until they may apply again. Unfinished: after its link ran out unused, after the sponsor said no, or when nobody voted.</p></details>
 <details class="card sitesec"><summary><h2>The vote</h2></summary>
 <div class="fmtgrid">
 <label for="m-listed">How long a candidate is listed in the minutes before the vote</label><span><input id="m-listed" type="number" name="listed_days" min="0" max="365" value="{{ m.listed_days }}" required> <select name="listed_by" aria-label="Counted in">{% for k, label in listed_by.items() %}<option value="{{ k }}"{{ ' selected' if m.listed_by == k }}>{{ label }}</option>{% endfor %}</select></span>{{ origin('membership.listed_by' if 'membership.listed_by' in set_here or 'membership.listed_by' in here_keys else 'membership.listed_days') }}

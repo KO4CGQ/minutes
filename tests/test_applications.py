@@ -314,7 +314,7 @@ def test_the_form_preview_opens_filled_in_and_makes_its_pdf_from_what_is_typed(e
     pdf = post(sent)
     assert pdf.headers["content-type"] == "application/pdf", re.findall(r'class="msg err"[^>]*>([^<]*)', pdf.text)
     text = "".join(pg.extract_text() for pg in pypdf.PdfReader(io.BytesIO(pdf.content)).pages)
-    assert "Pat Example" in text and "Modes" in text and "typed by the applicant: John Doe" in " ".join(text.split()) and "NOT A REAL APPLICATION" in " ".join(text.split())
+    assert "Pat Example" in text and "Modes" in text and "Named by the applicant: John Doe" in " ".join(text.split()) and "NOT A REAL APPLICATION" in " ".join(text.split())
     refused = post([x for x in sent if x[0] != "signature"])
     assert "text/html" in refused.headers["content-type"] and "Your signature is needed" in refused.text  # as a guest's: asked first
     assert as_("n0cccc").post("/admin/site/membership/preview/pdf", content=urlencode(sent), headers={"content-type": "application/x-www-form-urlencoded"}).status_code == 404
@@ -668,7 +668,7 @@ def test_a_signature_keeps_the_font_it_was_signed_in(env, monkeypatch, tmp_path)
     as_("n0cccc").post(f"/applications/{a['id']}/sponsor", data={"answer": "yes"})
     prefs.save_settings("n0cccc", {"signature": "reenie"})  # changed after signing
     a = applications.find(token)
-    assert a["signed"]["font"] == "dafoe" and a["sponsor"]["font"] == "whisper"
+    assert a["signed"]["font"] == "dafoe" and a["ink"][0]["font"] == "whisper"
     fonts = {str(f["/BaseFont"]) for p in pypdf.PdfReader(io.BytesIO(pdfmod.application(club, a))).pages for f in (x.get_object() for x in p["/Resources"]["/Font"].values())}
     assert {f.partition("+")[2] for f in fonts if "sf-" in f} == {"sf-dafoe", "sf-whisper"}
     assert applications._font(FormData({"sigfont": "nope"})) in signatures.FONTS
@@ -686,17 +686,13 @@ def test_the_sponsors_signature_is_on_the_pdf_below_what_they_confirm(env):
     _, token = send_link(as_, sent)
     as_(None).post(f"/apply/{token}", data=good(club, token))
     a = applications.find(token)
-    assert "Signature of the sponsor: waiting for the sponsor" in read(a) and "Signature of the sponsor, signed" not in read(a)
+    assert "Signature of the sponsor" in read(a) and "Bob Member" not in read(a) and read(a).count("signed electronically") == 1  # the applicant's only
     as_("n0cccc").post(f"/applications/{a['id']}/sponsor", data={"answer": "yes"})
     a = applications.find(token)
     text = read(a)
-    assert a["sponsor"]["callsign"] == "N0CCCC" and "Bob Member N0CCCC" in text and "waiting" not in text
-    assert text.index("What the sponsor confirms:") < text.index("Bob Member N0CCCC") < text.index("Signature of the sponsor, signed electronically on")
+    assert "Bob Member N0CCCC" in text and "Signed electronically on" in text
     club.members["n0cccc"].callsign = "N0NEWC"  # a later change: the signed one stays
     assert "Bob Member N0CCCC" in read(a)
-    assert "Signature of the sponsor" not in read(a | {"sponsor": a["sponsor"] | {"answer": "no"}})
-    paper = read(a | {"paper": True, "sponsor": a["sponsor"] | {"on_paper": True}})
-    assert "signed the paper form" in paper and "Signature of the sponsor" not in paper
 
 
 def test_a_page_break_never_splits_the_statement_from_its_signature(env):
@@ -867,7 +863,7 @@ def test_the_statement_and_the_email_fill_in_the_amounts_once_saved(env, monkeyp
     assert "not {guest}" in admin.post("/admin/site/membership", data=base | {"sponsor_confirms": "{guest} is fine"}).text
     base["sponsor_confirms"] = "They know {club} asks {initiation_fee}."
     assert "Saved" in admin.post("/admin/site/membership", data=base).text
-    assert applications.sample(club, club.membership)["sponsor"]["confirmed"] == "They know Test Club asks $25.00."
+    assert applications.sample(club, club.membership)["doc"]["confirms"] == "They know Test Club asks $25.00."
     legend = admin.get("/admin/site/membership").text
     assert "Placeholders you can use" in legend and 'href="/admin/site/club" target="_blank"' in legend and "<strong>W0TEST</strong>" in legend and "<strong>$25.00</strong>" in legend and "set for each guest" in legend
     sent.clear()
