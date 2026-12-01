@@ -78,8 +78,8 @@
   {% if statement %}<h2>The club's statement</h2><div>{{ statement }}</div>{% if has_bylaws %}<p><a href="{{ '/bylaws' if preview else '/apply/' ~ token ~ '/bylaws' }}" target="_blank" rel="noopener">Read the club's bylaws</a></p>{% endif %}{% endif %}
   <label class="check"><input type="checkbox" name="accept" value="1" required{{ ' checked' if form.get('accept') }}> <span>{{ accept }}{{ star() }}</span></label>
   <label class="sign">Type your full name to sign{{ star() }} <span class="sigline"><span class="x" aria-hidden="true">✗</span><input name="signature" value="{{ got('signature') }}" required maxlength="100" autocomplete="off"></span></label>
-  {% set sf = form.get('sigfont') or sigfont %}<fieldset class="sigfonts"><legend>Signature style</legend>
-    {% for k, f in sig_fonts.items() %}<label class="check"><input type="radio" name="sigfont" value="{{ k }}"{{ ' checked' if k == sf }}> <span class="sf-{{ k }}">{{ f[0] }}</span></label>{% endfor %}</fieldset>
+  {% set sf = form.get('sigfont') or sigfont %}<details class="sigfonts"><summary>Change signature style</summary><fieldset aria-label="Signature style">
+    {% for k, f in sig_fonts.items() %}<label class="check"><input type="radio" name="sigfont" value="{{ k }}"{{ ' checked' if k == sf }}> <span class="sf-{{ k }}">{{ f[0] }}</span></label>{% endfor %}</fieldset></details>
   <style>{{ sig_css() }}
   {% for k, f in sig_fonts.items() if f[1] %}.login.apply form.profile:has([name=sigfont][value="{{ k }}"]:checked) .sigline input[name=signature] { font: {{ f[2] }}pt "sf-{{ k }}", cursive; }
   {% endfor %}</style>

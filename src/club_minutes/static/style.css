@@ -214,6 +214,7 @@ nav.tabs a:hover { color: var(--text); } nav.tabs a.on { background: var(--surfa
   font: italic 1.6rem Georgia, "DejaVu Serif", serif; color: var(--ink); }  /* ink: a signature, in each theme */
 .login.apply .sigline:focus-within { outline: 2px solid var(--accent); outline-offset: 2px; }
 .login.apply .sigline input[name=signature]:focus { outline: none; }
+.sigfonts { margin: .3rem 0 .8rem; } .sigfonts > summary { width: fit-content; cursor: pointer; color: var(--accent-text); font-size: .9rem; } .sigfonts fieldset { margin-top: .4rem; }  /* under the signature line: the styles, folded */
 .check [class^="sf-"] { padding: 0 .3rem; } .check [class^="sf-"] + .muted { margin-left: .5rem; }  /* a signature style and its name */
 textarea.grow { width: 100%; field-sizing: content; min-height: 3.4em; }  /* grows with its words (older browsers: two rows, resizable) */
 .req { color: var(--danger-text); font-weight: 700; margin-left: .15rem; }  /* the form's * on a required detail */

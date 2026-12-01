@@ -659,7 +659,7 @@ def test_a_signature_keeps_the_font_it_was_signed_in(env, monkeypatch, tmp_path)
     assert signatures.assigned("n0cccc") == signatures.assigned("n0cccc") == prefs.settings("n0cccc")["signature"] != signatures.PLAIN  # random, but theirs
     _, token = send_link(as_, sent)
     page = as_(None).get(f"/apply/{token}").text
-    assert page.count('name="sigfont"') == len(signatures.FONTS) and len(re.findall(r'name="sigfont" value="\w+" checked', page)) == 1
+    assert "<summary>Change signature style</summary>" in page and page.count('name="sigfont"') == len(signatures.FONTS) and len(re.findall(r'name="sigfont" value="\w+" checked', page)) == 1
     assert "<script>" not in as_(None).post(f"/apply/{token}", data=good(club, token) | {"sigfont": "<script>", "accept": ""}).text
     as_(None).post(f"/apply/{token}", data=good(club, token) | {"sigfont": "dafoe"})
     a = applications.find(token)
