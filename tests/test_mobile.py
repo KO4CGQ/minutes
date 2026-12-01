@@ -58,7 +58,7 @@ AUDIT = """() => {
     return [...el.childNodes].map(nm).join(""); };
   const name = (el) => (el.getAttribute("aria-label") || (el.getAttribute("aria-labelledby") || "").split(/\\s+/).map((i) => document.getElementById(i)?.textContent || "").join(" ")
     || [...el.childNodes].map(nm).join("") || el.title || "").replace(/\\s+/g, " ").trim().toLowerCase();
-  const out = { unlabelled: [], small: [], repeated: [], grid: [] };
+  const out = { unlabelled: [], small: [], repeated: [], grid: [], touching: [] };
   const desc = (el) => `${el.tagName.toLowerCase()}[${el.name || el.id || el.type || ""}]`;
   for (const el of document.querySelectorAll("input, select, textarea")) {
     if (["hidden", "submit", "button", "reset", "image"].includes(el.type)) continue;
@@ -76,6 +76,11 @@ AUDIT = """() => {
     if (row && n && shown(el)) (byName[n] ??= new Map()).set(row, el.matches("a") ? el.getAttribute("href") : el);
   }
   for (const [n, rows] of Object.entries(byName)) if (new Set(rows.values()).size > 1) out.repeated.push(`"${n}" x${rows.size}`);
+  for (const el of document.querySelectorAll(".card + .card")) {  // two cards one under another need a gap
+    const a = el.previousElementSibling.getBoundingClientRect(), b = el.getBoundingClientRect();
+    if (a.height && b.height && b.top >= a.bottom - 1 && b.top - a.bottom < 4) out.touching.push(el.textContent.trim().slice(0, 30));
+    // a grid's or flex row's own gap spaces its cards: a margin too would set a row's cards at different heights
+    if (/grid|flex/.test(getComputedStyle(el.parentElement).display) && getComputedStyle(el).marginTop !== "0px") out.touching.push("margin in a grid: " + el.textContent.trim().slice(0, 30)); }
   for (const g of document.querySelectorAll(".fmtgrid")) if ([...g.children].filter((c) => c.type !== "hidden").length % 3) out.grid.push(`${g.children.length} cells: ${g.textContent.trim().slice(0, 30)}`);
   return out;
 }"""
@@ -173,6 +178,10 @@ def test_every_page_fits_a_phone(tmp_path, monkeypatch, engine):
             page.goto("http://testserver" + path)
             seen.append(path)
             inspect(path)
+        # the console's New Business: its Items and Motions cards
+        page.goto(f"http://testserver/console/{open_.slug}")
+        page.get_by_role("button", name="New Business").click()
+        inspect("the console's New Business")
         # a recovery under way (the page above showed no recovery), and the correction's preview, which only a POST shows
         recovery.start(club, "n0admn", "n0nomn", [], "Motion to restore admin access", "http://testserver")
         page.goto("http://testserver/recover")
@@ -251,7 +260,7 @@ def test_every_page_fits_a_phone(tmp_path, monkeypatch, engine):
     assert hexed == ["#44ff66", "true", "#44ff66", True], hexed  # the box follows Cancel too
     assert dropped == (1, 0, "+ Add a guest", 1), dropped  # added, removed at once, focus on + Add; the saved item keeps Keep it
     assert lists == [["(nobody)", "Jane Doe"]] * 2, lists  # Amy is left out of the other box, whichever she is in
-    assert not audit, f"labels, touch targets, repeated button names, form grids: {audit}"
+    assert not audit, f"labels, touch targets, repeated button names, form grids, touching cards: {audit}"
     assert not too_wide, f"pages wider than a 375px phone: {too_wide}"
     assert not blocked, f"blocked by the security policy, or a script error: {blocked}"
 
@@ -376,29 +385,69 @@ def test_a_name_after_a_minutes_line_never_splits(engine):
 
 
 @pytest.mark.parametrize("engine", ENGINES)
-def test_a_console_comment_shows_two_whole_lines(engine):
-    """Jim, 2026-11-22: a max-height clamp cut a formatted comment mid-line on desktop; now two lines and an ellipsis."""
+def test_console_comments_open_in_a_window_that_stays_open(tmp_path, monkeypatch, engine):
+    """console.js Old Business: an item's comments sit behind "Comments (N)" (Jim, 2026-11-29: shown under it they crowded
+    the step); putting one in the minutes keeps its window open, and closing it returns to the button."""
     sync_api = pytest.importorskip("playwright.sync_api")
-    from club_minutes.richtext import render
-    static = Path(__file__).parents[1] / "src/club_minutes/static"
-    css = (static / "style.css").read_text() + (static / "console.css").read_text()
-    texts = ["Para one that runs on.\n\nPara two.\n\nPara three.", "- one\n- two\n- three", "word " * 200]
-    html = f"<style>{css}</style>" + "".join(f'<div class="bizcomment"><div class="ctext clamp">{render(t)}</div></div>' for t in texts)
+    from fastapi.testclient import TestClient
+
+    from club_minutes import business, console, web
+    club = Club(FIX / "test-club.yaml", roster=[{"id": "n0admn", "first": "Jane", "last": "Doe", "email": "jane@example.org", "role": "President", "officer": True}])
+    a = Auth(club, tmp_path / "auth.sqlite")
+    monkeypatch.setattr(web, "authn", a)
+    monkeypatch.setattr(web.archive, "club", club)
+    s = business.load()
+    x = business.add(s, "Fix the tower light", "n0admn", opened="2026-11-05")
+    business.comment(s, x["id"], "n0admn", "The bulb is ordered.\n\nIt comes Friday.")
+    business.add(s, "Paint the shack", "n0admn", opened="2026-11-05")
+    business.save(s)
+    m = console.start(web.archive, dt.date(2026, 11, 12), "n0admn", recorder="n0admn")
+    c = TestClient(web.app)
+    c.cookies.set(web.COOKIE, a.new_session("n0admn"))
+
+    def serve(route):
+        r = c.request(route.request.method, route.request.url.replace("http://testserver", ""), data=route.request.post_data_buffer,
+                      headers={k: v for k, v in route.request.headers.items() if k.lower() in ("content-type", "accept")}, follow_redirects=False)
+        route.fulfill(status=r.status_code, headers=dict(r.headers), body=r.content)
+
     with sync_api.sync_playwright() as p:
         try:
             browser = getattr(p, engine).launch()
         except Exception as e:  # noqa: BLE001
             pytest.skip(f"no {engine} for Playwright: {e}")
-        page = browser.new_page()
-        for w in (390, 1280):
-            page.set_viewport_size({"width": w, "height": 800})
-            page.set_content(html)
-            # the text starts at the box's top (a paragraph's margin pushed it down) and the box holds two lines
-            got = page.eval_on_selector_all(".ctext", """els => els.map(e => { const r = document.createRange(); r.selectNodeContents(e);
-                const top = r.getClientRects()[0].top - e.getBoundingClientRect().top;
-                return [Math.round(top), e.clientHeight / parseFloat(getComputedStyle(e).lineHeight)]; })""")
-            assert all(top <= 2 and 1.9 < n < 2.2 for top, n in got), (w, got)
+        page = browser.new_page(viewport={"width": 375, "height": 800})
+        page.route("http://testserver/**", serve)
+        alerts = []
+        page.on("dialog", lambda d: (alerts.append(d.message), d.dismiss()))
+        page.goto(f"http://testserver/console/{m.slug}")
+        page.get_by_role("button", name=re.compile("Old Business")).click()
+        sync_api.expect(page.get_by_text("The bulb is ordered.")).to_be_hidden()  # not under the item any more
+        page.get_by_role("button", name="Comments (1)").click()
+        win = page.get_by_role("dialog", name=re.compile("Fix the tower light"))
+        sync_api.expect(win.get_by_text("It comes Friday.")).to_be_visible()  # the whole comment
+        win.get_by_role("button", name="Add to the minutes").click()
+        sync_api.expect(page.get_by_role("dialog").get_by_role("button", name=re.compile("In the minutes"))).to_be_visible()  # redrawn, still open
+        assert page.evaluate("document.documentElement.scrollWidth") <= 375
+        page.keyboard.press("Escape")
+        sync_api.expect(page.get_by_role("dialog")).to_have_count(0)
+        sync_api.expect(page.get_by_text("1 in the minutes")).to_be_visible()
+        focused = page.evaluate("document.activeElement.textContent")
+        # an item's only comment deleted from its window: the next one said doesn't open the window by itself
+        page.evaluate("window.confirm = () => true")
+        item = page.locator(".bizitem").nth(1)
+        for text in ("Said by mistake", "Said again"):
+            item.get_by_text("Record what's said").click()
+            item.get_by_label("Who said it").fill("Jane Doe")
+            item.get_by_label("What they said").fill(text)
+            item.get_by_role("button", name="Add to the item and the minutes").click()
+            sync_api.expect(item.get_by_role("button", name="Comments (1)")).to_be_visible()
+            sync_api.expect(page.get_by_role("dialog")).to_have_count(0)
+            if text == "Said by mistake":
+                item.get_by_role("button", name="Comments (1)").click()
+                page.get_by_role("dialog").get_by_title("Delete (recorded by mistake)").click()
+                sync_api.expect(item.get_by_role("button", name="Comments (1)")).to_have_count(0)
         browser.close()
+    assert "Comments (1)" in focused and not alerts, (focused, alerts)
 
 
 @pytest.mark.parametrize("engine", ENGINES)

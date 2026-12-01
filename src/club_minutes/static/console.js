@@ -589,9 +589,25 @@
         h("div", { class: "row meta" }, owner, due,
           x.overdue ? h("span", { class: "badge warn" }, `overdue since ${fmtDate(x.due)}`) : null,
           !isNew ? h("span", { class: "hint" }, `first mentioned ${fmtDate(x.opened)}`) : null),
-        // comments since the last meeting, each with when it was written ("Tue 7:41 PM"); the leader picks which go in
-        // the minutes. Said at this meeting: in them already (✖ takes back a mistyped one).
-        (x.new_comments || []).map((c) => {
+        comments(x),
+        saidForm(x));
+    };
+    // Comments since the last meeting sit behind a "Comments (N)" button, in a window (Jim, 2026-11-29: shown under each
+    // item they crowded Old Business). Each says when it was written; the leader picks which go in the minutes. Said at
+    // this meeting: in them already (✖ takes back a mistyped one).
+    const short = (t) => { t = t.split("\n")[0]; const cut = t.lastIndexOf(" ", 80); return t.length <= 80 ? t : t.slice(0, cut > 40 ? cut : 80) + "…"; };  // the window's heading: the item's first line, at a word
+    let openFor = null;  // the item whose window is open: a save redraws the list, and draw() opens the new one again
+    const comments = (x) => {
+      const cs = x.new_comments || [];
+      if (!cs.length) return null;
+      const inMin = cs.filter((c) => c.meeting === M.slug || c.minutes === M.slug).length;
+      const btn = h("button", { class: "btn small ghost", type: "button", "aria-haspopup": "dialog", onclick: () => { openFor = x.id; d.showModal(); } },
+        emo("💬", "chat"), ` Comments (${cs.length})`);
+      const d = h("dialog", { class: "modal wide comments", "data-item": x.id, "aria-labelledby": `cm-${x.id}`,
+        onclose: () => { if (d.isConnected) { openFor = null; btn.focus(); } } }, h("div", { class: "body" },
+        h("form", { method: "dialog", class: "x" }, h("button", { class: "calclose", "aria-label": "Close" }, emo("✖️", "x"))),
+        h("h2", { id: `cm-${x.id}` }, "Comments: ", short(x.text)),
+        cs.map((c) => {
           const said = c.meeting === M.slug, picked = said || c.minutes === M.slug;
           return h("div", { class: "bizcomment" + (picked ? " inmin" : "") }, h("b", {}, c.name), " ",
             h("span", { class: "hint" }, said ? "at the meeting" : new Date(c.at * 1000).toLocaleString([], { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })),
@@ -601,19 +617,15 @@
               : h("button", { class: "btn small" + (picked ? "" : " ghost"), title: picked ? "Take it out of the minutes" : "Put it in tonight's minutes, under this item",
                 onclick: () => send(`/business/${x.id}/comments/${c.id}/minutes`, { on: picked ? 0 : 1 }) }, picked ? [emo("✅", "check"), " In the minutes"] : "Add to the minutes"),
             commentBody(c));
-        }),
-        saidForm(x));
+        })));
+      return h("div", { class: "row" }, btn, inMin ? h("span", { class: "hint" }, `${inMin} in the minutes`) : null, d);
     };
-    // A comment's formatted text (server-rendered, safe HTML), clamped to two lines; the button shows only when there's more, and opens it in place.
+    // A comment's formatted text (server-rendered, safe HTML) and its pictures
     const commentBody = (c) => {
-      const body = h("div", { class: "ctext clamp" });
+      const body = h("div", { class: "ctext" });
       body.innerHTML = c.html;
       if ((c.pictures || []).length) body.append(h("div", { class: "pics" }, c.pictures.map((p, i) => h("img", { src: `/pictures/${p}-s.jpg`, alt: `Picture ${i + 1} with ${c.name}'s comment` }))));
-      const btn = h("button", { class: "btn small ghost", type: "button", hidden: true, "aria-expanded": "false",
-        onclick: () => { const open = body.classList.toggle("clamp") === false; btn.setAttribute("aria-expanded", open); btn.textContent = open ? "Show less" : "Show more"; } }, "Show more");
-      // measured once the box is on screen (and again if it resizes); a clamped box that overflows has more to show
-      new ResizeObserver(() => { if (body.classList.contains("clamp")) btn.hidden = body.scrollHeight <= body.clientHeight + 1; }).observe(body);
-      return h("div", {}, body, btn);
+      return body;
     };
     // What someone says about an item at the meeting: their comment on it, and in the minutes under it
     const saidForm = (x) => {
@@ -640,7 +652,7 @@
       const mover = person("Moved by", () => val(second)), second = person("Seconded by", () => val(mover));
       const what = h("textarea", { rows: 1, "data-format": true, "data-pic": "motion", placeholder: "buy a new antenna for the repeater", "aria-label": "Moved to", oninput: (e) => grow(e.target) });
       const mpics = [], thumbs = h("div", { class: "pics" });  // uploaded at once (/api/pictures), sent with the motion
-      const picker = h("input", { type: "file", "data-picker": "motion", accept: "image/jpeg,image/png,image/webp", class: "sr", onchange: async (e) => {
+      const picker = h("input", { type: "file", "data-picker": "motion", "aria-label": "Add a picture to the motion", accept: "image/jpeg,image/png,image/webp", class: "sr", onchange: async (e) => {
         const f = e.target.files[0]; e.target.value = "";
         if (!f || mpics.length >= 4) return;
         const fd = new FormData(); fd.append("file", f);
@@ -678,13 +690,16 @@
     const card = (title, rows, form) => h("details", { class: "card bizcard", open: true }, h("summary", {}, h("h3", {}, title)), ...rows, form);
     let addBox, mform;  // kept across redraws (any save redraws), so a half-typed item or motion isn't lost
     const draw = () => {
-      const items = isNew ? D.business.new : D.business.old;
+      const items = isNew ? D.business.new : D.business.old, reopen = openFor;
       if (isNew) { addBox ??= add(); mform ??= motionForm(); mform.refresh(); }
       box.replaceChildren(...(isNew ? [card("Items", items.filter((x) => !x.motion).map(row), addBox),
         card("Motions", items.filter((x) => x.motion).map(row), mform)]
         : [...(items.length ? items.map(row) : [h("p", { class: "muted" }, "No open items.")]),
           h("p", { class: "hint" }, "New items go in New Business. ", h("a", { href: "/business", target: "_blank", rel: "noopener" }, "All business items"))]));
       setTimeout(() => box.querySelectorAll("textarea").forEach(grow), 0);
+      const again = reopen && box.querySelector(`dialog[data-item="${CSS.escape(reopen)}"]`);
+      openFor = again ? reopen : null;  // its last comment deleted: no window, and the next comment mustn't open one
+      again?.showModal();
     };
     draw();
     return h("div", {}, h("h2", {}, sec), shint(HINTS[sec]), box);

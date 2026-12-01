@@ -3169,12 +3169,13 @@ async def site_features(request: Request):
                 raise ValueError(f"Pictures: a member can add 1 to {pictures.MAX_PER_DAY} a day.")
             values = _keep_changes(club, {("club", "pictures_per_day"): per_day,
                                           ("modules", "chow"): bool(form.get("chow")), ("club", "supports_app"): bool(form.get("supports_app"))})
-            names = [n for n in (*plugins.LOADED, *plugins.PROBLEMS) if re.fullmatch(r"[a-z0-9]+", n)]  # a misnamed one can't be ticked
+            names = [n for n in (*plugins.LOADED, *plugins.OFF, *plugins.PROBLEMS) if re.fullmatch(r"[a-z0-9]+", n)]  # a misnamed one can't be ticked
             values |= {("plugins", n): bool(form.get(f"plugin_{n}")) for n in names}
             values |= {("plugin_hold", n): True if form.get(f"plugin_hold_{n}") else None for n in names}  # unticked: the default
         club.save_site_settings(values)
     except ValueError as e:
         return RedirectResponse("/admin/site/features?error=" + quote(str(e)), status_code=303)
+    plugins.turn_on(club)
     _admin_log(request, site_features="club.yaml" if form.get("back") else ", ".join(k for (_, k), v in values.items() if v is not None) or "club.yaml")
     return RedirectResponse("/admin/site/features?note=" + quote("Saved."), status_code=303)
 

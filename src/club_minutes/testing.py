@@ -66,18 +66,20 @@ def plugin_app(module, roster: list[dict], tmp_path: Path, monkeypatch, admins=(
     auth = Auth(club, data / "auth.sqlite")
     monkeypatch.setattr(web, "authn", auth)
     monkeypatch.setattr(web.archive, "club", club)
-    monkeypatch.setattr(plugins, "_entry_points", lambda: [SimpleNamespace(name=module.NAME, load=lambda: module)])
+    monkeypatch.setattr(plugins, "_entry_points", lambda: [SimpleNamespace(name=module.NAME, value=module.__name__, load=lambda: module)])
     # what loading changes, put back afterwards: the app's routes and template loader, the plugins found
     monkeypatch.setattr(web.app.router, "routes", list(web.app.router.routes))
     monkeypatch.setattr(web.templates.env, "loader", web.templates.env.loader)
     monkeypatch.setattr(plugins, "LOADED", {})
+    monkeypatch.setattr(plugins, "OFF", {})
     monkeypatch.setattr(plugins, "PROBLEMS", {})
     before = set(clubmod.PERMISSIONS)
+    club.save_site_settings({("plugins", module.NAME): True})  # only a plugin that's on is run
     plugins.load(web.app, web.templates.env, lambda: web.archive.club, lambda r: getattr(r.state, "member", None), web.admin_mode, web.page)
     for k in set(clubmod.PERMISSIONS) - before:  # shared with the rest of the app: removed again when the test ends
         monkeypatch.setitem(clubmod.PERMISSIONS, k, clubmod.PERMISSIONS.pop(k))
     if module.NAME not in plugins.LOADED:
         raise RuntimeError(f"{module.NAME} didn't load: {plugins.PROBLEMS.get(module.NAME)}")
-    if on:
-        club.save_site_settings({("plugins", module.NAME): True})
+    if not on:
+        club.save_site_settings({("plugins", module.NAME): False})
     return PluginApp(club, auth, plugins.LOADED[module.NAME])
