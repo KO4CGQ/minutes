@@ -629,7 +629,8 @@ def test_must_be_answered_per_question(env):
 def test_a_paper_application_follows_the_online_path(env):
     club, as_, sent, _ = env
     page = as_("n0aaaa").get("/guests").text
-    assert "Paper application received" in page and "Paper application received" not in as_("n0bbbb").get("/guests").text  # receives them; the Treasurer doesn't
+    assert "Send or record application" in page and "Send or record" not in as_("n0bbbb").get("/guests").text
+    assert "They handed in a paper application" in page and "They handed in" not in as_("n0bbbb").get("/guests").text  # receives them; the Treasurer doesn't
     assert as_("n0bbbb").post("/applications/paper", data={"guest": "Pat Visitor", "sponsor": "n0cccc"}).status_code == 403
     r = as_("n0aaaa").post("/applications/paper", data={"guest": "New Face", "sponsor": "n0cccc"}, follow_redirects=False)
     assert "visited%20enough" in r.headers["location"]
