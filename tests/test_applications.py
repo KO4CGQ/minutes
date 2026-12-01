@@ -277,6 +277,7 @@ def test_membership_settings_defaults_save_and_back_to_club_yaml(env, monkeypatc
     assert "NOT A REAL APPLICATION" in " ".join(text.split())  # the watermark
     assert as_("n0cccc").post("/admin/site/membership/pdf", data=form).status_code == 404
     saved = admin.get("/admin/site/membership/preview")  # a reload or bookmark: the saved settings, not an error
+    assert '<a href="/admin/site/membership">‹ Membership</a>' in saved.text and '‹ Admin</a>' not in saved.text  # back to the tab it came from
     assert saved.status_code == 200 and "Preview:" in saved.text and 'name="q0"' in saved.text
     got = admin.get("/admin/site/membership/pdf")
     assert got.headers["content-type"] == "application/pdf" and as_("n0cccc").get("/admin/site/membership/pdf").status_code == 404
