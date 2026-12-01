@@ -25,6 +25,7 @@ table.grid th:first-child { text-align: left; }
 /* the applicant's signature: their typed name in ink blue on a signing line, an x before it as on paper */
 .sig { display: flex; align-items: baseline; gap: 8pt; width: 60%; border-bottom: 0.75pt solid #333; margin-top: 10pt; padding: 0 4pt 1pt; break-inside: avoid; }
 .sig .x { font-size: 12pt; color: #333; } .sig .name { font: italic 17pt serif; color: #1f3a93; }
+.sig .who { margin-left: auto; padding-left: 8pt; text-align: right; }  /* the printed name, at the line's end */
 .siglabel { margin: 1pt 0 0; font-size: 8pt; color: #333; font-weight: 600; break-before: avoid; }
 /* "For the club": a box of label-and-line pairs, two to a line, tall enough to sign or write in */
 .office { border: 1pt solid #999; border-radius: 6pt; padding: 8pt 10pt 8pt; margin-top: 12pt; break-inside: avoid; }
@@ -78,10 +79,10 @@ header .title { flex: 1; } .requirements { margin-top: 6pt; }
 
 <div class="sponsor"><h2>{{ doc.headings.sponsor }}</h2>
 {% set named = a.sponsor.id or a.sponsor.get('name') %}{% set signed = a.sponsor.answer == 'yes' and not a.sponsor.get('on_paper') %}
-<p>{% if named %}{{ sponsor }}{% if a.sponsor.get('callsign') %} {{ a.sponsor.callsign }}{% endif %}{% else %}No sponsor named{% endif %}{% if a.sponsor.get('typed') %} (typed by the applicant: {{ a.sponsor.typed }}){% endif %}{% if named and not signed %}: {% if a.sponsor.get('on_paper') %}signed the paper form (as recorded by {{ recorder }}){% elif a.sponsor.answer == 'no' %}declined on {{ when(a.sponsor.at) }}{% else %}hasn't answered yet{% endif %}{% endif %}.</p>
+{% if not signed %}<p>{% if named %}{{ sponsor }}{% else %}No sponsor named{% endif %}{% if a.sponsor.get('typed') %} (typed by the applicant: {{ a.sponsor.typed }}){% endif %}{% if named %}: {% if a.sponsor.get('on_paper') %}signed the paper form (as recorded by {{ recorder }}){% elif a.sponsor.answer == 'no' %}declined on {{ when(a.sponsor.at) }}{% else %}hasn't answered yet{% endif %}{% endif %}.</p>{% endif %}
 {% if confirmed %}<div class="statement"><b>What the sponsor confirms:</b> {{ confirmed }}</div>{% endif %}
-{% if signed %}<div class="sig"><span class="x">✗</span><span class="name">{{ sponsor }}</span></div>
-<p class="siglabel">Signature of the sponsor, signed electronically on {{ when(a.sponsor.at) }}</p>
+{% if signed %}<div class="sig"><span class="x">✗</span><span class="name">{{ sponsor }}</span><span class="who">{{ sponsor }}{{ ' ' ~ a.sponsor.callsign if a.sponsor.get('callsign') }}</span></div>
+<p class="siglabel">Signature of the sponsor, signed electronically on {{ when(a.sponsor.at) }}{% if a.sponsor.get('typed') %} (typed by the applicant: {{ a.sponsor.typed }}){% endif %}</p>
 {% elif not a.sponsor.get('on_paper') and a.sponsor.answer != 'no' %}<div class="sig"><span class="x">✗</span></div>
 <p class="siglabel">Signature of the sponsor: waiting for the sponsor</p>{% endif %}</div>
 
