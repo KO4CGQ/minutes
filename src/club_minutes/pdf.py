@@ -139,6 +139,17 @@ def stamp(data: bytes, slots: dict, inks: list[dict]) -> bytes:
     return out.getvalue()
 
 
+def application_blank(club, rp_id: str | None = None) -> bytes:
+    """The membership application to print and fill in by hand."""
+    from . import applications
+    b = applications.blank(club)
+    doc = b["doc"]
+    return _layout(_env(club, rp_id).get_template("application_doc.html").render(
+        blank=b, a={"statement": b["statement"], "sponsor": {}}, doc=doc, logo=_kept_logo(None), second=_kept_second(None), requirements=richtext.render(doc["requirements"], True),
+        rows=_rows(b["questions"]), sig_css="", statement=richtext.render(b["statement"], True), confirms=richtext.render(doc["confirms"], True),
+        credit=doc["credit"], sheet=doc["sheet"], preview=False)).write_pdf()
+
+
 def application_base(club, rec: dict, rp_id: str | None = None, preview: bool = False) -> tuple[bytes, dict]:
     """The application's paper as it's signed: the club's name and logo, the answers and the applicant's signature, with
     empty places for what comes later; and where each is ({slot: [page, x1, y1, x2, y2]}, in CSS pixels).

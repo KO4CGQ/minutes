@@ -100,6 +100,35 @@ def test_the_link_is_stored_hashed_expires_and_works_once(env):
     assert anon.get(f"/apply/{again}/pdf").status_code == 404  # an hour later: gone
 
 
+def test_on_paper_every_question_has_a_number_and_says_when_to_answer_it():
+    def q(qid, type_="yesno", *when, **more):
+        return {"id": qid, "label": qid, "type": type_, **({"show_if": [{"q": a, "is": b} for a, b in when]} if when else {}), **more}
+    got = applications.on_paper([q("a"), q("b", "several", ("a", "Yes"), options=["Solar", "Wind"]), q("c", "short", ("b", "Solar"), ("b", "Wind")), q("d", "short", ("a", "No")),
+                                 q("e", "yesno", ("license_class", "General"), ("license_class", "Amateur Extra")), q("f", "short", ("e", "No")), q("g", "short", ("a", "Yes"), ("e", "No")), q("h")])
+    assert [(x["n"], x["cond"], x["sub"]) for x in got] == [
+        ("1", "", False), ("1a", "If Yes to 1", True), ("1a-1", "If Solar or Wind in 1a", True), ("1b", "If No to 1", True),
+        ("2", "Only if your license class is General or Amateur Extra", False), ("2a", "If No to 2", True), ("3", "If Yes to 1, or if No to 2", False), ("4", "", False)]
+
+
+def test_the_blank_application_prints_every_question_for_leaders_and_those_who_handle_applications(env):
+    club, as_, _, tmp = env
+    club.save_site_settings({("membership", "questions"): [*QUESTIONS, {"id": "askif1", "label": "Which antenna?", "type": "short", "show_if": [{"q": "license_class", "is": "General"}]}],
+                             ("membership", "directory"): True, ("membership", "fields"): {**club.membership["fields"], "occupation": "hidden"}})
+    assert '/applications/blank' in as_("n0bbbb").get("/guests").text and "/applications/blank" not in as_("n0cccc").get("/guests").text
+    assert as_("n0cccc").get("/applications/blank").status_code == 403 and as_(None).get("/applications/blank", follow_redirects=False).status_code != 200
+    r = as_("n0aaaa").get("/applications/blank")
+    assert r.status_code == 200 and r.headers["content-type"] == "application/pdf" and not (tmp / "applications.json").exists()
+    text = " ".join("".join(p.extract_text() for p in pypdf.PdfReader(io.BytesIO(r.content)).pages).split())
+    for words in (*(x["label"] for x in QUESTIONS), "Which antenna?", "Only if your license class is General", "Voice", "20 m", "None yet", "Signature of the applicant", "Signature of the sponsor", "Printed name and callsign", "Prefer to apply online? Ask a club officer for a link.",
+                  "Date voted on", club.membership["accept"]):
+        assert words in text, words
+    assert "occupation" not in text.lower() and "members may see" in text.lower() and "(no answer)" not in text
+    for order in ("before", "after"):
+        club.save_site_settings({("membership", "pdf_order"): order})
+        text = "".join(p.extract_text() for p in pypdf.PdfReader(io.BytesIO(pdfmod.application_blank(club))).pages)
+        assert (text.index("Why join?") < text.index("Signature of the sponsor")) == (order == "before")
+
+
 def emailed_code(sent):
     return re.search(r"Your code is (\d{6})", sent[-1]["body"]).group(1)
 

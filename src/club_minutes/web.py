@@ -4142,7 +4142,7 @@ def guests(request: Request, note: str = "", error: str = ""):
     gs, sends = archive.guests(), _sends_applications(request)
     ready = {g["name"] for g in membership.ready_guests(gs, int(archive.club.info.get("invite_after_visits", 3)))} if sends else set()
     items = applications.load()["items"] if sends else []
-    return page(request, "guests.html", guests=gs, note=note, error=error, sends=sends, sees=_sees_applications(request), ready=ready,
+    return page(request, "guests.html", guests=gs, note=note, error=error, sends=sends, sees=_sees_applications(request), prints=_prints_applications(request), ready=ready,
                 adds=archive.club.keeps_roster(request.state.member) or admin_mode(request),
                 apps=(apps := {g["name"]: a for g in gs if (a := applications.for_guest(items, g["name"]))}), app_states=applications.SHOWN, signable=applications.signable, invited=applications.invited, now=time.time(),
                 likely={a["id"]: applications.likely_sponsors(archive.club, a["sponsor"]["typed"], a["sponsor"].get("not_me", ""))
@@ -4213,6 +4213,19 @@ async def guests_apply(request: Request):
         return RedirectResponse("/guests?error=" + quote("The email couldn't be sent. Try again."), status_code=303)
     return RedirectResponse("/guests?note=" + quote("Sent. The link works for "
                             f"{club.membership['link_days']} days and replaces any earlier one."), status_code=303)
+
+
+def _prints_applications(request: Request) -> bool:
+    return _sends_applications(request) or archive.club.can_lead(request.state.member)
+
+
+@app.get("/applications/blank")
+def application_blank(request: Request):
+    """The blank application to print, for a guest who'd rather fill in paper: it holds nobody's details."""
+    if not _prints_applications(request):
+        raise HTTPException(403, "Only those who lead meetings, keep the roster or receive applications can print one.")
+    return Response(pdfmod.application_blank(archive.club, authn.rp_id), media_type="application/pdf",
+                    headers={"Cache-Control": "no-store", "Content-Disposition": 'inline; filename="membership-application.pdf"'})
 
 
 @app.get("/applications/{aid}/pdf")

@@ -914,6 +914,36 @@ def prefill(a: dict) -> dict:
             "address": "\n".join(x for x in (f["street"], ", ".join(y for y in (f["city"], f"{f['state']} {f['zip']}".strip()) if y)) if x)}  # empty parts left out (paper, details not asked)
 
 
+def on_paper(questions: list[dict]) -> list[dict]:
+    """The questions for the blank form, where every one prints: n, its number (one that depends on a single other question
+    takes that one's: 6a, under it 6a-1), and cond, when to answer it, in words."""
+    num, kids, ids, out = {}, {}, {q["id"]: q for q in questions}, []
+    for q in questions:
+        by: dict[str, list[str]] = {}
+        for c in q.get("show_if") or []:
+            by.setdefault(c["q"], []).append(c["is"])
+        up = next(iter(by)) if len(by) == 1 else ""
+        if up in num:
+            kids[up] = n = kids.get(up, 0) + 1
+            num[q["id"]] = num[up] + (chr(96 + n) if num[up].isdigit() and n <= 26 else f"-{n}")
+        else:
+            num[q["id"]] = str(sum(x.isdigit() for x in num.values()) + 1)
+        ways = [f"if {' or '.join(v)} {'in' if ids[k]['type'] in ('one', 'several') else 'to'} {num[k]}" if k in num
+                else f"only if your {DETAIL_LABELS[k].lower()} is {' or '.join(v)}" for k, v in by.items()]
+        cond = ", or ".join(ways)
+        out.append(q | {"n": num[q["id"]], "cond": cond[:1].upper() + cond[1:], "sub": up in num})
+    return out
+
+
+def blank(club: Club, now: float | None = None) -> dict:
+    """What the blank form to print shows (pdf.application_blank), from the settings as they are. Never stored."""
+    m, now = club.membership, int(now or time.time())
+    classes = [*club.license_classes, *([NO_LICENSE] if m["fields"].get("license_class") != "required" else [])]
+    return {"statement": statement(club, m["statement"], now), "accept": m["accept"], "questions": on_paper(m["questions"]), "fields": m["fields"], "doc": _doc(club, now, keep=False),
+            "classes": classes if club.ham and m["fields"].get("license_class") != "hidden" else [],
+            "share": [x.capitalize() for x in shareable(m["fields"])] if m["directory"] else []}
+
+
 def sample(club: Club, m: dict, now: float | None = None) -> dict:
     """A made-up filled application for Site → Membership's Preview the PDF: a fictional applicant, a sample answer to
     each of m's questions, m's details asked and statement (m: the tab's settings as typed). Never stored."""

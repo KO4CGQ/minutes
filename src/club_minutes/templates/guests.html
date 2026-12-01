@@ -2,6 +2,7 @@
 {% set current = guests|rejectattr('member')|list %}{% set joined = guests|selectattr('member')|list %}
 <h1>Guests</h1>
 <p class="muted">Visits are grouped {% if club.ham %}by callsign, or by name if there's no callsign{% else %}by name{% endif %}. Guests who later join move to "Became members" below.</p>
+{% if prints %}<p><a class="btn small ghost" href="/applications/blank" target="_blank" rel="noopener">Blank application to print (PDF) ↗</a></p>{% endif %}
 {% if error %}<p class="msg err" role="alert">{{ error }}</p>{% endif %}{% if note %}<p class="msg ok">{{ note }}</p>{% endif %}
 <table class="list"><thead><tr><th>Guest</th>{% if club.ham %}<th class="opt">Callsign</th>{% endif %}<th class="n">Visits</th><th class="opt">First visit</th><th>Last visit</th><th>{{ 'Application' if sends else 'Status' }}</th></tr></thead>
 <tbody>{% for g in current %}<tr>
