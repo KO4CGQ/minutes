@@ -21,7 +21,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import yaml
 
-from . import atomic, regions
+from . import atomic, proxies, regions
 from .meeting import SECTIONS
 
 log = logging.getLogger(__name__)
@@ -462,7 +462,7 @@ SITE_KEYS = {("club", k) for k in ("date_formats", "name", "callsign", "meeting_
                                     "invite_after_visits", "remind_days_before", "public_calendars", "supports_app", "pictures_per_day", "names", "ham", "license_classes", "address", "phone", "website")} | {
     ("meeting", "sections"), ("meeting", "quorum"), ("modules", "chow"), ("calendar", "holidays"), ("calendar", "extra_holidays"), ("calendar", "elections"),
     ("bylaws", "refs"), ("bylaws", "arrears_note"), ("treasurer", "certificate"), ("privacy", "never_record"),
-    ("", "offices"), ("", "roster_keepers"), ("webhooks", "url"), ("webhooks", "kinds")} | {("membership", k) for k in MEMBERSHIP_DEFAULTS}  # "": a top-level club.yaml setting
+    ("", "offices"), ("", "roster_keepers"), ("auth", "trusted_proxies"), ("webhooks", "url"), ("webhooks", "kinds")} | {("membership", k) for k in MEMBERSHIP_DEFAULTS}  # "": a top-level club.yaml setting
 
 
 # club.yaml settings renamed since 1.0.0: (section, old name) -> (section, new name). The old name keeps working
@@ -555,6 +555,7 @@ class Club:
         set_dates(self.info.get("date_formats"))  # one club per process: the last Club loaded sets them
         self._yaml_links = cfg.get("links", [])  # until an admin edits them on the Links page (links.json)
         self.auth = cfg.get("auth") or {}
+        self.trusted_proxies = proxies.parse(self.auth.get("trusted_proxies") or [])
         self.email = cfg.get("email") or {}
         self.never_record = [" ".join(str(x).split()) for x in (cfg.get("privacy") or {}).get("never_record") or [] if str(x).strip()]
         self.redact = [_n(x) for x in self.never_record]

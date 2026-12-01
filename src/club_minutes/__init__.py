@@ -316,5 +316,5 @@ def main() -> None:
             print(f"Saved {len(s['nights'])} nights to {chow._path()}")
     elif a.cmd == "serve":
         import uvicorn
-        uvicorn.run("club_minutes.web:app", host=a.host, port=a.port, reload=a.reload,
-                    proxy_headers=True, forwarded_allow_ips="127.0.0.1")
+        # the app itself decides which proxies to believe (proxies.py)
+        uvicorn.run("club_minutes.web:app", host=a.host, port=a.port, reload=a.reload, proxy_headers=False)
