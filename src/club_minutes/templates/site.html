@@ -324,6 +324,15 @@
 {% if here_keys|select('in', ['club.public_calendars', 'calendar.holidays', 'calendar.extra_holidays', 'calendar.elections'])|list %}<form method="post" action="/admin/site/calendar" data-confirm="Go back to club.yaml's public calendars, holidays and election days?"><input type="hidden" name="back" value="1"><button class="btn small ghost">Back to club.yaml</button></form>{% endif %}
 {% elif tab == 'connections' %}
 <p class="muted">Other services the app works with. Each change is in the admin log.</p>
+<form method="post" action="/admin/site/proxies" class="profile sitewide">
+<div class="card sitesec"><h2>Trusted proxies</h2>
+<p class="hint">For a web proxy on <b>another</b> machine in front of the app (a proxy on this server is always trusted). Without it, every visitor through that proxy looks like the proxy: sign-in records and bans show its address. Only list machines you run: one that's listed can claim to be any address. A saved change works at once.</p>
+<label for="f-px">Proxy addresses, one on each line</label><textarea id="f-px" name="proxies" rows="3" maxlength="5000" placeholder="192.0.2.10" spellcheck="false" autocomplete="off">{{ trusted|join('\n') }}</textarea>
+<p class="hint">Single addresses are best; a range such as 192.0.2.0/28 works too (at most /16, or /64 for IPv6).</p>
+<p><b>You, as the app sees you:</b> {{ seen_ip or 'unknown' }}{% if seen_where %} ({{ seen_where }}){% endif %}{% if peer and peer != seen_ip %}, through the proxy at {{ peer }}{% endif %}.{% if forwarded and peer == seen_ip %} Your visit came through a proxy that isn't trusted: {{ peer }}.{% endif %}</p>
+<p class="row"><button class="btn" aria-label="Save trusted proxies">Save</button></p>
+</div>
+</form>
 <form method="post" action="/admin/site/webhooks" class="profile sitewide">
 <div class="card sitesec"><h2>Event webhooks</h2>
 <p class="hint">Tell a service of the club's choosing (a chat bot, say) when something happens to a meeting. Each event is signed with a secret only the app and that service know. What's sent, and how to receive it: the server admin guide. The app adds no member's name or email.</p>

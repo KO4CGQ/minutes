@@ -66,6 +66,7 @@ from . import (
     plugins,
     prefs,
     profile,
+    proxies,
     recovery,
     regions,
     richtext,
@@ -416,6 +417,9 @@ async def security_headers(request: Request, call_next):
     return response
 
 
+app.add_middleware(proxies.Visitor, trusted=lambda: archive.club.trusted_proxies)  # outermost: everything above sees the visitor's address
+
+
 def me(request: Request) -> str:
     return request.state.member
 
@@ -582,8 +586,8 @@ def base_url(request: Request) -> str:
 
 
 def client_ip(request: Request) -> str | None:
-    """The visitor's address. Through Tailscale Funnel it's their real internet address (X-Forwarded-For,
-    trusted only from 127.0.0.1); on the LAN, their LAN address."""
+    """The visitor's address. Through Tailscale Funnel or another trusted proxy it's their real address (X-Forwarded-For,
+    proxies.py); on the LAN, their LAN address."""
     return request.client.host if request.client else None
 
 
@@ -3081,6 +3085,7 @@ def site_page(request: Request, tab: str = "look", error: str = "", note: str = 
                 agenda=_agenda_rows(club), builtins=SECTIONS, office_rows=_office_rows(club), role_rows=_role_rows(club), permissions=_shown_perms(club), roles_stamp=_roles_stamp(), regions=regions.choices(), public_cals=PUBLIC_CALS, refs=REFS,
                 here_keys=[f"{sec}.{k}" for sec, keys in club.site_settings.items() for k in keys], zones=events.ZONES,
                 pictures=SITE_PICTURES, source=branding.source, plugin_rows=plugins.rows(club),
+                trusted=[proxies.shown(n) for n in club.trusted_proxies], seen_ip=client_ip(request), seen_where=where(client_ip(request)), peer=request.scope.get(proxies.PEER), forwarded="x-forwarded-for" in request.headers,
                 wh_url=webhooks._settings().get("url", ""), wh_kinds=webhooks._settings().get("kinds") or [], wh_kind_names=webhooks.KINDS,
                 wh_made=webhooks.secret_made(), wh_made_by=_secret_maker(club) if tab == "connections" else None, wh_sent=webhooks.last_sent(), wh_failure=webhooks.failure(),
                 backings=branding.BACKINGS, backing_choice=branding._settings().get("backing", "auto"), backing_auto=branding.auto_backing(),
@@ -3214,6 +3219,22 @@ async def site_webhooks(request: Request):
         return again  # a new address gets every event: confirm it's really them first, then they save again
     archive.club.save_site_settings({("webhooks", "url"): url, ("webhooks", "kinds"): kinds})
     _admin_log(request, site_webhooks=f"{urlsplit(url).hostname or 'no address'}: {', '.join(kinds) or 'none'}")
+    return RedirectResponse("/admin/site/connections?note=" + quote("Saved."), status_code=303)
+
+
+@app.post("/admin/site/proxies")
+async def site_proxies(request: Request):
+    """Connections tab: the proxies whose word on a visitor's address is believed. Whoever is trusted can claim any address."""
+    _mid, form = _site_admin(request), await request.form()
+    try:
+        nets = [str(n) for n in proxies.parse(str(form.get("proxies") or "")[:5000].replace(",", " ").split())]
+    except ValueError as e:
+        return RedirectResponse("/admin/site/connections?error=" + quote(str(e)), status_code=303)
+    if nets != [str(n) for n in archive.club.trusted_proxies]:
+        if again := fresh_confirm(request, "/admin/site/connections"):
+            return again
+        archive.club.save_site_settings({("auth", "trusted_proxies"): nets})
+        _admin_log(request, trusted_proxies=", ".join(nets) or "none")
     return RedirectResponse("/admin/site/connections?note=" + quote("Saved."), status_code=303)
 
 
