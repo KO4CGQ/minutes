@@ -9,7 +9,16 @@ from pathlib import Path
 import jinja2
 from markupsafe import Markup, escape
 
-from . import atomic, branding, corrections, pictures, richtext, snapshot, theme
+from . import (
+    atomic,
+    branding,
+    corrections,
+    pictures,
+    richtext,
+    signatures,
+    snapshot,
+    theme,
+)
 from .club import DATA, DATES, show_date
 
 HERE = Path(__file__).parent
@@ -84,7 +93,7 @@ def application(club, rec: dict, rp_id: str | None = None, preview: bool = False
         return dt.datetime.fromtimestamp(t).strftime(doc["dates"] + ", %-I:%M %p") if t else ""
     html = _env(club, rp_id).get_template("application_doc.html").render(
         a=rec, doc=doc, logo=_kept_logo(doc["logo"]), second=_kept_second(doc["second"]), requirements=richtext.render(doc["requirements"], True),
-        rows=_rows(rec.get("answers") or []), statement=richtext.render(rec.get("statement") or "", True),
+        rows=_rows(rec.get("answers") or []), sig_css=Markup(signatures.pdf_css({(rec.get("signed") or {}).get("font"), sponsor.get("font"), signatures.PLAIN})), statement=richtext.render(rec.get("statement") or "", True),
         sponsor=sponsor.get("name") or club.name(sponsor.get("id")), recorder=rec.get("paper_by_name") or club.name(rec.get("paper_by")),
         when=when, fees=applications.fees(rec), confirmed=richtext.render(sponsor.get("confirmed") or "", True), credit=doc["credit"],
         sheet=doc.get("sheet") or applications.sheet_colour(), preview=preview)  # sheet: one signed before the colour was kept: today's

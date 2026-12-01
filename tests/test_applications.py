@@ -118,7 +118,7 @@ def test_the_form_is_checked_and_each_kind_of_question_is_stored(env):
     sent.clear()
     assert anon.post(f"/apply/{token}", data=good(club, token)).status_code == 200
     a = applications.find(token)
-    assert a["state"] == "submitted" and a["form"]["callsign"] == "N0CALL" and a["signed"] == {"name": "pat VISITOR", "at": a["used"]}
+    assert a["state"] == "submitted" and a["form"]["callsign"] == "N0CALL" and (a["signed"]["name"], a["signed"]["at"]) == ("pat VISITOR", a["used"])
     assert a["answers"] == [{"label": "Been to a meeting before?", "type": "yesno", "value": "Yes"},
                             {"label": "Which modes?", "type": "several", "value": ["Digital"]},
                             {"label": "Why join?", "type": "short", "value": "Friends"},
@@ -648,6 +648,34 @@ def test_a_question_shown_only_when_an_earlier_one_has_an_answer(env, monkeypatc
     page = as_("n0bbbb").get("/admin/site/membership").text
     assert 'value="heard0:Other" data-label="How did you hear?: Other" checked' in page and "only when “How did you hear?” is Other" in page
     assert "<h2>Built-in fields" in page and 'value="license_class:General"' in page  # License class can be picked too
+
+
+def test_a_signature_keeps_the_font_it_was_signed_in(env, monkeypatch, tmp_path):
+    from club_minutes import prefs, signatures
+    monkeypatch.setattr(prefs, "DATA", tmp_path)
+    club, as_, sent, _ = env
+    for k, (_name, f, _size) in signatures.FONTS.items():
+        assert not f or ((signatures.HERE / "static" / "fonts" / f).exists() and (signatures.HERE / "static" / "fonts" / f.replace(".ttf", "-OFL.txt")).exists()), k
+    assert signatures.assigned("n0cccc") == signatures.assigned("n0cccc") == prefs.settings("n0cccc")["signature"] != signatures.PLAIN  # random, but theirs
+    _, token = send_link(as_, sent)
+    page = as_(None).get(f"/apply/{token}").text
+    assert page.count('name="sigfont"') == len(signatures.FONTS) and len(re.findall(r'name="sigfont" value="\w+" checked', page)) == 1
+    assert "<script>" not in as_(None).post(f"/apply/{token}", data=good(club, token) | {"sigfont": "<script>", "accept": ""}).text
+    as_(None).post(f"/apply/{token}", data=good(club, token) | {"sigfont": "dafoe"})
+    a = applications.find(token)
+    prefs.save_settings("n0cccc", {"signature": "whisper"})
+    assert 'class="sf-whisper"' in as_("n0cccc").get(f"/applications/{a['id']}/sponsor").text
+    as_("n0cccc").post(f"/applications/{a['id']}/sponsor", data={"answer": "yes"})
+    prefs.save_settings("n0cccc", {"signature": "reenie"})  # changed after signing
+    a = applications.find(token)
+    assert a["signed"]["font"] == "dafoe" and a["sponsor"]["font"] == "whisper"
+    fonts = {str(f["/BaseFont"]) for p in pypdf.PdfReader(io.BytesIO(pdfmod.application(club, a))).pages for f in (x.get_object() for x in p["/Resources"]["/Font"].values())}
+    assert {f.partition("+")[2] for f in fonts if "sf-" in f} == {"sf-dafoe", "sf-whisper"}
+    assert applications._font(FormData({"sigfont": "nope"})) in signatures.FONTS
+    with applications.edit() as items:
+        items[0]["club"]["voted"] = "2026-11-12"
+    applications.became_member(a["id"], "mnew001")
+    assert prefs.settings("mnew001")["signature"] == "dafoe"  # theirs from here on
 
 
 def test_the_sponsors_signature_is_on_the_pdf_below_what_they_confirm(env):

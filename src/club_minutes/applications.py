@@ -8,11 +8,11 @@ Kept in applications.json in the data folder ({"items": [...]}, mode 0600), read
   form {name, callsign, first_licensed, license_class, expires, street, city, state, zip, phone, email, occupation, share}
                                       share: which of email, phone, address members may see once they're one (only when the club asks)
   answers [{label, type, value, half}]  the club's questions as they were asked, so a later edit of them changes nothing
-  statement, accepted, signed {name, at}  the club's statement shown above the signature, the sentence beside the box they ticked (none on paper), and the typed signature (name and time; no address is kept)
+  statement, accepted, signed {name, at, font}  the club's statement shown above the signature, the sentence beside the box they ticked (none on paper), and the typed signature (name and time; no address is kept)
   sponsor {typed, id, asked, answer, at}  what the applicant typed; the member id (None until it matched exactly one
                                       Active member, or someone on the Guests page picked one); answer None, "yes" or "no";
                                       likely: the one member it may be (`likely_sponsors`), asked to claim it; not_me: who said it isn't them;
-                                      name, callsign: the sponsor's when they signed (the PDF's signature)
+                                      name, callsign, font: the sponsor's when they signed (the PDF's signature)
   club {voted, initiated, fee_paid, bond_paid, ballot}   "For the club" on the PDF, empty until the vote and the fees
                                       (the fees are read from the Treasurer's records when the PDF is made); ballot: the
                                       vote recorded in a meeting's console {meeting, yes, no, passed} or {meeting, accepted,
@@ -42,7 +42,7 @@ import time
 import unicodedata
 from zoneinfo import ZoneInfo
 
-from . import auth, branding, meetings, richtext, theme
+from . import auth, branding, meetings, richtext, signatures, theme
 from .club import (
     DATA,
     DATES,
@@ -376,7 +376,7 @@ def check(club: Club, form, m: dict | None = None) -> tuple[dict, list[dict], st
 def sample_form(club: Club, m: dict) -> list[tuple[str, str]]:
     """sample() as the application form's fields, to open Site → Membership's Preview the form filled in (signed too)."""
     s = sample(club, m)
-    out = [(k, x) for k, v in s["form"].items() for x in (v if isinstance(v, list) else [v]) if x] + [("sponsor", "John Doe"), ("accept", "1"), ("signature", s["signed"]["name"])]
+    out = [(k, x) for k, v in s["form"].items() for x in (v if isinstance(v, list) else [v]) if x] + [("sponsor", "John Doe"), ("accept", "1"), ("signature", s["signed"]["name"]), ("sigfont", s["signed"]["font"])]
     answers, asked = iter(s["answers"]), {k: s["form"].get(k, "") for k in DETAIL_LABELS}
     for i, q in enumerate(m["questions"]):  # sample()'s answers are the shown questions', in order
         if not shown(q, asked):
@@ -389,12 +389,18 @@ def sample_form(club: Club, m: dict) -> list[tuple[str, str]]:
     return out
 
 
+def _font(form) -> str:
+    """The signature font picked on the form; a random one if it isn't one of ours."""
+    k = str(form.get("sigfont") or "")
+    return k if k in signatures.FONTS else signatures.pick()
+
+
 def from_preview(club: Club, form, m: dict) -> dict:
     """What's typed on Site → Membership's form preview, for its Preview the PDF: sample()'s record with the typed
     details, answers and signature, checked as a guest's form is (ValueError says what's missing). Never stored."""
     f, answers, typed = check(club, form, m)
     signed, a = _text(form, "signature", "Your signature", 100), sample(club, m)
-    return a | {"form": f, "answers": answers, "signed": {"name": signed, "at": int(time.time())}, "sponsor": a["sponsor"] | {"typed": typed}}
+    return a | {"form": f, "answers": answers, "signed": {"name": signed, "at": int(time.time()), "font": _font(form)}, "sponsor": a["sponsor"] | {"typed": typed}}
 
 
 def submit(club: Club, token: str, form, now: float | None = None) -> dict:
@@ -408,7 +414,7 @@ def submit(club: Club, token: str, form, now: float | None = None) -> dict:
         sponsor = sponsor_match(club, typed)
         likely = [] if sponsor or not typed else [i for i in likely_sponsors(club, typed) if club.members[i].email]
         a.update(state="submitted", used=now, updated=now, form=f, answers=answers, statement=statement(club, club.membership["statement"], now), accepted=club.membership["accept"], doc=_doc(club, now),
-                 signed={"name": _text(form, "signature", "Your signature", 100), "at": now},
+                 signed={"name": _text(form, "signature", "Your signature", 100), "at": now, "font": _font(form)},
                  sponsor={"typed": typed, "id": sponsor, "asked": now if sponsor else None, "answer": None, "at": None,
                           **({"likely": likely[0]} if len(likely) == 1 else {})}, email=f["email"])
         return json.loads(json.dumps(a))
@@ -519,6 +525,7 @@ def ask_sponsor(club: Club, aid: str, mid: str, url: str, now: float | None = No
 def sponsor_answer(club: Club, aid: str, mid: str, yes: bool, now: float | None = None) -> dict:
     """The sponsor's answer, or the likely member's (`likely_sponsors`): yes makes them the sponsor; no, from them, means it
     isn't them (or they can't), and the application waits for someone to pick one. ValueError if this isn't theirs to answer."""
+    from . import prefs
     now = int(now or time.time())
     with edit() as items:
         a = next((x for x in items if x["id"] == aid), None)
@@ -536,6 +543,7 @@ def sponsor_answer(club: Club, aid: str, mid: str, yes: bool, now: float | None 
         if yes:
             a["sponsor"]["confirmed"] = statement(club, club.membership["sponsor_confirms"], now)  # what they confirmed, as worded then, for the PDF
             a["sponsor"]["name"] = club.name(a["sponsor"]["id"])  # their signature on the PDF
+            a["sponsor"]["font"] = prefs.settings(mid)["signature"]
             a["sponsor"]["callsign"] = (club.ham and club.members[a["sponsor"]["id"]].callsign) or ""
         a.update(state="candidate" if yes else "declined", updated=now)
         return json.loads(json.dumps(a))
@@ -722,12 +730,15 @@ def settle(slug: str) -> None:
 
 def became_member(aid: str, mid: str, now: float | None = None) -> None:
     """They were added to the roster from their application: it points at the member, with today as the initiation date."""
+    from . import prefs
     now = now or time.time()
     with edit() as items:
         a = next((x for x in items if x["id"] == aid), None)
         if a and a["state"] == "candidate" and a["club"].get("voted"):
             a.update(state="member", member=mid, updated=int(now))
             a["club"]["initiated"] = dt.date.fromtimestamp(now).isoformat()
+            if font := (a.get("signed") or {}).get("font"):  # the signature they chose is theirs from here on (Your profile → Settings)
+                prefs.save_settings(mid, {"signature": font})
 
 
 def fees(a: dict) -> tuple[str, str]:
@@ -769,6 +780,6 @@ def sample(club: Club, m: dict, now: float | None = None) -> dict:
         asked[q["id"]] = value
         answers.append({"label": q["label"], "type": q["type"], "value": value, **({"half": True} if q.get("half") else {})})
     now = int(now or time.time())
-    return {"form": f, "answers": answers, "statement": statement(club, m["statement"], now), "accepted": m["accept"], "signed": {"name": "Jane Doe", "at": now},
-            "sponsor": {"typed": "", "id": None, "name": "John Doe", "callsign": "W0DEMO" if club.ham else "", "asked": now, "answer": "yes", "at": now, "confirmed": statement(club, m["sponsor_confirms"], now)},
+    return {"form": f, "answers": answers, "statement": statement(club, m["statement"], now), "accepted": m["accept"], "signed": {"name": "Jane Doe", "at": now, "font": "delafield"},
+            "sponsor": {"typed": "", "id": None, "name": "John Doe", "font": "sacramento", "callsign": "W0DEMO" if club.ham else "", "asked": now, "answer": "yes", "at": now, "confirmed": statement(club, m["sponsor_confirms"], now)},
             "club": dict.fromkeys(("voted", "initiated", "fee_paid", "bond_paid"), ""), "doc": _doc(club, now, False, m)}

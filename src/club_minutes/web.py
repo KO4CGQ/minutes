@@ -68,6 +68,7 @@ from . import (
     recovery,
     regions,
     richtext,
+    signatures,
     snapshot,
     theme,
     treasurer,
@@ -248,6 +249,7 @@ templates.env.globals.update(club=archive.club, VERSION=version("club-minutes"),
                              brand=lambda kind="logo", pdf=False: branding.path(kind).as_uri() if pdf else
                              f"/brand/{branding.FILES[kind]}?v={branding.stamp()}",
                              logo_class=lambda: f"logo bg-{branding.backing()}",  # what's behind it (Site)
+                             sig_fonts=signatures.FONTS, sig_css=lambda: Markup(signatures.page_css()),  # fixed text, nothing typed
                              picture_src=pictures.src, pictures_per_day=lambda: pictures.per_day(archive.club))
 
 
@@ -4215,7 +4217,7 @@ def _mine_to_sponsor(request: Request, aid: str) -> dict:
 
 @app.get("/applications/{aid}/sponsor", response_class=HTMLResponse)
 def sponsor_page(request: Request, aid: str):
-    r = page(request, "sponsor.html", a=_mine_to_sponsor(request, aid), confirms=richtext.render(applications.statement(archive.club, archive.club.membership["sponsor_confirms"])))
+    r = page(request, "sponsor.html", a=_mine_to_sponsor(request, aid), sigfont=prefs.settings(request.state.member)["signature"], confirms=richtext.render(applications.statement(archive.club, archive.club.membership["sponsor_confirms"])))
     r.headers["Cache-Control"] = "no-store"
     return r
 
@@ -4239,7 +4241,7 @@ def _form_hints(m: dict) -> dict:
 
 def _apply_page(request: Request, token: str, a: dict | None, form=None, error: str = "", status: int = 200) -> HTMLResponse:
     r = page(request, "apply.html", a=a, form=form or {}, error=error, token=token, classes=[*archive.club.license_classes, applications.NO_LICENSE],
-             qh=applications.qhash(archive.club), statement=richtext.render(applications.statement(archive.club, archive.club.membership["statement"])),  # no names: a public page
+             qh=applications.qhash(archive.club), sigfont=signatures.pick(), statement=richtext.render(applications.statement(archive.club, archive.club.membership["statement"])),  # no names: a public page
              welcome=richtext.render(applications.statement(archive.club, archive.club.membership["welcome"], guest=(a or {}).get("guest", ""))), requirements=richtext.render(applications.statement(archive.club, archive.club.membership["requirements"])), has_bylaws=(DATA / "bylaws.md").exists(), fields=archive.club.membership["fields"],
              share=applications.shareable(archive.club.membership["fields"]) if archive.club.membership["directory"] else [], hints=_form_hints(archive.club.membership), accept=archive.club.membership["accept"], questions=archive.club.membership["questions"], conds=applications.conditions(archive.club.membership["questions"], question_details(archive.club.membership["fields"], archive.club.license_classes if archive.club.ham else None)), today=dt.date.today())
     r.status_code = status

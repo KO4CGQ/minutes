@@ -24,7 +24,8 @@ table.grid th:first-child { text-align: left; }
 .statement { font-size: 9pt; } .statement p { margin: 0 0 4pt; }
 /* the applicant's signature: their typed name in ink blue on a signing line, an x before it as on paper */
 .sig { display: flex; align-items: baseline; gap: 8pt; width: 60%; border-bottom: 0.75pt solid #333; margin-top: 10pt; padding: 0 4pt 1pt; break-inside: avoid; }
-.sig .x { font-size: 12pt; color: #333; } .sig .name { font: italic 17pt serif; color: #1f3a93; }
+.sig .x { font-size: 12pt; color: #333; } .sig .name { color: #1f3a93; }
+{{ sig_css }}
 .sig .who { margin-left: auto; padding-left: 8pt; text-align: right; }  /* the printed name, at the line's end */
 .siglabel { margin: 1pt 0 0; font-size: 8pt; color: #333; font-weight: 600; break-before: avoid; }
 /* "For the club": a box of label-and-line pairs, two to a line, tall enough to sign or write in */
@@ -39,7 +40,7 @@ header .title { flex: 1; } .requirements { margin-top: 6pt; }
 .two table.grid th, .two table.grid td { padding: 1pt 4pt; overflow-wrap: anywhere; }
 {% if doc.size == 'small' %}body { font-size: 8.5pt; line-height: 1.3; } h1 { font-size: 13pt; } h2 { font-size: 9.5pt; margin: 8pt 0 3pt; } .club { font-size: 9.5pt; }
 .q { margin-top: 2.5pt; } .statement { font-size: 8pt; } .fields { row-gap: 3pt; } .f small { font-size: 6.5pt; } table.grid { font-size: 7.5pt; }
-.sig { margin-top: 6pt; } .sig .name { font-size: 14pt; } .contact { font-size: 8pt; }{% endif %}
+.sig { margin-top: 6pt; } .contact { font-size: 8pt; }{% endif %}
 {% if preview %}/* Site → Membership's previews: on every page (fixed repeats), behind the text */
 .watermark { position: fixed; top: 42%; left: -0.5in; right: -0.5in; transform: rotate(-35deg); text-align: center; font: bold 44pt/1.1 sans-serif; color: rgba(200, 30, 30, .13); letter-spacing: .06em; z-index: -1; }{% endif %}
 </style></head>
@@ -73,7 +74,7 @@ header .title { flex: 1; } .requirements { margin-top: 6pt; }
 <div{% if (a.statement or '').count('\n') + (a.statement or '')|length // 100 <= 25 %} class="keep"{% endif %}>
 {% if a.statement %}<h2>{{ doc.headings.statement }}</h2><div class="statement">{{ statement }}</div>{% endif %}
 {% if a.paper %}<p><b>Handed in on paper; recorded by {{ recorder }} on {{ when(a.signed.at) }}. The details are on the paper form.</b></p>
-{% else %}{% if a.accepted %}<p class="statement agreed"><b>Agreed to:</b> {{ a.accepted }}</p>{% endif %}<div class="sig"><span class="x">✗</span><span class="name">{{ a.signed.name }}</span></div>
+{% else %}{% if a.accepted %}<p class="statement agreed"><b>Agreed to:</b> {{ a.accepted }}</p>{% endif %}<div class="sig"><span class="x">✗</span><span class="name sf-{{ a.signed.font or 'plain' }}">{{ a.signed.name }}</span></div>
 <p class="siglabel">Signature of the applicant, signed electronically on {{ when(a.signed.at) }}</p>{% endif %}
 </div>
 
@@ -81,7 +82,7 @@ header .title { flex: 1; } .requirements { margin-top: 6pt; }
 {% set named = a.sponsor.id or a.sponsor.get('name') %}{% set signed = a.sponsor.answer == 'yes' and not a.sponsor.get('on_paper') %}
 {% if not signed %}<p>{% if named %}{{ sponsor }}{% else %}No sponsor named{% endif %}{% if a.sponsor.get('typed') %} (typed by the applicant: {{ a.sponsor.typed }}){% endif %}{% if named %}: {% if a.sponsor.get('on_paper') %}signed the paper form (as recorded by {{ recorder }}){% elif a.sponsor.answer == 'no' %}declined on {{ when(a.sponsor.at) }}{% else %}hasn't answered yet{% endif %}{% endif %}.</p>{% endif %}
 {% if confirmed %}<div class="statement"><b>What the sponsor confirms:</b> {{ confirmed }}</div>{% endif %}
-{% if signed %}<div class="sig"><span class="x">✗</span><span class="name">{{ sponsor }}</span><span class="who">{{ sponsor }}{{ ' ' ~ a.sponsor.callsign if a.sponsor.get('callsign') }}</span></div>
+{% if signed %}<div class="sig"><span class="x">✗</span><span class="name sf-{{ a.sponsor.font or 'plain' }}">{{ sponsor }}</span><span class="who">{{ sponsor }}{{ ' ' ~ a.sponsor.callsign if a.sponsor.get('callsign') }}</span></div>
 <p class="siglabel">Signature of the sponsor, signed electronically on {{ when(a.sponsor.at) }}{% if a.sponsor.get('typed') %} (typed by the applicant: {{ a.sponsor.typed }}){% endif %}</p>
 {% elif not a.sponsor.get('on_paper') and a.sponsor.answer != 'no' %}<div class="sig"><span class="x">✗</span></div>
 <p class="siglabel">Signature of the sponsor: waiting for the sponsor</p>{% endif %}</div>

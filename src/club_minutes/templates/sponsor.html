@@ -11,7 +11,9 @@
 <p><b>{{ a.form.name }}</b>{% if club.ham and a.form.callsign %} <span class="cs">{{ a.form.callsign }}</span>{% endif %} has applied to join the club and {% if a.sponsor.id %}named you as their sponsor{% else %}typed “{{ a.sponsor.typed }}” as their sponsor, which may be you{% endif %}.</p>
 <p>By signing as {{ a.form.name }}'s sponsor you confirm:</p>
 <div>{{ confirms }}</div>
-<p class="hint">Signing puts your name, {{ club.name(me.id) }}, on the application as your signature, with the date and time.</p>
+<p class="hint">Signing puts your name, {{ club.name(me.id) }}, on the application as your signature, with the date and time:</p>
+<style>{{ sig_css() }}</style>
+<p><span class="sf-{{ sigfont }}">{{ club.name(me.id) }}</span> <a class="small" href="/profile/settings">Change the style</a></p>
 <form method="post" action="/applications/{{ a.id }}/sponsor" class="row">
   <button class="btn" name="answer" value="yes">Sign as sponsor of {{ a.form.name }}</button>
   <button class="btn ghost" name="answer" value="no" data-confirm="Tell the club {{ 'it isn\'t you, or ' if not a.sponsor.id }}you can't sponsor {{ a.form.name }}?">{% if a.sponsor.id %}I can't sponsor them{% else %}Not me, or I can't{% endif %}</button>
