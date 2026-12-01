@@ -154,33 +154,33 @@
 {% set m = club.membership %}
 <form method="post" action="/admin/site/membership" class="profile sitemembership">
 <input type="hidden" name="rows" value="{{ m.questions|length }}">
-<div class="card sitesec"><h2>Applying</h2>
+<details class="card sitesec" open><summary><h2>Applying</h2></summary>
 <div class="fmtgrid">
 <label for="m-inv">Visits before a guest may apply</label><span><input id="m-inv" type="number" name="invite_after_visits" min="1" max="50" value="{{ club.info.get('invite_after_visits', 3) }}" required> visits</span>{{ origin('club.invite_after_visits') }}
 <label for="m-link">Days the application link works</label><span><input id="m-link" type="number" name="link_days" min="1" max="365" value="{{ m.link_days }}" required> days</span>{{ origin('membership.link_days') }}
 <label for="m-again">Months before someone turned down may apply again</label><span><input id="m-again" type="number" name="reapply_months" min="0" max="120" value="{{ m.reapply_months }}" required> months</span>{{ origin('membership.reapply_months') }}
 <label for="m-keep">Days an application is kept</label><span><input id="m-keep" type="number" name="keep_days" min="1" max="3650" value="{{ m.keep_days }}" required> days</span>{{ origin('membership.keep_days') }}
 </div>
-<p class="hint">The leader console reminds the leader when a guest reaches that many visits, and the Guests page then offers to email them the application. An application is deleted, answers and all, that many days after its link ran out unused, after the sponsor said no, or after it was withdrawn; one the club turned down keeps only the name and email until the months are up, so they can't apply again sooner.</p></div>
-<div class="card sitesec"><h2>The vote</h2>
+<p class="hint">The leader console reminds the leader when a guest reaches that many visits, and the Guests page then offers to email them the application. An application is deleted, answers and all, that many days after its link ran out unused, after the sponsor said no, or after it was withdrawn; one the club turned down keeps only the name and email until the months are up, so they can't apply again sooner.</p></details>
+<details class="card sitesec"><summary><h2>The vote</h2></summary>
 <div class="fmtgrid">
 <label for="m-listed">How long a candidate is listed in the minutes before the vote</label><span><input id="m-listed" type="number" name="listed_days" min="0" max="365" value="{{ m.listed_days }}" required> <select name="listed_by" aria-label="Counted in">{% for k, label in listed_by.items() %}<option value="{{ k }}"{{ ' selected' if m.listed_by == k }}>{{ label }}</option>{% endfor %}</select></span>{{ origin('membership.listed_by' if 'membership.listed_by' in set_here or 'membership.listed_by' in here_keys else 'membership.listed_days') }}
 <label for="m-vote">A vote</label><label class="check"><input id="m-vote" type="checkbox" name="vote" value="1"{{ ' checked' if m.vote }}> <span>Members vote on each candidate (unticked: the officers accept the application)</span></label>{{ origin('membership.vote') }}
 <label for="m-pass">What passes</label><select id="m-pass" name="vote_passes">{% for k, label in vote_passes.items() %}<option value="{{ k }}"{{ ' selected' if m.vote_passes == k }}>{{ label }}</option>{% endfor %}</select>{{ origin('membership.vote_passes') }}
 </div>
-<p class="hint">Days count from the first meeting they're listed at; meetings, how many they're listed at before the one with the vote. 0: the vote is at the next meeting after they apply.</p></div>
-<div class="card sitesec"><h2>The invitation email {{ origin('membership.invite') }}</h2>
+<p class="hint">Days count from the first meeting they're listed at; meetings, how many they're listed at before the one with the vote. 0: the vote is at the next meeting after they apply.</p></details>
+<details class="card sitesec"><summary><h2>The invitation email {{ origin('membership.invite') }}</h2></summary>
 <label class="sr" for="m-invite">The invitation email</label><textarea id="m-invite" name="invite" rows="8" maxlength="5000" required>{{ m.invite }}</textarea>
-<p class="hint">Plain text, sent when a guest is sent the application; the club's sign-off follows it.</p>{{ words(invite_words, 'invite', 'the invitation email') }}</div>
-<div class="card sitesec"><h2>The club's statement {{ origin('membership.statement') }}</h2>
+<p class="hint">Plain text, sent when a guest is sent the application; the club's sign-off follows it.</p>{{ words(invite_words, 'invite', 'the invitation email') }}</details>
+<details class="card sitesec"><summary><h2>The club's statement {{ origin('membership.statement') }}</h2></summary>
 <label class="sr" for="m-stmt">The club's statement</label><textarea data-format id="m-stmt" name="statement" rows="6" maxlength="5000">{{ m.statement }}</textarea>
 <p class="hint">Shown above the signature: what the club is and the conditions of membership. Bold, lists and links are allowed. May be empty.</p>{{ words(statement_words, 'statement', 'the statement') }}
 <label for="m-accept">The box the guest ticks {{ origin('membership.accept') }}</label><textarea id="m-accept" name="accept" rows="2" maxlength="300" class="grow">{{ m.accept }}</textarea>
-<p class="hint">Under the statement, with a tick box the guest must tick. Empty: "{{ default_accept }}"</p></div>
-<div class="card sitesec"><h2>The form's welcome text {{ origin('membership.welcome') }}</h2>
+<p class="hint">Under the statement, with a tick box the guest must tick. Empty: "{{ default_accept }}"</p></details>
+<details class="card sitesec"><summary><h2>The form's welcome text {{ origin('membership.welcome') }}</h2></summary>
 <label class="sr" for="m-welcome">The form's welcome text</label><textarea data-format id="m-welcome" name="welcome" rows="4" maxlength="5000">{{ m.welcome }}</textarea>
-<p class="hint">Under the form's heading. Bold, lists and links are allowed; a line break shows as typed. Empty: a short thank-you is shown.</p>{{ words(welcome_words, 'welcome', "the form's welcome text") }}</div>
-<div class="card sitesec"><h2>Built-in fields {{ origin('membership.fields') }}</h2>
+<p class="hint">Under the form's heading. Bold, lists and links are allowed; a line break shows as typed. Empty: a short thank-you is shown.</p>{{ words(welcome_words, 'welcome', "the form's welcome text") }}</details>
+<details class="card sitesec"><summary><h2>Built-in fields {{ origin('membership.fields') }}</h2></summary>
 <p class="hint">Name, email and the signature are always required; the form marks each required one with *. A hint is the small text under a detail (empty: none).</p>
 <div class="fmtgrid">
 {% for k, label in (('name', 'Full name'), ('callsign', 'Callsign'), ('first_licensed', 'First licensed'), ('license_class', 'License class'), ('expires', 'License expires'), ('street', 'Street address'), ('city', 'City'), ('state', 'State'), ('zip', 'ZIP code'), ('phone', 'Phone'), ('email', 'Email'), ('occupation', 'Occupation'), ('sponsor', 'Sponsor')) if club.ham or k not in ('callsign', 'first_licensed', 'license_class', 'expires') %}
@@ -189,8 +189,8 @@
 <input name="hint_{{ k }}" value="{{ m.hints[k] }}" maxlength="300" placeholder="Hint (optional)" aria-label="{{ label }}: hint">
 {% endfor %}
 </div>
-</div>
-<div class="card sitesec"><h2>The club's own questions {{ origin('membership.questions') }}</h2>
+</details>
+<details class="card sitesec"><summary><h2>The club's own questions {{ origin('membership.questions') }}</h2></summary>
 <p class="hint">Asked after the core details (name, address, phone, email, occupation{% if club.ham %}, callsign and license{% endif %}). ▲ and ▼ set the order; the pencil opens one to change it; the trash can removes it (on Save). "Show only when" asks a question only after an earlier one is answered a certain way (a new question can be picked there once saved).</p>
 {% macro cond_label(c) %}“{{ detail_labels[c.q] if c.q in detail_labels else ((m.questions|selectattr('id', 'equalto', c.q)|first) or {}).label|truncate(40) }}” is {{ c.is }}{% endmacro %}
 {% macro cond_box(i, q, k, label, o) %}<label class="check"><input type="checkbox" name="if{{ i }}" value="{{ k }}:{{ o }}" data-label="{{ label|truncate(40) }}: {{ o }}"{{ ' checked' if {'q': k, 'is': o} in (q.show_if or []) }}> {{ label|truncate(60) }}: {{ o }}</label>{% endmacro %}
@@ -215,13 +215,13 @@
 <div class="rolelist" id="qlist">{% for q in m.questions %}{{ q_row(loop.index0, q) }}{% endfor %}</div>
 <template id="t-question">{{ q_row('__i__', {'label': '', 'type': 'short'}, True) }}</template>
 <p><button type="button" class="btn small" data-add="t-question" data-into="qlist" data-focus="label" data-next="{{ m.questions|length }}" hidden>+ Add a question</button></p>
-</div>
-<div class="card sitesec"><h2>What the sponsor confirms {{ origin('membership.sponsor_confirms') }}</h2>
+</details>
+<details class="card sitesec"><summary><h2>What the sponsor confirms {{ origin('membership.sponsor_confirms') }}</h2></summary>
 <label class="sr" for="m-sponsor">What the sponsor confirms</label><textarea data-format id="m-sponsor" name="sponsor_confirms" rows="4" maxlength="3000">{{ m.sponsor_confirms }}</textarea>
-<p class="hint">Shown to the sponsor above "I sponsor …", and printed under Sponsor on the PDF as they confirmed it. Bold, lists and links are allowed. Empty: "{{ default_sponsor }}"</p>{{ words(statement_words, 'sponsor', 'what the sponsor confirms') }}</div>
-<div class="card sitesec"><h2>The PDF's lines for the club {{ origin('membership.club_lines') }}</h2>
+<p class="hint">Shown to the sponsor above "I sponsor …", and printed under Sponsor on the PDF as they confirmed it. Bold, lists and links are allowed. Empty: "{{ default_sponsor }}"</p>{{ words(statement_words, 'sponsor', 'what the sponsor confirms') }}</details>
+<details class="card sitesec"><summary><h2>The PDF's lines for the club {{ origin('membership.club_lines') }}</h2></summary>
 <span id="m-lines">More lines</span>{{ lines('club_lines', m.club_lines, 'Line for the club', 'Add a line', 80, 'm-lines') }}
-<p class="hint">The PDF ends with "For the club": the date voted on, the initiation date and the initiation fee{% if club.certificate %} and {{ club.certificate.name }}{% endif %} paid, filled in by the app. Each one here is added as a blank line to sign or fill in, e.g. "Secretary signature" and "Date".</p></div>
+<p class="hint">The PDF ends with "For the club": the date voted on, the initiation date and the initiation fee{% if club.certificate %} and {{ club.certificate.name }}{% endif %} paid, filled in by the app. Each one here is added as a blank line to sign or fill in, e.g. "Secretary signature" and "Date".</p></details>
 <p class="row"><button class="btn">Save</button> <button class="btn ghost" formaction="/admin/site/membership/preview" formtarget="_blank" formnovalidate>Preview the form</button> <button class="btn ghost" formaction="/admin/site/membership/pdf" formtarget="_blank" formnovalidate>Preview the PDF</button> <button type="button" class="btn ghost" data-discard hidden>Discard changes</button></p>
 </form>
 {% include "_multi.html" %}
@@ -554,6 +554,13 @@ document.addEventListener("click", (e) => {
 {% if tab in ('agenda', 'membership', 'club', 'privacy') %}<script nonce="{{ csp_nonce }}">
 // ▲ ▼ move a row (an agenda section, a question) one place; the hidden place numbers follow the page's order
 document.querySelectorAll("[data-move], .moves [data-drop], [data-open]").forEach((b) => { b.hidden = false; });
+// a box Save finds wrong inside a folded section: open the section, so the browser can show what's wrong there
+document.addEventListener("invalid", (e) => { for (let d = e.target.closest("details"); d; d = d.parentElement.closest("details")) d.open = true; }, true);
+// Membership's folded sections stay as they were across a Save (the page comes back folded otherwise)
+const secs = [...document.querySelectorAll("form.sitemembership > details.sitesec")], kept = sessionStorage.getItem("membership-open");
+if (secs.length && kept) { const o = JSON.parse(kept); secs.forEach((d, i) => { d.open = o.includes(i); }); }
+sessionStorage.removeItem("membership-open");
+secs[0]?.closest("form").addEventListener("submit", () => sessionStorage.setItem("membership-open", JSON.stringify(secs.flatMap((d, i) => (d.open ? [i] : [])))));
 document.addEventListener("click", (e) => { const b = e.target.closest("[data-open]"); if (b) { const d = b.closest("[data-row]").querySelector("details"); d.open = !d.open; if (d.open) d.querySelector("select, input").focus(); } });
 document.addEventListener("click", (e) => {
   const b = e.target.closest("[data-move]");

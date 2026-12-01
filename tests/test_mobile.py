@@ -886,6 +886,24 @@ def test_site_membership_adds_a_question_and_the_application_form_opens(tmp_path
         page.on("pageerror", lambda e: errors.append(str(e)))
         page.on("console", lambda m: errors.append(m.text) if "Content Security Policy" in m.text else None)
         page.goto("http://testserver/admin/site/membership")
+        # the page's sections fold (Jim, 2026-11-29: it was very long); only the first starts open
+        folds = page.eval_on_selector_all("form.sitemembership > details.sitesec", "ds => ds.map(d => d.open)")
+        assert len(folds) > 5 and folds[0] and not any(folds[1:]), folds
+        # a wrong box in a folded section: Save opens the section to show it (nothing is sent)
+        page.eval_on_selector("#m-invite", "t => { t.value = ''; }")  # emptied while folded away
+        page.click("main form.sitemembership button.btn >> text=Save")
+        assert page.locator("#m-invite").is_visible() and page.url.endswith("/admin/site/membership")
+        page.goto("http://testserver/admin/site/membership")
+        # PDF lines: + Add a line keeps the card in its column, its box as wide as the card (1280px: two columns)
+        page.click("summary:has-text(\"The PDF's lines\")")
+        card = page.locator("details.sitesec:has(#m-lines)")
+        was = card.bounding_box()["width"]
+        page.click("text=+ Add a line")
+        box = page.locator(".lines[aria-labelledby=m-lines]").bounding_box()  # the line, its ▲ ▼ ✕ and + Add a line
+        assert card.bounding_box()["width"] == was and box["width"] > was - 60, (was, card.bounding_box(), box)
+        page.goto("http://testserver/admin/site/membership")
+        page.click("summary:has-text(\"The club's statement\")")
+        page.click("summary:has-text(\"The club's own questions\")")
         words = page.locator("#w-statement")
         page.click(".wordsbtn[popovertarget=w-statement]")  # Placeholders you can use: a dialog, closed by Esc
         assert words.is_visible() and words.locator("code", has_text="{short}").is_visible()
@@ -919,7 +937,7 @@ def test_site_membership_adds_a_question_and_the_application_form_opens(tmp_path
         pop.value.wait_for_load_state()
         assert pop.value.is_visible("text=20 m") and pop.value.is_disabled("button:has-text('Send my application')")
         pop.value.close()
-        page.click("text=+ Add a question")
+        page.click("text=+ Add a question")  # its section is still open after the Save
         page.fill("input[name=label1]", "Licensed?"); page.select_option("select[name=type1]", "yesno")
         page.click("[aria-label='Move the new question up']")  # ▲: before Bands
         with page.expect_navigation():
@@ -940,6 +958,7 @@ def test_site_membership_adds_a_question_and_the_application_form_opens(tmp_path
         page.check("input[name=q0][value=Friend]")
         assert not page.is_visible("input[name=q1]")
         page.goto("http://testserver/admin/site/membership")
+        page.click("summary:has-text(\"The club's own questions\")")
         assert page.is_visible("text=only when “Heard?” is Other")
         club.save_site_settings({("membership", "questions"): kept})
         page.goto("http://testserver/admin/site/agenda")
