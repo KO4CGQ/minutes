@@ -77,8 +77,13 @@ header .title { flex: 1; } .requirements { margin-top: 6pt; }
 </div>
 
 <div class="sponsor"><h2>{{ doc.headings.sponsor }}</h2>
-<p>{% if a.sponsor.id %}{{ sponsor }}{% else %}No sponsor named{% endif %}{% if a.sponsor.get('typed') %} (typed by the applicant: {{ a.sponsor.typed }}){% endif %}{% if a.sponsor.id %}: {% if a.sponsor.get('on_paper') %}signed the paper form (as recorded by {{ recorder }}){% elif a.sponsor.answer == 'yes' %}confirmed on {{ when(a.sponsor.at) }}{% elif a.sponsor.answer == 'no' %}declined on {{ when(a.sponsor.at) }}{% else %}hasn't answered yet{% endif %}{% endif %}.</p>
-{% if confirmed %}<div class="statement"><b>What the sponsor confirms:</b> {{ confirmed }}</div>{% endif %}</div>
+{% set named = a.sponsor.id or a.sponsor.get('name') %}{% set signed = a.sponsor.answer == 'yes' and not a.sponsor.get('on_paper') %}
+<p>{% if named %}{{ sponsor }}{% if a.sponsor.get('callsign') %} {{ a.sponsor.callsign }}{% endif %}{% else %}No sponsor named{% endif %}{% if a.sponsor.get('typed') %} (typed by the applicant: {{ a.sponsor.typed }}){% endif %}{% if named and not signed %}: {% if a.sponsor.get('on_paper') %}signed the paper form (as recorded by {{ recorder }}){% elif a.sponsor.answer == 'no' %}declined on {{ when(a.sponsor.at) }}{% else %}hasn't answered yet{% endif %}{% endif %}.</p>
+{% if confirmed %}<div class="statement"><b>What the sponsor confirms:</b> {{ confirmed }}</div>{% endif %}
+{% if signed %}<div class="sig"><span class="x">✗</span><span class="name">{{ sponsor }}</span></div>
+<p class="siglabel">Signature of the sponsor, signed electronically on {{ when(a.sponsor.at) }}</p>
+{% elif not a.sponsor.get('on_paper') and a.sponsor.answer != 'no' %}<div class="sig"><span class="x">✗</span></div>
+<p class="siglabel">Signature of the sponsor: waiting for the sponsor</p>{% endif %}</div>
 
 {% if doc.order == 'after' %}{{ questions() }}{% endif %}
 

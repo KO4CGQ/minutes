@@ -11,7 +11,8 @@ Kept in applications.json in the data folder ({"items": [...]}, mode 0600), read
   statement, accepted, signed {name, at}  the club's statement shown above the signature, the sentence beside the box they ticked (none on paper), and the typed signature (name and time; no address is kept)
   sponsor {typed, id, asked, answer, at}  what the applicant typed; the member id (None until it matched exactly one
                                       Active member, or someone on the Guests page picked one); answer None, "yes" or "no";
-                                      likely: the one member it may be (`likely_sponsors`), asked to claim it; not_me: who said it isn't them
+                                      likely: the one member it may be (`likely_sponsors`), asked to claim it; not_me: who said it isn't them;
+                                      name, callsign: the sponsor's when they signed (the PDF's signature)
   club {voted, initiated, fee_paid, bond_paid, ballot}   "For the club" on the PDF, empty until the vote and the fees
                                       (the fees are read from the Treasurer's records when the PDF is made); ballot: the
                                       vote recorded in a meeting's console {meeting, yes, no, passed} or {meeting, accepted,
@@ -534,7 +535,8 @@ def sponsor_answer(club: Club, aid: str, mid: str, yes: bool, now: float | None 
         a["sponsor"].update(answer="yes" if yes else "no", at=now)
         if yes:
             a["sponsor"]["confirmed"] = statement(club, club.membership["sponsor_confirms"], now)  # what they confirmed, as worded then, for the PDF
-            a["sponsor"]["name"] = club.name(a["sponsor"]["id"])
+            a["sponsor"]["name"] = club.name(a["sponsor"]["id"])  # their signature on the PDF
+            a["sponsor"]["callsign"] = (club.ham and club.members[a["sponsor"]["id"]].callsign) or ""
         a.update(state="candidate" if yes else "declined", updated=now)
         return json.loads(json.dumps(a))
 
@@ -768,5 +770,5 @@ def sample(club: Club, m: dict, now: float | None = None) -> dict:
         answers.append({"label": q["label"], "type": q["type"], "value": value, **({"half": True} if q.get("half") else {})})
     now = int(now or time.time())
     return {"form": f, "answers": answers, "statement": statement(club, m["statement"], now), "accepted": m["accept"], "signed": {"name": "Jane Doe", "at": now},
-            "sponsor": {"typed": "", "id": None, "asked": None, "answer": None, "at": None, "confirmed": statement(club, m["sponsor_confirms"], now)},
+            "sponsor": {"typed": "", "id": None, "name": "John Doe", "callsign": "W0DEMO" if club.ham else "", "asked": now, "answer": "yes", "at": now, "confirmed": statement(club, m["sponsor_confirms"], now)},
             "club": dict.fromkeys(("voted", "initiated", "fee_paid", "bond_paid"), ""), "doc": _doc(club, now, False, m)}

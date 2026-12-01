@@ -1,7 +1,7 @@
 {% extends "base.html" %}{% block title %}Sponsor an applicant{% endblock %}{% block body %}
 <h1>Sponsor {{ a.form.name }} for {{ club.info.get('name') or club.label }}</h1>
 {% if a.sponsor.id and a.sponsor.id != me.id %}<p>This application doesn't need your answer.</p>
-{% elif a.sponsor.answer == 'yes' %}<p class="msg ok">You confirmed you sponsor {{ a.form.name }}. Thank you.</p>
+{% elif a.sponsor.answer == 'yes' %}<p class="msg ok">You signed as {{ a.form.name }}'s sponsor. Thank you.</p>
 <h2>What happens next</h2>
 <p>Nothing more is needed from you. {{ a.form.name }}'s application is listed in the minutes of the club's next meeting, and the members vote on it.</p>
 {% elif a.sponsor.answer == 'no' %}<p class="msg">You said you can't sponsor {{ a.form.name }}. The club has been told.</p>
@@ -9,10 +9,11 @@
 {% elif a.state != 'submitted' %}<p>This application doesn't need your answer.</p>
 {% else %}
 <p><b>{{ a.form.name }}</b>{% if club.ham and a.form.callsign %} <span class="cs">{{ a.form.callsign }}</span>{% endif %} has applied to join the club and {% if a.sponsor.id %}named you as their sponsor{% else %}typed “{{ a.sponsor.typed }}” as their sponsor, which may be you{% endif %}.</p>
-<p>By sponsoring {{ a.form.name }} you confirm:</p>
+<p>By signing as {{ a.form.name }}'s sponsor you confirm:</p>
 <div>{{ confirms }}</div>
+<p class="hint">Signing puts your name, {{ club.name(me.id) }}, on the application as your signature, with the date and time.</p>
 <form method="post" action="/applications/{{ a.id }}/sponsor" class="row">
-  <button class="btn" name="answer" value="yes">I sponsor {{ a.form.name }}</button>
+  <button class="btn" name="answer" value="yes">Sign as sponsor of {{ a.form.name }}</button>
   <button class="btn ghost" name="answer" value="no" data-confirm="Tell the club {{ 'it isn\'t you, or ' if not a.sponsor.id }}you can't sponsor {{ a.form.name }}?">{% if a.sponsor.id %}I can't sponsor them{% else %}Not me, or I can't{% endif %}</button>
 </form>
 {% endif %}

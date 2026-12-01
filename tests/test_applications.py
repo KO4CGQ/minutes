@@ -190,7 +190,7 @@ def test_the_sponsor_confirms_or_declines(env):
     assert as_("n0aaaa").get(f"/applications/{aid}/sponsor").status_code == 404  # only the sponsor
     assert as_("n0aaaa").post(f"/applications/{aid}/sponsor", data={"answer": "yes"}).status_code == 404
     page = as_("n0cccc").get(f"/applications/{aid}/sponsor").text
-    assert "I sponsor Pat Visitor" in page and "I can't sponsor them" in page and "What happens next" not in page
+    assert "Sign as sponsor of Pat Visitor" in page and "on the application as your signature" in page and "I can't sponsor them" in page and "What happens next" not in page
     home = as_("n0cccc").get("/").text  # the request waits on the sponsor's Home too, and nobody else's
     assert "has asked you to sponsor" in home and f"/applications/{aid}/sponsor" in home and f"/applications/{aid}/sponsor" not in as_("n0aaaa").get("/").text
     sent.clear()
@@ -650,6 +650,27 @@ def test_a_question_shown_only_when_an_earlier_one_has_an_answer(env, monkeypatc
     assert "<h2>Built-in fields" in page and 'value="license_class:General"' in page  # License class can be picked too
 
 
+def test_the_sponsors_signature_is_on_the_pdf_below_what_they_confirm(env):
+    club, as_, sent, _ = env
+
+    def read(a):
+        return " ".join("".join(p.extract_text() for p in pypdf.PdfReader(io.BytesIO(pdfmod.application(club, a))).pages).split())
+    _, token = send_link(as_, sent)
+    as_(None).post(f"/apply/{token}", data=good(club, token))
+    a = applications.find(token)
+    assert "Signature of the sponsor: waiting for the sponsor" in read(a) and "Signature of the sponsor, signed" not in read(a)
+    as_("n0cccc").post(f"/applications/{a['id']}/sponsor", data={"answer": "yes"})
+    a = applications.find(token)
+    text = read(a)
+    assert a["sponsor"]["callsign"] == "N0CCCC" and "Bob Member N0CCCC" in text and "waiting" not in text
+    assert text.index("What the sponsor confirms:") < text.index("Signature of the sponsor, signed electronically on")
+    club.members["n0cccc"].callsign = "N0NEWC"  # a later change: the signed one stays
+    assert "Bob Member N0CCCC" in read(a)
+    assert "Signature of the sponsor" not in read(a | {"sponsor": a["sponsor"] | {"answer": "no"}})
+    paper = read(a | {"paper": True, "sponsor": a["sponsor"] | {"on_paper": True}})
+    assert "signed the paper form" in paper and "Signature of the sponsor" not in paper
+
+
 def test_a_page_break_never_splits_the_statement_from_its_signature(env):
     club, *_ = env
     a = applications.sample(club, club.membership)
@@ -773,7 +794,7 @@ def test_a_page_break_never_splits_a_question_from_its_answer(env):
     a["answers"] = [{"label": "Long one?", "type": "long", "value": "\n".join(f"Line {n}." for n in range(130))}]  # over a page: it flows on
     pages = [" ".join(p.extract_text().split()) for p in pypdf.PdfReader(io.BytesIO(pdfmod.application(club, a))).pages]
     assert "Questions Long one? Line 0." in pages[0] and all(f"Line {n}." in " ".join(pages) for n in range(130))
-    assert [t for t in pages if "Sponsor No sponsor named" in t]
+    assert [t for t in pages if "Sponsor John Doe W0DEMO" in t and "Signature of the sponsor" in t]
 
 def test_a_question_shown_for_any_of_several_answers_or_a_license_class(env):
     club, as_, sent, _ = env

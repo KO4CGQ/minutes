@@ -225,7 +225,7 @@
 </details>
 <details class="card sitesec"><summary><h2>What the sponsor confirms {{ origin('membership.sponsor_confirms') }}</h2></summary>
 <label class="sr" for="m-sponsor">What the sponsor confirms</label><textarea data-format id="m-sponsor" name="sponsor_confirms" rows="4" maxlength="3000">{{ m.sponsor_confirms }}</textarea>
-<p class="hint">Shown to the sponsor above "I sponsor …", and printed under Sponsor on the PDF as they confirmed it. Bold, lists and links are allowed. Empty: "{{ default_sponsor }}"</p>{{ words(statement_words, 'sponsor', 'what the sponsor confirms') }}</details>
+<p class="hint">Shown to the sponsor above "Sign as sponsor …", and printed under Sponsor on the PDF, above their signature, as they confirmed it. Bold, lists and links are allowed. Empty: "{{ default_sponsor }}"</p>{{ words(statement_words, 'sponsor', 'what the sponsor confirms') }}</details>
 <details class="card sitesec"><summary><h2>How the PDF looks {{ origin('membership.pdf_order' if 'membership.pdf_order' in here_keys else 'membership.pdf_size' if 'membership.pdf_size' in here_keys else 'membership.pdf_headings') }}</h2></summary>
 <div class="fmtgrid">
 <label for="m-order">The club's questions come</label><select id="m-order" name="pdf_order">{% for k, label in pdf_orders.items() %}<option value="{{ k }}"{{ ' selected' if m.pdf_order == k }}>{{ label }}</option>{% endfor %}</select><span></span>
