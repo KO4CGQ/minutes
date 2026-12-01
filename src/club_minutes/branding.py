@@ -20,6 +20,7 @@ HERE = Path(__file__).parent
 FILES = {"logo": "logo.png", "favicon": "favicon.png", "icon": "apple-touch-icon.png", "second": "second.png"}  # second: the application PDF's other picture; none comes with the app
 FORMATS = {"JPEG", "PNG", "WEBP", "MPO"}
 LOGO_MAX = 512  # the logo's longest side; it keeps its shape (round, wide or tall)
+SECOND_MAX = 256  # the second picture's: printed 0.6 inch tall, and kept inside every application's PDF
 
 
 def _dir() -> Path:
@@ -193,7 +194,8 @@ def _render(kind: str, img, behind: str = "none"):
     from PIL import Image, ImageDraw
     if kind in ("logo", "second"):
         out = img.copy()
-        out.thumbnail((LOGO_MAX, LOGO_MAX), Image.LANCZOS)  # only ever smaller
+        most = SECOND_MAX if kind == "second" else LOGO_MAX
+        out.thumbnail((most, most), Image.LANCZOS)  # only ever smaller
         return out
     size, background = (64, None) if kind == "favicon" else (180, (255, 255, 255, 255))
     side = max(img.size)

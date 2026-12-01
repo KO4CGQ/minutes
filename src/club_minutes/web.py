@@ -4243,7 +4243,7 @@ async def application_sign(request: Request, aid: str):
 def _mine_to_sponsor(request: Request, aid: str) -> dict:
     a = next((x for x in applications.load()["items"] if x["id"] == aid), None)
     me = request.state.member
-    if not a or not a.get("sponsor") or me not in (a["sponsor"]["id"], a["sponsor"].get("likely"), a["sponsor"].get("not_me")):
+    if not a or not a.get("sponsor") or me not in (a["sponsor"]["id"], a["sponsor"].get("likely"), a["sponsor"].get("not_me"), *a["sponsor"].get("declined", [])):
         raise HTTPException(404)  # only the sponsor named sees it (or the one member it may be, asked to claim it)
     return a
 

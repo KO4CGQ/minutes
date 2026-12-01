@@ -236,13 +236,34 @@ def test_the_kept_settings_are_checked(signed, monkeypatch):
             clubmod._membership(bad)
 
 
+def test_a_sponsors_no_stays_off_the_paper_and_an_officer_asks_another(signed):
+    club, as_, _, aid = signed
+    first = papers.read(club, aid)
+    as_("n0cccc").post(f"/applications/{aid}/sponsor", data={"answer": "no"})
+    assert papers.read(club, aid) == first and item()["ink"] == [] and item()["state"] == "declined"
+    page = as_("n0aaaa").get("/guests").text
+    assert "Bob Member can't" in page.replace("&#39;", "'") and "Ask this sponsor" in page
+    ask = lambda who, m: as_(who).post(f"/applications/{aid}/ask", data={"member": m}, follow_redirects=False)
+    assert "pick%20someone%20else" in ask("n0aaaa", "n0cccc").headers["location"]  # not the one who said no
+    assert ask("n0cccc", "n0bbbb").status_code == 403  # nor by just any member
+    ask("n0aaaa", "n0bbbb")
+    assert item()["state"] == "submitted" and item()["sponsor"]["answer"] is None and item()["sponsor"]["declined"] == ["n0cccc"]
+    assert "doesn't need your answer" in as_("n0cccc").get(f"/applications/{aid}/sponsor").text.replace("&#39;", "'")
+    as_("n0cccc").post(f"/applications/{aid}/sponsor", data={"answer": "yes"})  # too late: it isn't theirs now
+    assert item()["state"] == "submitted"
+    as_("n0bbbb").post(f"/applications/{aid}/sponsor", data={"answer": "yes"})
+    got = text(papers.read(club, aid))
+    assert item()["state"] == "candidate" and "Tom Tester" in got and "Signed electronically" in got and "declined" not in got
+
+
 def test_applying_again_makes_a_new_paper(signed):
     club, as_, _, aid = signed
     as_("n0cccc").post(f"/applications/{aid}/sponsor", data={"answer": "no"})
+    with applications.edit() as items:
+        applications.ink(items[0], "voted", "Nov 12, 2026")
     first = papers.read(club, aid)
-    assert "Bob Member declined on" in text(first)
     with applications.edit() as items:
         items[0].update(state="sent", used=None, token_hash=applications._hash("t"), expires=int(time.time()) + 9999)
     as_(None).post("/apply/t", data=good(club, "t"))
     again = papers.read(club, aid)
-    assert again != first and "declined" not in text(again) and item()["ink"] == []
+    assert again != first and "Nov 12, 2026" not in text(again) and item()["ink"] == []

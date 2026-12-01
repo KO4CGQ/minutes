@@ -121,6 +121,8 @@ def test_site_page_is_for_admins_in_admin_mode_and_the_pictures_are_public(data,
     assert club.membership["link_days"] == 31 and branding.source("favicon") == "logo" and 'name="second_remove"' in amy.get("/admin/site/membership").text
     assert amy.post("/admin/site/membership/preview", data=form, files={"second": ("x.png", png(), "image/png")}).status_code == 200  # the file isn't carried along
     assert Image.open(branding.path("second")).size == (40, 80) and branding.kept_logo(branding.keep_logo("second")).exists()
+    up(amy, png((1000, 500)))
+    assert Image.open(branding.path("second")).size == (256, 128)  # small: it's inside every application's PDF
     amy.post("/admin/site/membership", data=form)  # no file chosen: it stays
     assert branding.path("second").exists()
     amy.post("/admin/site/membership", data=form | {"second_remove": "1"})

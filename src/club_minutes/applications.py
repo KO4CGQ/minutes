@@ -12,7 +12,7 @@ Kept in applications.json in the data folder ({"items": [...]}, mode 0600), read
   sponsor {typed, id, asked, answer, at}  what the applicant typed; the member id (None until it matched exactly one
                                       Active member, or someone on the Guests page picked one); answer None, "yes" or "no";
                                       likely: the one member it may be (`likely_sponsors`), asked to claim it; not_me: who said it isn't them;
-                                      name, callsign, font: the sponsor's when they signed (the PDF's signature)
+                                      declined: who said no; name: the sponsor's when they signed (the PDF's signature)
   club {voted, initiated, fee_paid, bond_paid, ballot}   "For the club" on the PDF, empty until the vote and the fees
                                       (the fees are read from the Treasurer's records when the PDF is made); ballot: the
                                       vote recorded in a meeting's console {meeting, yes, no, passed} or {meeting, accepted,
@@ -26,7 +26,7 @@ Kept in applications.json in the data folder ({"items": [...]}, mode 0600), read
   ended, member                       when it was turned down or withdrawn; the member id it led to
   paper, paper_by                     True for one handed in on paper and recorded on the Guests page (`record_paper`), and
                                       the member who recorded it: no link, no email, the form holding only the name
-state: sent (link out), submitted (waiting for the sponsor), declined (the sponsor said no; the applicant may be sent a
+state: sent (link out), submitted (waiting for the sponsor), declined (the sponsor said no: another may be asked, or the applicant sent a
 new link to pick another), candidate (sponsored: for the club to vote on), turned_down, withdrawn, member.
 Part of this is personal: `purge` (the daily job) deletes what the settings say, and nothing here is logged.
 """
@@ -567,18 +567,20 @@ def record_paper(club: Club, guest: str, mid: str, signed: bool, url: str, by: s
 
 
 def ask_sponsor(club: Club, aid: str, mid: str, url: str, now: float | None = None) -> None:
-    """Someone with the permission picks the member for a sponsor the applicant typed that matched no one: they are asked
-    as if it had matched. ValueError says why not."""
+    """Someone with the permission picks the member for a sponsor the applicant typed that matched no one, or another one
+    after a sponsor said no: they are asked as if the name had matched. ValueError says why not."""
     now = int(now or time.time())
     with edit() as items:
         a = next((x for x in items if x["id"] == aid), None)
-        if not a or a["state"] != "submitted" or a["sponsor"].get("id"):
+        if not a or not (a["state"] == "declined" or a["state"] == "submitted" and not a["sponsor"].get("id")):
             raise ValueError("That application isn't waiting for a sponsor to be picked.")
+        if mid in a["sponsor"].get("declined", []):
+            raise ValueError("They've said they can't sponsor this applicant: pick someone else.")
         if mid not in club.members or club.members[mid].status.lower() != "active":
             raise ValueError("Pick an Active member.")
-        a["sponsor"].update(id=mid, asked=now)
+        a["sponsor"].update(id=mid, asked=now, answer=None, at=None)
         a["sponsor"].pop("likely", None)
-        a["updated"] = now
+        a.update(state="submitted", updated=now)
         a = json.loads(json.dumps(a))
     try:
         _ask(club, a, url)
@@ -609,8 +611,8 @@ def sponsor_answer(club: Club, aid: str, mid: str, yes: bool, now: float | None 
             a["sponsor"]["name"] = club.name(mid)
             ink(a, "sponsor", club.name(mid), font=prefs.settings(mid)["signature"], who=_printed(club, mid))
             ink(a, "sponsor-when", f"Signed electronically on {_when(a, now)}")
-        else:
-            ink(a, "sponsor", f"{club.name(mid)} declined on {_when(a, now)}")
+        else:  # nothing on the paper: the place stays open for another sponsor (ask_sponsor)
+            a["sponsor"].setdefault("declined", []).append(mid)
         a.update(state="candidate" if yes else "declined", updated=now)
         return json.loads(json.dumps(a))
 
@@ -631,7 +633,7 @@ def notify_sponsor_answered(club: Club, a: dict, url: str) -> None:
                     f"on the Guests page ({url}/guests): sign in to download the PDF.\n\n{club.sign_off}\n{branding.name(club)}"))
             else:
                 auth.send_email(to, f"{sponsor} can't sponsor {name}", only_to=only, body=(
-                    f"{sponsor} can't sponsor {name}. The application waits: send {name} a new link on the Guests page to pick another sponsor.\n\n"
+                    f"{sponsor} can't sponsor {name}. The application waits: pick another sponsor on the Guests page ({url}/guests), or send {name} a new link there.\n\n"
                     f"{club.sign_off}\n{branding.name(club)}"))
         if a["state"] == "declined" and a["form"]["email"]:  # a paper one has no email
             auth.send_email(a["form"]["email"], f"Your application to {club_name(club)}", only_to=only, to_self=True, body=(
