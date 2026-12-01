@@ -4,7 +4,9 @@ on Site → Features. Writing one: docs/developers.md → Writing a plugin. The 
 declares what it has."""
 from __future__ import annotations
 
+import ast
 import contextvars
+import importlib.util
 import json
 import logging
 import os
@@ -15,6 +17,7 @@ import time
 import unicodedata
 from importlib.metadata import entry_points
 from pathlib import Path
+from types import SimpleNamespace
 from urllib.parse import urlsplit
 
 import httpx
@@ -28,10 +31,12 @@ from .meeting import one_line
 PLUGIN_API = 1
 GROUP = "club_minutes.plugins"
 log = logging.getLogger("club_minutes")
-LOADED: dict[str, Plugin] = {}
+LOADED: dict[str, Plugin] = {}  # running: turned on at the start or since (one turned off again stays, its pages shut)
+OFF: dict[str, Plugin] = {}  # off since the start: read from its source, none of its code run
 PROBLEMS: dict[str, str] = {}  # entry point name -> why it isn't running
 APP_PREFIXES: set[str] = set()  # the app's own first address parts, never blocked for a failed plugin of that name
 _app_loader = None
+_args: tuple = ()  # what load() was given, for a plugin turned on later
 VIEWING_AS = contextvars.ContextVar("plugin_viewing_as", default=False)  # set per request by web.py: an admin viewing as a member
 # What a plugin may declare in DATA (module level), and who it's about. Each kind gates the api calls named; "visitors"
 # gates none: it is for what a plugin collects itself from signed-out people (a typed name, say).
@@ -261,38 +266,106 @@ class Plugin:
         self.api: Api
 
 
+READ = ("API", "NAME", "TITLE", "DESCRIPTION", "DATA", "SHARES")
+
+
+def _source(ep) -> Path:
+    """The file of an entry point's module, found without running any of it (importing a dotted name's parent would)."""
+    top, *rest = parts = ep.value.split(".")
+    if not all(x.isidentifier() for x in parts):  # "a.b:c", or a path
+        raise ValueError(f"its entry point must name a module, not {ep.value!r}")
+    spec = importlib.util.find_spec(top)
+    if not spec:
+        raise ValueError(f"no module {ep.value!r}")
+    if rest:
+        f = Path(next(iter(spec.submodule_search_locations or [""]))).joinpath(*rest)
+        f = f / "__init__.py" if f.is_dir() else f.with_suffix(".py")
+    else:
+        f = Path(spec.origin or "")
+    if f.suffix != ".py":
+        raise ValueError(f"{ep.value!r} isn't a Python source file")
+    return f
+
+
+def _read(ep) -> Plugin:
+    """What an installed plugin declares, from its source: nothing of it runs."""
+    f = _source(ep)
+    got = {}
+    for node in ast.parse(f.read_bytes()).body:
+        targets = node.targets if isinstance(node, ast.Assign) else [node.target] if isinstance(node, ast.AnnAssign) and node.value else []
+        for t in targets:
+            if isinstance(t, ast.Name) and t.id in READ:
+                try:
+                    got[t.id] = ast.literal_eval(node.value)
+                except (ValueError, TypeError):
+                    raise ValueError(f"{t.id} must be a plain value (text, lists, dicts), so it can be read without running the plugin") from None
+    return Plugin(SimpleNamespace(**got, __file__=str(f)), ep.name)
+
+
+def _run(ep) -> Plugin:
+    """The plugin itself, its code run; refused if it declares anything but what its source says (what an admin was shown)."""
+    shown, p = _read(ep), Plugin(ep.load(), ep.name)
+    if (p.title, p.description, p.data, p.shares) != (shown.title, shown.description, shown.data, shown.shares):
+        raise ValueError("what it declares when it runs isn't what its source says")
+    return p
+
+
+def _start(ep) -> None:
+    """Run one plugin and register it; a bad one is skipped and logged, and the app runs on."""
+    global LOADED
+    app, env, *_ = _args
+    try:
+        if ep.name in APP_PREFIXES or ep.name in LOADED:
+            raise ValueError(f"/{ep.name} is already an address of the app")
+        p = _run(ep)
+        if router := getattr(p.mod, "router", None):
+            app.include_router(router, prefix=f"/{p.name}")
+        p.api = p.mod.api = Api(p, *_args[2:])  # handlers read the module's `api` when a request comes
+        LOADED = LOADED | {p.name: p}  # a new dict: a request in another thread may be going through the old one
+        clubmod.PERMISSIONS.update(p.permissions)
+        env.loader = ChoiceLoader([_app_loader, PrefixLoader(  # a plugin's pages are "<name>/page.html"
+            {q.name: FileSystemLoader(q.templates) for q in LOADED.values() if q.templates.is_dir()})])
+    except Exception as e:
+        log.exception("plugin %s skipped", ep.name)
+        PROBLEMS[ep.name] = f"{type(e).__name__}: {e}"
+
+
 def load(app, env, club, who, admin_mode, page) -> None:
-    """Find the installed plugins and register each good one (a bad one is skipped and logged, the app runs on);
-    `club` is a function giving the current Club. Called once, after every route of the app exists."""
-    global _app_loader
+    """Find the installed plugins: run and register each one that's on, only read what the others declare; `club` is a
+    function giving the current Club. Called once, after every route of the app exists."""
+    global _app_loader, _args
     LOADED.clear()
+    OFF.clear()
     PROBLEMS.clear()
     for k in [k for k in clubmod.PERMISSIONS if "." in k]:
         del clubmod.PERMISSIONS[k]
-    taken = {getattr(r, "path", "").split("/")[1] for r in app.routes if getattr(r, "path", "").startswith("/")}
     APP_PREFIXES.clear()
-    APP_PREFIXES.update(taken)
-    prefixes = {}
-    for ep in _entry_points():
-        try:
-            p = Plugin(ep.load(), ep.name)
-            if p.name in taken:
-                raise ValueError(f"/{p.name} is already an address of the app")
-            if router := getattr(p.mod, "router", None):
-                app.include_router(router, prefix=f"/{p.name}")
-            taken.add(p.name)
-            p.api = p.mod.api = Api(p, club, who, admin_mode, page)  # handlers read the module's `api` when a request comes
-            LOADED[p.name] = p
-            clubmod.PERMISSIONS.update(p.permissions)
-            if p.templates.is_dir():
-                prefixes[p.name] = FileSystemLoader(p.templates)
-        except Exception as e:
-            log.exception("plugin %s skipped", ep.name)
-            PROBLEMS[ep.name] = f"{type(e).__name__}: {e}"
+    APP_PREFIXES.update(getattr(r, "path", "").split("/")[1] for r in app.routes if getattr(r, "path", "").startswith("/"))
     _app_loader = _app_loader or env.loader
-    env.loader = ChoiceLoader([_app_loader, PrefixLoader(prefixes)])  # a plugin's pages are "<name>/page.html"
+    env.loader = _app_loader
+    _args = (app, env, club, who, admin_mode, page)
+    for ep in _entry_points():
+        if club().plugin_on(ep.name):
+            _start(ep)
+            continue
+        try:
+            if ep.name in APP_PREFIXES or ep.name in OFF:
+                raise ValueError(f"/{ep.name} is already an address of the app")
+            OFF[ep.name] = _read(ep)
+        except Exception as e:
+            log.exception("plugin %s (off) can't be read", ep.name)
+            PROBLEMS[ep.name] = f"{type(e).__name__}: {e}"
     if failed := [n for n in PROBLEMS if club().plugin_on(n)]:
         _tell_admins(club(), failed)
+
+
+def turn_on(club) -> None:
+    """After an admin saves Site → Features: start the plugins now on that were off until now."""
+    global OFF
+    for ep in _entry_points():
+        if ep.name in OFF and club.plugin_on(ep.name):
+            _start(ep)
+            OFF = {k: v for k, v in OFF.items() if k != ep.name}  # after: its addresses stay shut until it's ready
 
 
 def _tell_admins(club, failed: list[str]) -> None:
@@ -338,7 +411,7 @@ def _check() -> int:
         have.add(ep.name)
         if ep.name in on:
             try:
-                Plugin(ep.load(), ep.name)
+                _run(ep)
             except Exception as e:  # noqa: BLE001 - anything a plugin raises: it won't load
                 bad[ep.name] = f"{type(e).__name__}: {e}"
     gone = sorted(on - have)  # ticked on, nothing installed: its install failed, or it was never added
@@ -361,8 +434,9 @@ def owner(path: str) -> Plugin | None:
 
 
 def failed(path: str) -> bool:
-    """Under the address of a plugin that failed to load: any routes it got before failing stay unreachable."""
-    return path.startswith("/") and path.split("/")[1] in PROBLEMS.keys() - APP_PREFIXES
+    """Under the address of a plugin that isn't running: off, or it failed to load (any routes it got before failing
+    stay unreachable)."""
+    return path.startswith("/") and path.split("/")[1] in (PROBLEMS.keys() | OFF.keys()) - APP_PREFIXES
 
 
 ORIGIN = re.compile(r"https://[A-Za-z0-9.-]{1,253}(:\d{1,5})?")
@@ -452,7 +526,7 @@ def guides(club) -> dict[str, str]:
 def rows(club) -> list[dict]:
     """Site → Features: every installed plugin, running or not, and why not."""
     out = [{"name": p.name, "title": p.title, "description": p.description, "uses": uses(p), "shares": shares(p),
-            "on": club.plugin_on(p.name), "hold": p.name in club.plugins_hold, "problem": "", "admin": f"/{p.name}/admin" if p.has_admin else ""} for p in LOADED.values()]
+            "on": club.plugin_on(p.name), "hold": p.name in club.plugins_hold, "problem": "", "admin": f"/{p.name}/admin" if p.has_admin else ""} for p in (*LOADED.values(), *OFF.values())]
     return out + [{"name": n, "title": n, "description": "", "uses": [], "shares": [], "on": club.plugin_on(n),
                    "hold": n in club.plugins_hold, "problem": why, "admin": ""} for n, why in PROBLEMS.items()]
 

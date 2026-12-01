@@ -1,11 +1,12 @@
 """Plugins (plugins.py, experimental API 1): off until an admin ticks one, sign-in and admin mode enforced by the
 app, one broken or wrong-API plugin never stops the rest."""
+import sys
 import time
 import types
+from importlib.metadata import EntryPoint
 from pathlib import Path
 
 import pytest
-from fastapi import APIRouter
 from fastapi.testclient import TestClient
 
 from club_minutes import club as clubmod
@@ -18,14 +19,15 @@ PEOPLE = [{"id": "m1", "first": "Jane", "last": "Doe", "email": "jane@example.or
           {"id": "m2", "first": "John", "last": "Doe"}, {"id": "n0admn", "first": "Ann", "last": "Admin", "email": "ann@example.org"}]
 
 
-class EP:
-    def __init__(self, name, mod=None, error=None):
-        self.name, self.mod, self.error = name, mod, error
+def ep(name, module=None):
+    return EntryPoint(name, module or f"plug_{name}", plugins.GROUP)
 
-    def load(self):
-        if self.error:
-            raise self.error
-        return self.mod
+
+def write(folder, name, more="", **kw):
+    """An installed plugin's file, plug_<name>.py; `more`: code after its declarations."""
+    d = {"API": 1, "NAME": name, "TITLE": name.title(), "DESCRIPTION": "x"} | kw
+    (folder / f"plug_{name}.py").write_text("".join(f"{k} = {v!r}\n" for k, v in d.items()) + more)
+    return ep(name)
 
 
 def module(name, **kw):
@@ -36,10 +38,10 @@ def module(name, **kw):
 def env(tmp_path, monkeypatch):
     monkeypatch.setattr(clubmod, "DATA", tmp_path)
     monkeypatch.syspath_prepend(str(FIX))
-    import helloplugin
-    clash = module("chow", router=APIRouter())
-    eps = [EP("hello", helloplugin), EP("broken", error=RuntimeError("boom")), EP("wrong", types.SimpleNamespace(API=2, NAME="wrong")),
-           EP("chow", clash)]
+    mods = tmp_path / "mods"
+    mods.mkdir()
+    monkeypatch.syspath_prepend(str(mods))
+    eps = [ep("hello", "helloplugin"), write(mods, "broken", "raise RuntimeError('boom')\n"), write(mods, "wrong", API=2), write(mods, "chow")]
     monkeypatch.setattr(plugins, "_entry_points", lambda: eps)
     club = Club(FIX / "test-club.yaml", roster=PEOPLE)
     club.yaml = {**club.yaml, "admins": ["n0admn"]}  # kept when a save re-reads the settings
@@ -51,8 +53,12 @@ def env(tmp_path, monkeypatch):
     monkeypatch.setattr(plugins, "_tell_admins", lambda c, failed: told.append(failed))
     n = len(web.app.router.routes)
     plugins.load(web.app, web.templates.env, lambda: web.archive.club, lambda r: getattr(r.state, "member", None), web.admin_mode, web.page)
+    save = club.save_site_settings
+    monkeypatch.setattr(club, "save_site_settings", lambda v: (save(v), plugins.turn_on(club)))  # as Site → Features does
     yield club, a, told
     del web.app.router.routes[n:]
+    for m in [m for m in sys.modules if m.startswith("plug_")]:
+        del sys.modules[m]
     monkeypatch.setattr(plugins, "_entry_points", list)  # none installed again
     plugins.load(web.app, web.templates.env, lambda: web.archive.club, lambda r: None, web.admin_mode, web.page)
 
@@ -109,17 +115,51 @@ def test_storage_round_trips_and_email_needs_its_declaration(env):
 
 def test_a_broken_wrong_api_or_clashing_plugin_is_skipped_and_shown_with_the_reason(env):
     club, a, told = env
-    assert set(plugins.PROBLEMS) == {"broken", "wrong", "chow"}
-    assert "boom" in plugins.PROBLEMS["broken"] and "API 2" in plugins.PROBLEMS["wrong"] and "already an address" in plugins.PROBLEMS["chow"]
+    assert set(plugins.PROBLEMS) == {"wrong", "chow"}  # broken is off: read, not run
+    assert "API 2" in plugins.PROBLEMS["wrong"] and "already an address" in plugins.PROBLEMS["chow"]
+    club.save_site_settings({("plugins", "broken"): True})
+    assert "boom" in plugins.PROBLEMS["broken"]
     assert client(a, "m1").get("/").status_code == 200  # the app runs on
     assert client(a, "m1").get("/broken/admin").status_code == 404  # a failed plugin's address stays shut
     assert not plugins.failed("/chow") and plugins.failed("/broken/x")  # never the app's own address of that name
     body = client(a, "n0admn", admin=True).get("/admin/site/features").text
     assert "Hello board" in body and "boom" in body and "this app speaks API 1" in body and "already an address" in body
-    assert not told  # none of them was ticked on
-    club.save_site_settings({("plugins", "broken"): True})
+    assert not told  # a failure at the tick is on the page, not emailed
     plugins.load(web.app, web.templates.env, lambda: web.archive.club, lambda r: None, web.admin_mode, web.page)
-    assert told == [["broken"]] or told[-1] == ["broken"]  # the admins are told, once per start
+    assert told == [["broken"]]  # the admins are told, once per start
+
+
+def test_an_off_plugin_is_shown_from_its_source_and_never_run_until_ticked(env, tmp_path, monkeypatch):
+    club, a, _ = env
+    mods, marker = tmp_path / "mods", tmp_path / "ran"
+    ran = f"open({str(marker)!r}, 'a').write('x')\n"
+    quiet = write(mods, "quiet", ran, DATA={"email": {"why": "to write to members", "about": "members"}})
+    (mods / "plug_pkg").mkdir()
+    (mods / "plug_pkg" / "__init__.py").write_text(ran)  # a dotted name: its parent isn't imported either
+    (mods / "plug_pkg" / "sub.py").write_text('API = 1\nNAME: str = "sub"\nTITLE = "Sub"\nDESCRIPTION = "x"\n' + ran)
+    later = write(mods, "later", "DATA['names'] = {'why': 'x', 'about': 'members'}\n", DATA={})
+    coded = write(mods, "coded", "DATA = {k: 1 for k in ('names',)}\n")
+    eps = [quiet, ep("sub", "plug_pkg.sub"), later, coded, ep("gone", "plug_gone"), ep("attr", "plug_quiet:x"), ep("path", "plug_pkg./etc/x")]
+    monkeypatch.setattr(plugins, "_entry_points", lambda: eps)
+    plugins.load(web.app, web.templates.env, lambda: web.archive.club, lambda r: getattr(r.state, "member", None), web.admin_mode, web.page)
+    assert set(plugins.OFF) == {"quiet", "sub", "later"} and not plugins.LOADED and not marker.exists()
+    assert "plain value" in plugins.PROBLEMS["coded"] and "plug_gone" in plugins.PROBLEMS["gone"]
+    assert all("must name a module" in plugins.PROBLEMS[x] for x in ("attr", "path"))
+    admin = client(a, "n0admn", admin=True)
+    page = admin.get("/admin/site/features").text
+    assert "to write to members" in page and "plain value" in page and 'name="plugin_quiet" value="1">' in page
+    assert client(a).get("/quiet/open", follow_redirects=False).status_code == 404 and not marker.exists()  # nor for a visitor
+    club.save_site_settings({("plugins", "sub"): False})  # a save of anything leaves the off ones off
+    assert not marker.exists()
+    club.save_site_settings = type(club).save_site_settings.__get__(club)  # the page's own save turns it on, not the test's
+    r = admin.post("/admin/site/features", data={"plugin_quiet": "1", "plugin_later": "1"}, follow_redirects=False)
+    assert r.status_code == 303 and "note=Saved" in r.headers["location"]
+    assert marker.read_text() == "x" and set(plugins.LOADED) == {"quiet"} and set(plugins.OFF) == {"sub"}
+    assert "isn't what its source says" in plugins.PROBLEMS["later"]  # it adds to what the admin was shown
+    admin.post("/admin/site/features", data={})
+    assert not club.plugin_on("quiet") and client(a, "m1").get("/quiet/").status_code == 404
+    admin.post("/admin/site/features", data={"plugin_quiet": "1"})
+    assert marker.read_text() == "x" and plugins.LOADED["quiet"].api.email("m1") == "jane@example.org"  # on again: not run twice
 
 
 def test_calendar_buttons_show_only_while_the_plugin_is_on(env):
@@ -274,6 +314,7 @@ def test_a_roles_save_keeps_a_plugins_permissions_while_it_is_off_or_not_loaded(
 
 
 def test_undeclared_data_is_refused_and_bad_declarations_fail_to_load(env):
+    env[0].save_site_settings({("plugins", "hello"): True})
     api = plugins.LOADED["hello"].api
     assert api.member("m1")["name"] == "Jane Doe"  # declared
     with pytest.raises(PermissionError, match="'email'"):
@@ -303,6 +344,7 @@ def test_features_and_the_data_page_show_declarations_escaped_and_visitors_see_o
 def test_send_only_to_a_declared_https_host_and_logs_no_query_or_body(env, monkeypatch):
     seen = []
     monkeypatch.setattr(plugins.httpx, "request", lambda m, u, **kw: seen.append((m, u, kw)) or types.SimpleNamespace(status_code=204))
+    env[0].save_site_settings({("plugins", "hello"): True})
     api = plugins.LOADED["hello"].api
     for url in ("https://other.example.org/x", "http://api.example.org/x", "ftp://api.example.org/x"):
         with pytest.raises(PermissionError):
@@ -316,6 +358,7 @@ def test_send_only_to_a_declared_https_host_and_logs_no_query_or_body(env, monke
 
 
 def test_a_plugin_cant_act_while_an_admin_views_as_a_member(env, monkeypatch):
+    env[0].save_site_settings({("plugins", "hello"): True})
     api = plugins.LOADED["hello"].api
     assert not api.viewing_as(types.SimpleNamespace(state=types.SimpleNamespace(viewing_as=None)))
     assert api.viewing_as(types.SimpleNamespace(state=types.SimpleNamespace(viewing_as="m1")))
@@ -335,6 +378,7 @@ def test_video_guest_names_are_capped_and_stripped_of_control_and_bidi_character
 
 def test_the_calls_log_keeps_only_the_first_part_of_the_path(env, monkeypatch):
     monkeypatch.setattr(plugins.httpx, "request", lambda m, u, **kw: types.SimpleNamespace(status_code=204))
+    env[0].save_site_settings({("plugins", "hello"): True})
     plugins.LOADED["hello"].api.send("POST", "https://api.example.org/hooks/SECRET-TOKEN/x?k=v")
     line = (clubmod.DATA / plugins.CALLS_LOG).read_text()
     assert '"path": "/hooks"' in line and "SECRET" not in line
@@ -358,6 +402,7 @@ def test_the_calls_log_is_private_from_the_start_and_trimmed_to_a_cap(env, monke
 
     from club_minutes import auth
     monkeypatch.setattr(plugins.httpx, "request", lambda m, u, **kw: types.SimpleNamespace(status_code=204))
+    env[0].save_site_settings({("plugins", "hello"): True})
     plugins.LOADED["hello"].api.send("POST", "https://api.example.org/x")
     log = clubmod.DATA / plugins.CALLS_LOG
     assert log.stat().st_mode & 0o777 == 0o600
