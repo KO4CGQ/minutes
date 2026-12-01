@@ -640,7 +640,7 @@
       const mover = person("Moved by", () => val(second)), second = person("Seconded by", () => val(mover));
       const what = h("textarea", { rows: 1, "data-format": true, "data-pic": "motion", placeholder: "buy a new antenna for the repeater", "aria-label": "Moved to", oninput: (e) => grow(e.target) });
       const mpics = [], thumbs = h("div", { class: "pics" });  // uploaded at once (/api/pictures), sent with the motion
-      const picker = h("input", { type: "file", "data-picker": "motion", accept: "image/jpeg,image/png,image/webp", class: "sr", onchange: async (e) => {
+      const picker = h("input", { type: "file", "data-picker": "motion", "aria-label": "Add a picture to the motion", accept: "image/jpeg,image/png,image/webp", class: "sr", onchange: async (e) => {
         const f = e.target.files[0]; e.target.value = "";
         if (!f || mpics.length >= 4) return;
         const fd = new FormData(); fd.append("file", f);
