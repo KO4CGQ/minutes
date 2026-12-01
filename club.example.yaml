@@ -40,7 +40,7 @@ club:
 #   keep_member: member    # a new member's: while they're a member (until 90 days after they leave), or keep_member_n after it was signed or after they left
 #   keep_member_n: 7       # with keep_member signed or left; keep_member_unit: days, months or years
 #   keep_member_unit: years
-#   keep_turned_n: 90      # one the club turned down; keep_turned_unit: days, months or years (the name and email stay until they may apply again)
+#   keep_turned_n: 90      # one the club turned down; keep_turned_unit: days, months or years (the names and emails, as invited and as they wrote them, stay until they may apply again)
 #   keep_turned_unit: days
 #   keep_withdrawn_n: 90   # a withdrawn one
 #   keep_withdrawn_unit: days

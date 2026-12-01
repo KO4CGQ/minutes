@@ -138,7 +138,7 @@ def num(v) -> int | None:
 
 def valid_email(s: str) -> bool:
     """name@example.org, no spaces, at most 254 characters. No regex: a crafted address can't make it slow."""
-    if not s or len(s) > 254 or any(ch.isspace() for ch in s) or s.count("@") != 1:
+    if not s or len(s) > 254 or any(ch.isspace() or ch in ',;:<>()[]"\\' for ch in s) or s.count("@") != 1:  # "," and the like: two recipients in a To line
         return False
     local, domain = s.split("@")
     return bool(local) and "." in domain and not domain.startswith(".") and not domain.endswith(".")

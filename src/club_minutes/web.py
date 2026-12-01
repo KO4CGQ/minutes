@@ -4143,7 +4143,7 @@ def guests(request: Request, note: str = "", error: str = ""):
     items = applications.load()["items"] if sends else []
     return page(request, "guests.html", guests=gs, note=note, error=error, sends=sends, sees=_sees_applications(request), ready=ready,
                 adds=archive.club.keeps_roster(request.state.member) or admin_mode(request),
-                apps=(apps := {g["name"]: a for g in gs if (a := applications.for_guest(items, g["name"]))}), app_states=applications.SHOWN, signable=applications.signable, now=time.time(),
+                apps=(apps := {g["name"]: a for g in gs if (a := applications.for_guest(items, g["name"]))}), app_states=applications.SHOWN, signable=applications.signable, invited=applications.invited, now=time.time(),
                 likely={a["id"]: applications.likely_sponsors(archive.club, a["sponsor"]["typed"], a["sponsor"].get("not_me", ""))
                         for a in apps.values() if a["state"] == "submitted" and not a["sponsor"]["id"] and a["sponsor"]["typed"]},
                 actives=sorted(((m.id, m.name) for m in archive.club.members.values() if m.status.lower() == "active"), key=lambda c: c[1].lower()))
@@ -4274,7 +4274,7 @@ def _form_hints(m: dict) -> dict:
 
 
 def _apply_page(request: Request, token: str, a: dict | None, form=None, error: str = "", status: int = 200) -> HTMLResponse:
-    r = page(request, "apply.html", a=a, form=form or {}, error=error, token=token, classes=[*archive.club.license_classes, applications.NO_LICENSE],
+    r = page(request, "apply.html", a=a, form=form or {}, error=error, token=token, code=applications.code_wanted(a, str((form or {}).get("email") or "")), classes=[*archive.club.license_classes, applications.NO_LICENSE],
              qh=applications.qhash(archive.club), sigfont=signatures.pick(), statement=richtext.render(applications.statement(archive.club, archive.club.membership["statement"])),  # no names: a public page
              welcome=richtext.render(applications.statement(archive.club, archive.club.membership["welcome"], guest=(a or {}).get("guest", ""))), requirements=richtext.render(applications.statement(archive.club, archive.club.membership["requirements"])), has_bylaws=(DATA / "bylaws.md").exists(), fields=archive.club.membership["fields"],
              share=applications.shareable(archive.club.membership["fields"]) if archive.club.membership["directory"] else [], hints=_form_hints(archive.club.membership), accept=archive.club.membership["accept"], questions=archive.club.membership["questions"], conds=applications.conditions(archive.club.membership["questions"], question_details(archive.club.membership["fields"], archive.club.license_classes if archive.club.ham else None)), today=dt.date.today())
@@ -4481,7 +4481,7 @@ async def console_invite(request: Request, slug: str, mid: str = Depends(leader)
     if not here:
         return JSONResponse({"error": "That guest isn't in tonight's attendance."}, 422)
     call, key = here.get("callsign") or "", _norm(name)
-    grp = next((g for g in archive.guests() if (call and g["callsign"] == call) or _norm(g["name"]) == key), None)
+    grp = next((g for g in archive.guests() if (call and g["callsign"] == call) or key in map(_norm, g["names"])), None)
     if grp and grp.get("member"):
         return JSONResponse({"error": f"{name} is a member already."}, 422)
     visits = len({v[0] for v in (grp or {"visits": []})["visits"] if v[0] != m.date}) + 1  # tonight counts once, saved or not

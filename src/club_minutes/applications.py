@@ -5,6 +5,8 @@ Kept in applications.json in the data folder ({"items": [...]}, mode 0600), read
 (`edit`), by the web app and the daily job alike. One item per application:
   id, guest (the name on the Guests page), email, state, updated (when it last changed),
   token_hash, sent, expires, used     the link: only a hash is kept; it works until `expires` and once
+  code {for, hash, until, tries}, codes  a changed email's code, until it's sent in (`_confirm`): hashes only; codes: how many this link has sent
+  name, invited                       once sent in: the name they wrote, and the address the link went to (`email` is then theirs)
   form {name, callsign, first_licensed, license_class, expires, street, city, state, zip, phone, email, occupation, share}
                                       share: which of email, phone, address members may see once they're one (only when the club asks)
   answers [{label, type, value, half}]  the club's questions as they were asked, so a later edit of them changes nothing
@@ -36,6 +38,7 @@ import contextlib
 import datetime as dt
 import fcntl
 import hashlib
+import hmac
 import json
 import logging
 import os
@@ -70,6 +73,7 @@ SHOWN = {"sent": "Application sent", "submitted": "Waiting for the sponsor", "de
          "candidate": "Candidate", "turned_down": "Turned down", "withdrawn": "Withdrawn", "member": "Became a member"}
 MONTH = 30.4375 * 86400
 LEAVER_DAYS = 90  # a leaver's application goes with their other details (prefs.PURGE_DAYS)
+CODE_SECONDS, CODE_TRIES, CODES = 900, 5, 5  # a changed email's code: how long it works, wrong tries, and codes sent per link
 OWN_COPY_SECONDS = 3600  # the applicant may download their own PDF from the thank-you page this long after sending it
 SECTION = "Membership Applications"  # the minutes' section for candidates, made by the console
 
@@ -126,10 +130,19 @@ def for_guest(items: list[dict], name: str) -> dict | None:
 
 
 def turned_down_recently(club: Club, name: str, email: str, now: float | None = None) -> bool:
-    """Someone turned down less than `reapply_months` ago, by name or the same email."""
+    """Someone turned down less than `reapply_months` ago, by a name or an email they were invited with or wrote."""
     window = club.membership["reapply_months"] * MONTH
     return any(a["state"] == "turned_down" and a["ended"] + window > (now or time.time())
-               and (_same(a["guest"], name) or (email and a["email"].lower() == email.lower())) for a in load()["items"])  # a paper one has no email
+               and (_same(a["guest"], name) or _same(a.get("name", ""), name) or (email and email.lower() in (a["email"].lower(), a.get("invited", "").lower())))
+               for a in load()["items"])  # a paper one has no email
+
+
+def invited(a: dict) -> str:
+    """The name and email the club invited, when the application has another name or email; else ""."""
+    if not a.get("form") or "invited" not in a:
+        return ""
+    same = _same(a["guest"], a["form"]["name"]) and a["invited"].lower() == a["form"]["email"].lower()
+    return "" if same else f"{a['guest']}, {a['invited']}"
 
 
 def club_name(club: Club) -> str:
@@ -205,7 +218,8 @@ def send(club: Club, guest: str, email: str, url: str, now: float | None = None,
             a = {"id": "a" + secrets.token_hex(5), "guest": " ".join(guest.split())[:100], "club": dict.fromkeys(
                 ("voted", "initiated", "fee_paid", "bond_paid"), "")}
             items.append(a)
-        a.pop("paper", None)  # a new link after a paper one the sponsor declined: online from here
+        for k in ("paper", "code", "codes", "name", "invited"):  # a new link (after a paper one the sponsor declined: online from here)
+            a.pop(k, None)
         a.update(email=email, state="sent", token_hash=_hash(token), sent=int(now), used=None, updated=int(now),
                  expires=int(now + club.membership["link_days"] * 86400))
     days = club.membership["link_days"]
@@ -465,21 +479,60 @@ def from_preview(club: Club, form, m: dict) -> dict:
     return a | {"form": f, "answers": answers, "signed": {"name": signed, "at": int(time.time()), "font": _font(form)}, "sponsor": a["sponsor"] | {"typed": typed}}
 
 
+def _confirm(a: dict, token: str, email: str, form, now: int) -> tuple[str, str]:
+    """(what they must do first, the code to email): both "" when the email is the one the link went to, or its code was
+    typed. Nothing they wrote is kept for it: the code and its address only as hashes, with the link's token in them."""
+    if email.lower() == a["email"].lower():
+        return "", ""
+    key, c = f"{token}:{email.lower()}", a.get("code") or {}
+    if c.get("for") == _hash(key) and c["until"] > now and c["tries"] < CODE_TRIES and not form.get("newcode"):
+        typed = re.sub(r"\D", "", str(form.get("code") or "")[:20])
+        if not typed:
+            return f"Type the code we emailed to {email}.", ""
+        if hmac.compare_digest(_hash(f"{key}:{typed}"), c["hash"]):
+            return "", ""
+        c["tries"] += 1
+        return "That isn't the code we emailed." + (" Ask for a new one." if c["tries"] >= CODE_TRIES else ""), ""
+    if a.get("codes", 0) >= CODES:
+        return "No more codes can be sent. Use the email address your link came to, or ask the club for a new link.", ""
+    code = f"{secrets.randbelow(10 ** 6):06d}"
+    a.update(codes=a.get("codes", 0) + 1, code={"for": _hash(key), "hash": _hash(f"{key}:{code}"), "until": now + CODE_SECONDS, "tries": 0})
+    return f"Your link went to another email address, so we've emailed a code to {email} to confirm that one is yours.", code
+
+
+def code_wanted(a: dict | None, email: str) -> bool:
+    """The form asks for a code: one was sent, and the email typed isn't the one the link went to."""
+    return bool(a and a.get("code")) and " ".join(email.split()).lower() != a["email"].lower()
+
+
 def submit(club: Club, token: str, form, now: float | None = None) -> dict:
-    """Store a filled-in application and use up its link. Raises ValueError (what's wrong, or a link that no longer works)."""
+    """Store a filled-in application and use up its link. Raises ValueError (what's wrong, a link that no longer works, or a
+    changed email's code still to be typed, which is emailed from here)."""
     now = int(now or time.time())
     with edit() as items:
         a = next((x for x in items if x.get("token_hash") == _hash(token)), None)
         if not usable(a, now):
             raise ValueError("This link has expired or was already used.")
         f, answers, typed = check(club, form)
-        sponsor = sponsor_match(club, typed)
-        likely = [] if sponsor or not typed else [i for i in likely_sponsors(club, typed) if club.members[i].email]
-        a.update(state="submitted", used=now, updated=now, form=f, answers=answers, statement=statement(club, club.membership["statement"], now), accepted=club.membership["accept"], doc=_doc(club, now), ink=[], slots=None,
-                 signed={"name": _text(form, "signature", "Your signature", 100), "at": now, "font": _font(form)},
-                 sponsor={"typed": typed, "id": sponsor, "asked": now if sponsor else None, "answer": None, "at": None,
-                          **({"likely": likely[0]} if len(likely) == 1 else {})}, email=f["email"])
-        return json.loads(json.dumps(a))
+        todo, code = _confirm(a, token, f["email"], form, now)
+        if not todo:
+            sponsor = sponsor_match(club, typed)
+            likely = [] if sponsor or not typed else [i for i in likely_sponsors(club, typed) if club.members[i].email]
+            a.pop("code", None)
+            a.update(state="submitted", used=now, updated=now, form=f, answers=answers, statement=statement(club, club.membership["statement"], now), accepted=club.membership["accept"], doc=_doc(club, now), ink=[], slots=None,
+                     signed={"name": _text(form, "signature", "Your signature", 100), "at": now, "font": _font(form)},
+                     sponsor={"typed": typed, "id": sponsor, "asked": now if sponsor else None, "answer": None, "at": None,
+                              **({"likely": likely[0]} if len(likely) == 1 else {})}, name=f["name"], invited=a["email"], email=f["email"])
+            return json.loads(json.dumps(a))
+    if code:  # after the lock, once the code's hash is saved
+        try:
+            auth.send_email(f["email"], f"Confirm your email for {club_name(club)}", only_to=club.email_only_to(), to_self=True, body=(
+                f"Hello,\n\nSomeone applying to {club_name(club)} gave this email address. If that was you, type this code on the application form.\n\n"
+                f"Your code is {code}\n\nIt works for {CODE_SECONDS // 60} minutes. If it wasn't you, ignore this email.\n\n{club.sign_off}\n{branding.name(club)}"))
+        except Exception:
+            log.exception("couldn't email the code for application %s", a["id"])
+            raise ValueError("The email with the code couldn't be sent. Check the address, then ask for a new code.") from None
+    raise ValueError(todo)
 
 
 def holders(club: Club) -> list[str]:
@@ -520,7 +573,13 @@ def notify_submitted(club: Club, a: dict, url: str) -> None:
             _ask_likely(club, a, url)
         if to := holders(club):
             auth.send_email(to, f"Membership application: {name}", only_to=only, body=(
-                f"{name} has submitted a membership application. {who}\n\nIt's on the Guests page: {url}/guests\n\n{club.sign_off}\n{branding.name(club)}"))
+                f"{name} has submitted a membership application. {who}\n\n"
+                + (f"Invited as {was}: the application has another name or email address.\n\n" if (was := invited(a)) else "")
+                + f"It's on the Guests page: {url}/guests\n\n{club.sign_off}\n{branding.name(club)}"))
+        if a["invited"].lower() != a["form"]["email"].lower():
+            auth.send_email(a["invited"], f"Your application to {club_name(club)}", only_to=only, to_self=True, body=(
+                f"Hello,\n\nThe application to {club_name(club)} we sent you a link for has arrived, with another email address. "
+                f"The club will write to that one from now on. If it wasn't you who sent it, please tell the club.\n\n{club.sign_off}\n{branding.name(club)}"))
         auth.send_email(a["form"]["email"], f"Your application to {club_name(club)}", only_to=only, to_self=True, body=(
             f"Hello {name},\n\nThank you for applying to {club_name(club)}: your application has arrived. "
             f"Your sponsor will be asked to confirm, and the club will be in touch.\n\n{club.sign_off}\n{branding.name(club)}"))

@@ -168,18 +168,37 @@ class Archive:
 
     def guests(self) -> list[dict]:
         """Group guest visits by callsign, else by normalized name. Flag guests who later became members."""
-        groups: dict[str, dict] = {}
-        callsign_of = {_norm(g["name"]): g["callsign"]
-                       for m in self.meetings for g in m.guests if g.get("callsign")}
-        for m in sorted(self.meetings, key=lambda m: m.date):
+        from . import applications
+        try:
+            items = [a for a in applications.load()["items"] if isinstance(a, dict) and all(isinstance(a.get(k), str) for k in ("guest", "name")) and isinstance(a.get("used"), int)]
+        except ValueError:  # damaged (logged by load): as recorded
+            items = []
+        # a name corrected on an application: later visits under it are the same guest's, unless it was already another guest's
+        corrected = {_norm(a["name"]): (_norm(a["guest"]), dt.date.fromtimestamp(a["used"])) for a in items if _norm(a["name"]) and _norm(a["guest"])}
+        became = {_norm(a["guest"]): a["member"] for a in items if a.get("member") in self.club.members}
+        meetings = sorted(self.meetings, key=lambda m: m.date)
+        first: dict[str, dt.date] = {}
+        for m in meetings:
             for g in m.guests:
-                nk = _norm(g["name"])
+                first.setdefault(_norm(g["name"]), m.date)
+
+        def person(name: str) -> str:
+            nk = _norm(name)
+            was, since = corrected.get(nk, (nk, dt.date.min))
+            return was if was in first and first[nk] >= since else nk
+        groups: dict[str, dict] = {}
+        callsign_of = {person(g["name"]): g["callsign"]
+                       for m in self.meetings for g in m.guests if g.get("callsign")}
+        for m in meetings:
+            for g in m.guests:
+                nk = person(g["name"])
                 key = g.get("callsign") or callsign_of.get(nk) or nk
-                grp = groups.setdefault(key, {"name": g["name"], "callsign": None, "visits": []})
+                grp = groups.setdefault(key, {"name": g["name"], "names": [], "callsign": None, "visits": []})
+                grp["names"].append(g["name"])
                 grp["callsign"] = grp["callsign"] or g.get("callsign")
                 grp["visits"].append((m.date, g.get("notes", "")))
         for grp in groups.values():
-            grp["member"] = self._member_for_guest(grp)
+            grp["member"] = self._member_for_guest(grp) or became.get(_norm(grp["name"]))
             if grp["member"]:  # the roster's member-since date, else their first meeting as a member
                 since = self.club.members[grp["member"]].member_since
                 try:
@@ -195,6 +214,6 @@ class Archive:
             if grp["callsign"] and m.callsign == grp["callsign"]:
                 return m.id
             lasts = [m.last] + m.aliases
-            if any(_norm(f"{m.first}{l}") == _norm(grp["name"]) for l in lasts):
+            if any(_norm(f"{m.first}{l}") in map(_norm, grp["names"]) for l in lasts):
                 return m.id
         return None
