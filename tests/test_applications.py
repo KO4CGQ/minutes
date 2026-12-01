@@ -23,8 +23,8 @@ PEOPLE = [{"id": "n0aaaa", "first": "Jane", "last": "Doe", "role": "Secretary", 
           {"id": "n0bbbb", "first": "Tom", "last": "Tester", "role": "Treasurer", "officer": True, "email": "tom@example.org", "status": "Active"},
           {"id": "n0cccc", "first": "Bob", "last": "Member", "callsign": "N0CCCC", "email": "bob@example.org", "status": "Active"},
           {"id": "n0dddd", "first": "Sam", "last": "Gone", "status": "Inactive"}]
-GUESTS = [{"name": "Pat Visitor", "callsign": None, "visits": [("2026-10-01", ""), ("2026-10-08", ""), ("2026-10-15", "")], "member": None},
-          {"name": "New Face", "callsign": None, "visits": [("2026-10-15", "")], "member": None}]
+GUESTS = [{"name": "Pat Visitor", "names": ["Pat Visitor"], "callsign": None, "visits": [("2026-10-01", ""), ("2026-10-08", ""), ("2026-10-15", "")], "member": None},
+          {"name": "New Face", "names": ["New Face"], "callsign": None, "visits": [("2026-10-15", "")], "member": None}]
 QUESTIONS = [{"label": "Been to a meeting before?", "type": "yesno"},
              {"label": "Which modes?", "type": "several", "options": ["Voice", "Digital"]},
              {"label": "Why join?", "type": "short"},
@@ -100,12 +100,85 @@ def test_the_link_is_stored_hashed_expires_and_works_once(env):
     assert anon.get(f"/apply/{again}/pdf").status_code == 404  # an hour later: gone
 
 
+def emailed_code(sent):
+    return re.search(r"Your code is (\d{6})", sent[-1]["body"]).group(1)
+
+
+def test_a_changed_email_is_confirmed_with_a_code_before_anything_is_kept(env):
+    club, as_, sent, tmp = env
+    _, token = send_link(as_, sent)
+    anon, new = as_(None), {"email": "Pat.New@example.org"}
+    assert 'name="code"' not in anon.get(f"/apply/{token}").text
+    r = anon.post(f"/apply/{token}", data=good(club, token, **new))
+    assert r.status_code == 400 and 'name="code"' in r.text and 'value="123 Main St"' in r.text and sent[-1]["to"] == "Pat.New@example.org"
+    code, raw = emailed_code(sent), (tmp / "applications.json").read_text()
+    assert code not in raw and "Pat.New" not in raw and "123 Main St" not in raw and applications.usable(applications.find(token))
+    n = len(sent)
+    assert "Type the code" in anon.post(f"/apply/{token}", data=good(club, token, **new)).text and len(sent) == n  # no second email
+    wrong = "000000" if code != "000000" else "111111"
+    assert "isn&#39;t the code" in anon.post(f"/apply/{token}", data=good(club, token, **new, code=wrong)).text
+    other = anon.post(f"/apply/{token}", data=good(club, token, email="else@example.org", code=code))  # the code is for its own address
+    assert other.status_code == 400 and sent[-1]["to"] == "else@example.org"
+    anon.post(f"/apply/{token}", data=good(club, token, **new))
+    code = emailed_code(sent)
+    sent.clear()
+    assert anon.post(f"/apply/{token}", data=good(club, token, email="pat.new@example.org", code=f" {code[:3]} {code[3:]}")).status_code == 200
+    a = applications.find(token)
+    assert (a["state"], a["email"], a["invited"]) == ("submitted", "pat.new@example.org", "pat@example.org") and "code" not in a
+    officers = next(s for s in sent if s["subject"].startswith("Membership application"))
+    assert "Invited as Pat Visitor, pat@example.org" in officers["body"]
+    notice = [s for s in sent if s["to"] == "pat@example.org"]
+    assert len(notice) == 1 and "pat.new" not in notice[0]["body"] and [s for s in sent if s["to"] == "pat.new@example.org"]
+    page = as_("n0aaaa").get("/guests").text
+    assert "Invited as Pat Visitor, pat@example.org. The application says Pat Visitor, pat.new@example.org." in page
+    assert "pat@example.org" not in as_("n0bbbb").get("/guests").text  # a roster keeper: not who receives applications
+    text = "".join(p.extract_text() for p in pypdf.PdfReader(io.BytesIO(pdfmod.application(club, a))).pages)
+    assert "pat.new@example.org" in text and "pat@example.org" not in text  # the PDF: only what they signed
+    applications.turn_down(a["id"])
+    for email in ("pat@example.org", "PAT.NEW@example.org"):
+        assert applications.turned_down_recently(club, "Someone Else", email)
+
+
+def test_a_code_expires_and_wrong_tries_and_codes_run_out(env):
+    club, as_, sent, _ = env
+    _, token = send_link(as_, sent)
+
+    def go(now=None, **over):
+        with pytest.raises(ValueError) as e:
+            applications.submit(club, token, FormData(list(good(club, token, email="new@example.org", q1="Digital", q4="0.0", **over).items())), now)
+        return str(e.value)
+    go()
+    code = emailed_code(sent)
+    assert "emailed a code" in go(time.time() + applications.CODE_SECONDS + 1, code=code)  # too late: a new one is sent
+    for _ in range(applications.CODE_TRIES):
+        assert "isn't the code" in go(code="1")
+    assert "emailed a code" in go(code=emailed_code(sent))  # even the right one, after that many wrong
+    for _ in range(applications.CODES - 3):
+        assert "emailed a code" in go(newcode="1")
+    n = len(sent)
+    assert "No more codes" in go(newcode="1")
+    assert len(sent) == n
+    send_link(as_, sent)  # a new link starts again
+    assert "codes" not in applications.load()["items"][0] and "code" not in applications.load()["items"][0]
+
+
+def test_a_code_whose_email_fails_says_so(env, monkeypatch):
+    club, as_, sent, _ = env
+    _, token = send_link(as_, sent)
+
+    def down(*a, **k):
+        raise OSError("no mail")
+    monkeypatch.setattr(applications.auth, "send_email", down)
+    r = as_(None).post(f"/apply/{token}", data=good(club, token, email="new@example.org"))
+    assert r.status_code == 400 and "couldn&#39;t be sent" in r.text and 'name="newcode"' in r.text
+
+
 def test_the_form_is_checked_and_each_kind_of_question_is_stored(env):
     club, as_, sent, _ = env
     _, token = send_link(as_, sent)
     anon = as_(None)
     for over, why in (({"signature": "Someone Else"}, "Type your full name"), ({"accept": ""}, "Tick that you accept"),
-                      ({"email": "nope"}, "email address"), ({"zip": ""}, "ZIP code is needed"), ({"first_licensed": "1800"}, "a year"),
+                      ({"email": "nope"}, "email address"), ({"email": "pat@example.org,else"}, "email address"), ({"zip": ""}, "ZIP code is needed"), ({"first_licensed": "1800"}, "a year"),
                       ({"expires": "soon"}, "isn&#39;t a date"), ({"license_class": "Wizard"}, "license class"), ({"q0": ""}, "Please answer"),
                       ({"q1": ["Smoke signals"]}, "isn&#39;t one of the choices"), ({"q4": ["9.9"]}, "isn&#39;t in the grid"),
                       ({"q5": ""}, "Please answer: Best time?"), ({"q5": "Noon"}, "Please answer: Best time?"),

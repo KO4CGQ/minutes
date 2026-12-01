@@ -185,6 +185,30 @@ def test_guests_page_moves_new_members_to_their_own_section(tmp_path, monkeypatc
     assert "Rick Roe" in joined and "Oct 15, 2026" in joined and "after 2.0 visits" in joined
 
 
+def test_a_name_corrected_on_an_application_joins_later_visits_to_the_same_guest(tmp_path, monkeypatch):
+    import datetime as dt
+
+    from club_minutes import applications
+    from club_minutes.store import Archive
+    for d, name in (((2026, 9, 24), "Rick Roe"), ((2026, 10, 1), "Jon Guest"), ((2026, 10, 8), "Jon Guest"), ((2026, 10, 22), "Jonathan Guest")):
+        Meeting(date=dt.date(*d), status="published", guests=[{"name": name}]).save(tmp_path)
+    item = {"id": "a1", "guest": "Jon Guest", "name": "Jonathan Guest", "used": int(dt.datetime(2026, 10, 15).timestamp()), "state": "candidate"}
+    monkeypatch.setattr(applications, "load", lambda: {"items": ["damaged", {"name": 5, "used": "x"}, item]})
+
+    def visits():
+        return {g["name"]: len(g["visits"]) for g in Archive(tmp_path, club).guests()}
+    assert visits() == {"Jon Guest": 3, "Rick Roe": 1}
+    item["name"] = "Rick Roe"  # already another guest before they applied: never joined
+    assert visits() == {"Jon Guest": 2, "Jonathan Guest": 1, "Rick Roe": 1}
+    item.update(name="Jonathan Guest", state="member", member="doe")
+    assert next(g for g in Archive(tmp_path, club).guests() if g["name"] == "Jon Guest")["member"] == "doe"
+
+    def damaged():
+        raise ValueError
+    monkeypatch.setattr(applications, "load", damaged)
+    assert visits()["Jon Guest"] == 2
+
+
 def test_bylaws_page(tmp_path, monkeypatch):
     from fastapi.testclient import TestClient
 

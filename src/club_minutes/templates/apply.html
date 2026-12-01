@@ -13,10 +13,12 @@
 <h1>Apply to join {{ club.info.get('name') or club.label }}</h1>
 {% if welcome %}<div>{{ welcome }}</div>{% else %}<p>Thank you for your interest in joining {{ club.info.get('name') or club.label }}. Please fill in the form below; the club will be in touch.</p>{% endif %}
 {% if requirements %}<div>{{ requirements }}</div>{% endif %}
-{% if error %}<p class="msg err" role="alert">{{ error }}</p>{% endif %}
+{% if error %}<p class="msg {{ 'warn' if code else 'err' }}" role="alert">{{ error }}</p>{% endif %}
 <p class="hint"><span class="req" aria-hidden="true">*</span> Required</p>
 <form method="post" action="/apply/{{ token }}" class="profile">
   <input type="hidden" name="qh" value="{{ qh }}">
+  {% if code %}<label>Code from the email <input name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="10" size="10" autofocus><span class="hint">Six digits; it works for 15 minutes. Wrong address? Change Email below and send the form again. What you filled in is still here.</span></label>
+  <p><button class="btn">Send my application</button> <button class="btn ghost" name="newcode" value="1" formnovalidate>Send a new code</button></p>{% endif %}
   {% for k, x in settings or [] %}<input type="hidden" name="s.{{ k }}" value="{{ x }}">{% endfor %}{# the preview's: the tab's settings as typed, for its Preview the PDF #}
   {% macro star(must=True) %}{% if must %}<span class="req" aria-hidden="true">*</span>{% endif %}{% endmacro %}
   {% macro hint(k) %}{% if hints[k] %}<span class="hint">{{ hints[k] }}</span>{% endif %}{% endmacro %}

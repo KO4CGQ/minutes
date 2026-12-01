@@ -234,7 +234,8 @@ def context(archive: Archive, m: Meeting) -> dict:
                          "last": g["visits"][-1][0].isoformat()})
         info = {"name": g["name"], "callsign": call, "visits": len(g["visits"]),
                 "last": g["visits"][-1][0].isoformat(), "member": g.get("member")}
-        guests[_key(g["name"])] = info
+        for n in g["names"]:  # as first listed, and as they spelled it on their application
+            guests[_key(n)] = info
         if call:
             guests[_key(call)] = info
     return {

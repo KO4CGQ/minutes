@@ -577,6 +577,7 @@ LOG_MAX_LINES = 20000  # about 2 MB at ~100 bytes a line: a busy add-on can't fi
 def hide_tokens(text: str) -> str:
     """A sign-in, email-confirm, admin-mode or application link with its one-time token blanked (`t=[hidden]`), for the copies an
     admin or the server's log can read: the email itself still carries the working link."""
+    text = re.sub(r"(Your code is )\d+", r"\1[hidden]", text)  # an application's, for a changed email
     return re.sub(r"(/apply/)[\w-]+", r"\1[hidden]", re.sub(r"([?&]t=)[\w-]+", r"\1[hidden]", text))
 
 
