@@ -78,6 +78,36 @@ def test_each_place_is_written_on_once_and_a_lost_file_is_made_again(signed, cap
     assert "Nov 12, 2026" in text(papers.read(club, aid)) and "missing" in caplog.text  # with its ink
 
 
+def test_a_crash_or_an_older_record_never_adds_ink_twice_and_a_failure_leaves_the_paper(signed, monkeypatch, caplog):
+    club, *_, aid = signed
+    with applications.edit() as items:
+        applications.ink(items[0], "voted", "Nov 12, 2026")
+    once = papers.read(club, aid)
+    with applications.edit() as items:
+        items[0]["ink"][0].pop("done")  # the record lost that it was added
+    assert papers.read(club, aid) == once and text(once).count("Nov 12, 2026") == 1
+    with applications.edit() as items:
+        applications.ink(items[0], "initiated", "Nov 13, 2026")
+    real = pdfmod.stamp
+    monkeypatch.setattr(pdfmod, "stamp", lambda *a: 1 / 0)
+    assert papers.read(club, aid) == once and "couldn't add" in caplog.text  # still there to open
+    monkeypatch.setattr(pdfmod, "stamp", real)
+    assert "Nov 13, 2026" in text(papers.read(club, aid))  # and added once it works again
+
+
+def test_the_clean_up_deletes_nothing_when_the_record_is_missing_or_damaged(signed):
+    club, *_, aid = signed
+    with applications.edit() as items:
+        items.insert(0, "damaged")
+    left = papers.path(aid).with_name(f".{aid}.pdf.abc.tmp")  # a write a crash stopped
+    left.write_bytes(b"x")
+    papers.daily(club)
+    assert papers.path(aid).exists() and not left.exists() and papers.read(club, aid)
+    applications._path().unlink()
+    papers.daily(club)
+    assert papers.path(aid).exists()
+
+
 def test_typed_text_is_never_markup_on_the_paper(signed):
     club, *_, aid = signed
     with applications.edit() as items:
@@ -115,6 +145,7 @@ def test_an_officer_signs_a_line_in_the_app_once(signed):
         assert "error=" in sign("n0aaaa", n).headers["location"]
     assert "note=Signed" in sign("n0aaaa", "0").headers["location"] and "error=" in sign("n0aaaa", "0").headers["location"]  # once
     got = text(papers.read(club, aid))
+    assert item()["ink"][-2]["by"] == "n0aaaa" and item()["ink"][-2]["at"]  # who, and when
     assert "Jane Doe" in got and item()["ink"][-2]["font"] == "reenie" and item()["ink"][-1]["slot"] == "line-1"  # and the date beside it
     with applications.edit() as items:
         items[0]["member"] = "n0aaaa"
@@ -174,6 +205,9 @@ def test_a_members_application_while_a_member_after_leaving_or_from_signing(sign
     assert "left" not in item()
     club.members["n0cccc"].status = "Silent Key"
     applications.purge(club, now + 100 * day)
+    (prefs.DATA / "purge-hold.json").write_text('{"n0cccc": {"date": "2026-12-01"}}')  # a big night an admin hasn't confirmed
+    assert applications.purge(club, now + 900 * day) == 0
+    (prefs.DATA / "purge-hold.json").unlink()
     people = dict(club.members)
     club.members.clear()  # a roster that didn't load isn't everyone leaving
     assert applications.purge(club, now + 900 * day) == 0

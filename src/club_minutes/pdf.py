@@ -91,6 +91,16 @@ def application(club, rec: dict, rp_id: str | None = None, preview: bool = False
     return stamp(data, slots, rec.get("ink") or [])
 
 
+INKED = "/ClubMinutesInk"  # in the PDF's own details: the places already written on
+
+
+def inked(data: bytes) -> set[str]:
+    import io
+
+    from pypdf import PdfReader
+    return {s for s in str((PdfReader(io.BytesIO(data)).metadata or {}).get(INKED) or "").split(",") if s}
+
+
 def stamp(data: bytes, slots: dict, inks: list[dict]) -> bytes:
     """The PDF with each ink on top, in its place: {slot, text} for plain words, plus font (a signature, in that style)
     and who (the printed name at the line's end). Nothing already on the page is drawn again."""
@@ -123,6 +133,7 @@ def stamp(data: bytes, slots: dict, inks: list[dict]) -> bytes:
                 ".ink.when { padding: 0; font-size: 8pt; line-height: 1.35; font-weight: 600; color: #333; }\n"
                 f"{fonts}</style>{''.join(divs)}")
         writer.pages[n].merge_page(PdfReader(io.BytesIO(_layout(html, False).write_pdf())).pages[0])
+    writer.add_metadata({INKED: ",".join(sorted(inked(data) | {i["slot"] for i in inks}))})
     out = io.BytesIO()
     writer.write(out)
     return out.getvalue()

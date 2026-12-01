@@ -273,6 +273,11 @@ def purge_removed(load_club=Club, today: dt.date | None = None) -> tuple[int, in
     return len(gone), purged
 
 
+def held() -> set[str]:
+    """The members a big night took off the roster, until an admin confirms it (purge_removed)."""
+    return set(_read("purge-hold.json"))
+
+
 def purge_hold() -> list[str]:
     """Members whose 90-day clock waits for an admin to confirm (a big night of leavers)."""
     return sorted(_read("purge-hold.json"))

@@ -20,7 +20,7 @@ Kept in applications.json in the data folder ({"items": [...]}, mode 0600), read
   doc {club, contact, logo, second, ham, certificate, requirements, order, size, confirms, headings, club_lines, amounts, dates, credit}   what the PDF shows of the club, as
                                       it stood when the application was signed (`_doc`), so later changes to Site or the
                                       Treasurer's amounts leave it as it was; sponsor.name and paper_by_name likewise
-  ink [{slot, text, font, who, done}], slots   what's added to the kept PDF after signing, once for each place on it (done:
+  ink [{slot, text, font, who, by, at, done}], slots   what's added to the kept PDF after signing, once for each place on it (done:
                                       it's on the PDF), and where the places are (papers.py)
   left                                when their member was first seen gone (off the roster, Inactive or a Silent Key)
   ended, member                       when it was turned down or withdrawn; the member id it led to
@@ -421,10 +421,10 @@ def _printed(club: Club, mid: str) -> str:
 
 def ink_fees(club: Club) -> None:
     """The daily job: the Treasurer's dates for a new member's initiation fee and certificate, written on their application."""
-    if any(a.get("state") == "member" and a.get("doc") and any(fees(a)) for a in load()["items"]):
+    if any(isinstance(a, dict) and a.get("state") == "member" and a.get("doc") and any(fees(a)) for a in load()["items"]):
         with edit() as items:
             for a in items:
-                if a.get("state") == "member" and a.get("doc"):
+                if isinstance(a, dict) and a.get("state") == "member" and a.get("doc"):
                     for slot, day in zip(("fee", "bond"), fees(a), strict=True):
                         if day:
                             ink(a, slot, _day(a, day))
@@ -450,7 +450,7 @@ def sign_line(club: Club, aid: str, mid: str, n: int, now: float | None = None) 
             raise ValueError("That line can't be signed: it may be signed already.")
         if a.get("member") == mid:
             raise ValueError("Someone else signs your own application.")
-        ink(a, f"line-{n}", club.name(mid), font=prefs.settings(mid)["signature"], who=_printed(club, mid))
+        ink(a, f"line-{n}", club.name(mid), font=prefs.settings(mid)["signature"], who=_printed(club, mid), by=mid, at=int(now))  # by, at: who signed and when, in the record
         lines = a["doc"]["club_lines"]
         if n + 1 < len(lines) and lines[n + 1].strip().lower() == "date":
             ink(a, f"line-{n + 1}", _day(a, dt.date.fromtimestamp(now).isoformat()))
@@ -676,6 +676,9 @@ def _member_done(club: Club, a: dict, now: float) -> bool:
     if m["keep_member"] == "signed":
         return (a.get("signed") or {}).get("at", a["updated"]) + kept_for(m, "member") < now
     if not club.members:  # a roster that didn't load isn't everyone leaving
+        return False
+    from . import prefs
+    if a["member"] in prefs.held():  # a big night, waiting for an admin: no clock starts for them here either
         return False
     who = club.members.get(a["member"])
     if who and who.status.lower() not in ("inactive", "silent key"):
