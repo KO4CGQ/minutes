@@ -31,8 +31,11 @@ table.grid th:first-child { text-align: left; }
 .lines { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); column-gap: 20pt; row-gap: 8pt; }
 .line span { display: block; border-bottom: 0.5pt solid #333; min-height: 20pt; padding: 0 3pt; line-height: 26pt; }  /* room to write or sign */
 .line b { display: block; font-size: 8pt; font-weight: 600; color: #333; padding-top: 1pt; }
+{% if preview %}/* Site → Membership's previews: on every page (fixed repeats), behind the text */
+.watermark { position: fixed; top: 42%; left: -0.5in; right: -0.5in; transform: rotate(-35deg); text-align: center; font: bold 44pt/1.1 sans-serif; color: rgba(200, 30, 30, .13); letter-spacing: .06em; z-index: -1; }{% endif %}
 </style></head>
 <body>
+{% if preview %}<div class="watermark" aria-hidden="true">PREVIEW<br>NOT A REAL APPLICATION</div>{% endif %}
 {% include "_pdf_credit.html" %}
 <header><img src="{{ logo }}" alt="">
 <div><div class="club">{{ doc.club }}</div><h1>Membership application</h1>
