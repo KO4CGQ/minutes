@@ -116,6 +116,7 @@ def has_details(club: Club, mid: str) -> bool:
     return p.exists() and any(_entry_member(x) == mid for x in p.read_text().splitlines())
 
 
+@roster_locked
 def forget_member(club: Club, mid: str) -> bool:
     """A leaver's personal details gone (the daily job, 90 days after they left): their lines out of the change log, their
     photo and calendar feed, and their roster row's email, phone, address, birthday and sharing blanked. Each step can be run

@@ -282,6 +282,8 @@ def change(evs: list[dict], eid: str, d: str | None, cal: str, v: dict, scope: s
         return
     first = _dt(e["start"]).date().isoformat()
     if scope == "this":  # one date keeps the series' calendar and time zone
+        if e["changes"].get(d, {}).get("cancelled") or e["changes"].get(d, {}).get("moved"):
+            raise ValueError("That meeting night is cancelled or moved: use Restore first, then change it.")
         if cal != e["cal"]:
             raise ValueError("To move one date to another calendar, choose This and following dates or Every date.")
         if "T" in v["start"] and v.get("tz") != e.get("tz"):
@@ -297,6 +299,9 @@ def change(evs: list[dict], eid: str, d: str | None, cal: str, v: dict, scope: s
     was = _dt(occurrence(e, dt.date.fromisoformat(d))["start"])
     delta = _dt(v["start"]) - was
     redated = _dt(v["start"]).date() != was.date()  # only a new time keeps one-date changes and deleted dates
+    if redated and any(x.get("cancelled") or x.get("moved") for k, x in e["changes"].items()
+                       if k >= max(d if scope == "following" else "", dt.date.today().isoformat())):
+        raise ValueError("Some meeting nights ahead are cancelled or moved, and a new day would drop them: use Restore on each first.")
     timed = "T" in v["start"]
     new_start = _dt(e["start"]) + delta if scope == "all" or d == first else _dt(v["start"])
     new_start = new_start if timed else dt.datetime.combine(new_start.date(), dt.time())

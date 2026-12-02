@@ -929,10 +929,11 @@ def test_site_membership_adds_a_question_and_the_application_form_opens(tmp_path
         # the page's sections fold (Jim, 2026-11-29: it was very long); only the first starts open
         folds = page.eval_on_selector_all("form.sitemembership > details.sitesec", "ds => ds.map(d => d.open)")
         assert len(folds) > 5 and folds[0] and not any(folds[1:]), folds
-        # a wrong box in a folded section: Save opens the section to show it (nothing is sent)
+        # a wrong box in a folded section isn't `required` (the browser would block Save with nothing shown): the server says what's wrong
         page.eval_on_selector("#m-invite", "t => { t.value = ''; }")  # emptied while folded away
         page.click("main form.sitemembership button.btn >> text=Save")
-        assert page.locator("#m-invite").is_visible() and page.url.endswith("/admin/site/membership")
+        page.wait_for_selector("p.msg.err")
+        assert "needs {link}" in page.inner_text("p.msg.err")
         page.goto("http://testserver/admin/site/membership")
         # PDF lines: + Add a line keeps the card in its column, its box as wide as the card (1280px: two columns)
         page.click("summary:has-text(\"The PDF's lines\")")

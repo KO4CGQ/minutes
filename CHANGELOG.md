@@ -7,7 +7,7 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 ## Unreleased
 
 ### Added
-- **Guests apply to join:** a regular guest can be sent a private link to the club's membership application, or hand in a paper one. The club writes its own questions, statement and emails, which can include the dues and fees. The sponsor confirms in the app, the candidate is listed in the minutes, the vote is recorded at the meeting, and the new member's details come from the application. Each application has a PDF, kept as the club was when it was signed.
+- **Guests apply to join:** a regular guest can be sent a private link to the club's membership application, or hand in a paper one. The club writes its own questions, statement and emails, which can include the dues and fees. The sponsor confirms in the app, the candidate is listed in the minutes, the vote is recorded at the meeting, and the new member's details come from the application. Each application has a PDF, kept as the club was when it was signed. Applications are handled by the Secretary role from the update (Site → Roles can give them to another office, or take them away).
 - **Meetings on any schedule, cancelled or moved with a click:** every other week, the first Tuesday of the month, twice a week. When a meeting is cancelled or moved, members get an email (unless they've turned it off) and the chow night follows.
 - **Clubs that aren't amateur radio clubs:** callsigns and license classes can be left out everywhere, and emails end "Thanks," instead of "73,". Members no longer need a callsign to join the roster.
 - **Dues by the week, the month or the year**, with "behind" counted in that period. Meetings, cancellations and schedule changes never change what anyone owes.

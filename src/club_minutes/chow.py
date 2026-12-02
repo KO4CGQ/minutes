@@ -469,11 +469,14 @@ def _tell(club: Club, members: list[str | None], subject: str, text: str, url: s
 
 # ---------------- when the calendar cancels or moves a meeting (meetings.py) ----------------
 
-def _on_cancelled(club: Club, date: dt.date, reason: str, by: str, url: str, chow: bool, **_) -> None:
+def _on_cancelled(club: Club, date: dt.date, reason: str, by: str, url: str, chow: bool, was: dt.datetime | None = None, **_) -> None:
     """The night has no chow; whoever had it is told and is first in line for the next night (Fill, then, gives it)."""
     d = date.isoformat()
     with lock:
         s = load()
+        w = was.date().isoformat() if was else d
+        if (s["nights"].get(d) or {}).get("status") != "scheduled" and (s["nights"].get(w) or {}).get("status") == "scheduled":
+            s["nights"][d] = s["nights"].pop(w)  # the night went with the move (_carry): bring it back, then cancel as usual
         x = s["nights"].get(d) or {}
         if not (club.has("chow") and chow and x.get("status") == "scheduled"):
             return

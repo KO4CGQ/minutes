@@ -202,8 +202,8 @@ class Api:
 
     def send(self, method: str, url: str, **kwargs) -> httpx.Response:
         """An outgoing request (httpx.request), only to https and a host named in SHARES; 10 seconds at most, redirects
-        not followed. Each call is logged in plugin-calls.jsonl (time, plugin, method, host, path, status; never the
-        query, a body or all but the first part of the path: chat webhook addresses hold a secret). Raises PermissionError
+        not followed. Each call is logged in plugin-calls.jsonl (time, plugin, method, host, status; never the
+        path, the query or a body: chat and bot addresses hold a secret). Raises PermissionError
         for any other host or a plain http address, and while an admin is viewing the app as a member."""
         self._acts()
         u = urlsplit(url)
@@ -219,7 +219,7 @@ class Api:
                 _log_locked,  # the daily trim holds this lock: no line lost while it rewrites
             )
             line = json.dumps({"at": int(time.time()), "plugin": self._p.name, "method": method.upper(),
-                               "host": u.hostname.lower(), "path": "/" + u.path.split("/")[1], "status": status}) + "\n"
+                               "host": u.hostname.lower(), "status": status}) + "\n"
             with _log_locked():
                 fd = os.open(clubmod.DATA / CALLS_LOG, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)  # 0600 from the start
                 with os.fdopen(fd, "a") as f:

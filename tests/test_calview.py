@@ -663,3 +663,42 @@ def test_a_repeating_club_events_entry_can_be_ticked_as_a_club_meeting(tmp_path,
     meet, sale = events.load()
     assert meet["meeting"] is True and meet["chow"] is False and not sale.get("meeting") and "chow" not in sale
     assert "Chow at this meeting" in t.get(f"/calendar/edit?id={meet['id']}&d=2026-11-17").text
+
+
+def test_only_a_meeting_leader_changes_a_meeting_series_and_deleting_a_night_cancels_it(tmp_path, monkeypatch):
+    from urllib.parse import unquote
+
+    from club_minutes import meetings
+    t, c, _ = signed_in(tmp_path, monkeypatch, "n0bbbb")
+    c.members["n0bbbb"].calendar_editor = True  # edits events, doesn't lead
+    with events.locked():
+        evs, meet = net(title="W0TEST meeting", date="2026-11-12", time="19:30")
+        meet["meeting"] = True
+        events.save(evs)
+    before = events.load()
+    day = {"id": meet["id"], "d": "2026-11-19"}
+    mail = []
+    monkeypatch.setattr(meetings, "_notify", lambda club, d, subject, line, reason, url: mail.append(subject))
+    r = t.post("/calendar/delete", data={**day, "scope": "this"}, follow_redirects=False)
+    assert "by a meeting leader" in unquote(r.headers["location"]) and events.load() == before
+    one = {"cal": "events", "title": "W0TEST meeting", "date": "2026-11-19", "time": "20:00", "repeat": "weekly", "scope": "this", **day}
+    assert "by a meeting leader" in t.post("/calendar/save", data=one).text and events.load() == before
+    make = {"cal": "events", "title": "Fox hunt", "date": "2026-11-21", "repeat": "weekly", "meeting": "1"}
+    assert "by a meeting leader" in t.post("/calendar/save", data=make).text and events.load() == before
+    c.members["n0bbbb"].minutes_editor = True  # now a leader
+    r = t.post("/calendar/delete", data={**day, "scope": "this"}, follow_redirects=False)
+    got = events.load()[0]
+    assert r.headers["location"] == "/calendar?start=2026-11-19" and got["changes"] == {"2026-11-19": {"cancelled": True, "reason": ""}}
+    assert got["skip"] == [] and len(mail) == 1 and "No meeting on" in mail[0]
+
+
+def test_a_cancelled_night_is_not_overwritten_by_editing_it_or_dropped_by_a_new_day():
+    evs, meet = net(date="2099-01-01", time="19:30")  # Thursdays
+    meet["changes"] = {"2099-01-08": {"cancelled": True, "reason": ""}}
+    with pytest.raises(ValueError, match="Restore first"):
+        events.change(evs, meet["id"], "2099-01-08", "events", form(date="2099-01-08", time="20:00", repeat="weekly"), "this")
+    with pytest.raises(ValueError, match="cancelled or moved"):  # every date, on a new weekday
+        events.change(evs, meet["id"], "2099-01-15", "events", form(date="2099-01-16", time="19:30", repeat="weekly"), "all")
+    assert meet["changes"] == {"2099-01-08": {"cancelled": True, "reason": ""}}
+    events.change(evs, meet["id"], "2099-01-15", "events", form(date="2099-01-15", time="20:00", repeat="weekly"), "all")  # a new time: kept
+    assert meet["changes"] and meet["start"] == "2099-01-01T20:00"
