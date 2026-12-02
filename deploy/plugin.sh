@@ -8,10 +8,12 @@
 #   plugin.sh install [newest]     (update.sh) put every plugin back after the app's install: at its release, or newest
 # The list is root's (/etc/club-minutes/plugins: NAME DIST URL TAG), outside the app's files, so the app's user can't
 # change what gets installed. A plugin does nothing until an admin ticks it on Site → Features.
+# Each plugin goes in a folder of its own, /opt/club-minutes-plugins/NAME, outside the app's environment (install_wheel).
 main() {
   set -Eeuo pipefail
   trap 'echo "Stopped: \"$BASH_COMMAND\" failed (exit $?)." >&2' ERR
-  local APP=/opt/club-minutes ETC=/etc/club-minutes
+  umask 022  # what's installed: readable by the app's user, writable only by root
+  local APP=/opt/club-minutes ETC=/etc/club-minutes PLUGINS=/opt/club-minutes-plugins
   local LIST=$ETC/plugins KEYS=$ETC/plugin-keys
   # each plugin's built wheel, NAME/TAG/*.whl, root's alone: an update or a rollback doesn't need the plugin's repository
   local KEPT=/var/lib/club-minutes-plugins
@@ -39,7 +41,7 @@ main() {
     local repo=${2#git+}; repo=${repo%%#*}
     timeout 120 git ls-remote --tags --refs "$repo" | sed -n 's|.*refs/tags/\(v[0-9]*\.[0-9]*\.[0-9]*\)$|\1|p' | sort -V | tail -1
   }
-  put() {  # $1 NAME, $2 URL, $3 TAG: install that release into the app's environment, from the wheel kept when it was
+  put() {  # $1 NAME, $2 URL, $3 TAG: install that release in the plugin's folder, from the wheel kept when it was
     # built, else (none, or it won't install: damaged, or built for another Python) by building it. Nothing from the plugin's repo
     # runs as root: root only clones it (git runs no plugin code; root keeps the deploy key), the app's own user builds
     # the wheel (the build backend runs as that user, which can write only the throwaway folder), and root installs that
@@ -50,17 +52,18 @@ main() {
     case "/${sub:-.}/" in */../*|//*) echo "URL: subdirectory must be a folder inside the repository" >&2; return 1 ;; esac
     local pins w; pins=$(mktemp) && w=$(mktemp -d) || return 1
     chmod 755 "$w"; mkdir "$w/wheel" "$w/work"  # work: the unprivileged user's; wheel: root's, where the built file is copied
-    local rc=0; kept_or_built "$repo" "$sub" "$3" "$pins" "$w" "$KEPT/$1/$3" || rc=$?
+    local rc=0; kept_or_built "$repo" "$sub" "$3" "$pins" "$w" "$KEPT/$1/$3" "$PLUGINS/$1" || rc=$?
     rm -rf "$pins" "$w"; return "$rc"
   }
-  kept_or_built() {  # $1 repo, $2 subdirectory, $3 TAG, $4 pins file, $5 throwaway folder (put removes it), $6 the kept wheel's folder
+  kept_or_built() {  # $1 repo, $2 subdirectory, $3 TAG, $4 pins file, $5 throwaway folder (put removes it), $6 the kept
+    # wheel's folder, $7 the plugin's folder
     # never moving the app's own packages from the versions it was tested with (its uv.lock)
     # and the app itself pinned too, so a plugin that depends on club-minutes can't pull another copy from PyPI
     { (cd "$APP" && uv export -q --frozen --no-dev --no-hashes --no-emit-project -o "$4") &&
       "$APP/.venv/bin/python" -c 'from importlib.metadata import version; print("club-minutes==" + version("club-minutes"))' >>"$4"; } || return 1
     local kept=("$6"/*.whl)
     if [ "${#kept[@]}" = 1 ] && [ -f "${kept[0]}" ] && [ ! -L "${kept[0]}" ]; then
-      install_wheel "${kept[0]}" "$4" && return 0
+      install_wheel "${kept[0]}" "$4" "$7" && return 0
       echo "The kept copy of $3 didn't install; building it from its repository." >&2
     fi
     retry fresh_clone "$1" "$3" "$5/work/src" || return 1
@@ -75,7 +78,7 @@ main() {
     timeout 60 cp -P -- "${whl[0]}" "$5/wheel/" || return 1  # -P: never follows a link the build left; timeout: nor waits on a pipe
     whl=("$5"/wheel/*.whl)
     [ ! -L "${whl[0]}" ] || { echo "The build's wheel became a link: refused." >&2; return 1; }  # swapped between the check and the copy
-    install_wheel "${whl[0]}" "$4" || return 1
+    install_wheel "${whl[0]}" "$4" "$7" || return 1
     keep "${whl[0]}" "$6" || echo "Couldn't keep a copy of $3 in $KEPT: the next update needs its repository." >&2
   }
   keep() {  # $1 wheel, $2 its folder: whole or not at all
@@ -83,30 +86,43 @@ main() {
   }
   prune() {  # the kept wheels of releases the list no longer has: before an update, so the release it leaves stays until the next
     local d
+    for d in "$PLUGINS"/*; do  # and the folder of a plugin that isn't on the list (the app would load it)
+      [ -d "$d" ] && ! awk -v n="${d##*/}" '$1 == n {f = 1} END {exit !f}' "$LIST" && rm -rf "$d"
+    done
     for d in "$KEPT"/*; do
       [ -d "$d" ] || continue
       find "$d" -mindepth 1 -maxdepth 1 ! -name "$(awk -v n="${d##*/}" '$1 == n {print $4}' "$LIST")" -exec rm -rf {} +
       rmdir --ignore-fail-on-non-empty "$d"
     done
   }
-  install_wheel() {  # $1 wheel, $2 pins file
-    # Root runs the app's Python later (this script, update.sh's health check), and Python runs any .pth or
-    # sitecustomize in its site-packages at start: refuse a wheel that brings one, or scripts/data that land outside
-    # site-packages (.data/, e.g. over .venv/bin/python). Read as a zip by the system's Python, no site: no plugin code runs.
-    /usr/bin/python3 -I -S - "$1" <<'PY' || { echo "The plugin's package holds files that would run outside the app (.pth, sitecustomize, .data): refused." >&2; return 1; }
-import sys, zipfile
-names = zipfile.ZipFile(sys.argv[1]).namelist()
-bad = [n for n in names if n.endswith(".pth") or n.rsplit("/", 1)[-1] in ("sitecustomize.py", "usercustomize.py")
-       or n.split("/", 1)[0].endswith(".data")]
-sys.exit(1 if bad else 0)
-PY
-    retry timeout 600 uv pip install -q --no-build --python "$APP/.venv/bin/python" -c "$2" "$1" ||  # $1: a .whl
-      { echo "Install failed. Dependencies must come as wheels: a package that ships only source isn't built as root." >&2; return 1; }
+  install_wheel() {  # $1 wheel, $2 pins file, $3 the plugin's folder
+    # Not in the app's environment: root's uv and Python (every update's uv sync, this script) start that environment's
+    # Python, which runs any .pth in it, so a package a plugin brings would run as root. In a folder of its own instead,
+    # which the app adds to its path itself (plugins.py, PLUGIN_DIR), where Python runs no .pth or sitecustomize. First a
+    # dry run against the app's environment: a plugin needing other versions of the app's own packages is refused. Then
+    # only what it adds goes in its folder (the app's packages left out). Wheels only (--no-build): nothing built as root.
+    local drop; drop=$(mktemp) || return 1
+    # a package the app has only on some systems (a marker) stays: dropped, a plugin needing it would get it nowhere
+    sed -n "/;/! s/^\([A-Za-z0-9][A-Za-z0-9._-]*\)[ =].*/\1 ; sys_platform == 'never'/p" "$2" >"$drop"
+    install -d -m 755 "$PLUGINS" && rm -rf "$3.new" || return 1
+    if retry timeout 600 uv pip install -q --dry-run --no-build --python "$APP/.venv/bin/python" -c "$2" "$1" &&  # $1: a .whl
+      retry timeout 600 uv pip install -q --no-build --python "$APP/.venv/bin/python" --target "$3.new" -c "$2" --overrides "$drop" "$1"; then  # .whl
+      rm -f "$drop" "$3.new/.lock"; rm -rf "$3.old"  # .lock: uv's, left writable by anyone
+      chmod -R go-w "$3.new" || return 1
+      { [ ! -e "$3" ] || mv "$3" "$3.old"; } && mv "$3.new" "$3" && rm -rf "$3.old"
+    else
+      rm -rf "$drop" "$3.new"
+      echo "Install failed. Dependencies must come as wheels (a package that ships only source isn't built as root), at versions that fit the app's own." >&2; return 1
+    fi
   }
-  dist_of() {  # $1 NAME: the installed package whose entry point is NAME
-    "$APP/.venv/bin/python" -c 'import sys
-from importlib.metadata import entry_points
-print(next((e.dist.name for e in entry_points(group="club_minutes.plugins") if e.name == sys.argv[1]), ""))' "$1"
+  dist_of() {  # $1 NAME: the package in its folder whose entry point is NAME, read as text (none of its code runs)
+    local f d
+    for f in "$PLUGINS/$1"/*.dist-info/entry_points.txt; do
+      [ -f "$f" ] || continue
+      awk -v n="$1" '/^\[/ {s = ($0 == "[club_minutes.plugins]")} s && $0 ~ "^" n " *=" {ok = 1} END {exit !ok}' "$f" || continue
+      d=${f%/*}; d=${d##*/}; d=${d%%-*}
+      [[ "$d" =~ ^[A-Za-z0-9._]+$ ]] && echo "$d"; return 0  # it goes in root's list: one plain word
+    done
   }
   local cmd=${1:-}
   case "$cmd" in
@@ -122,23 +138,23 @@ print(next((e.dist.name for e in entry_points(group="club_minutes.plugins") if e
       trap "rm -f $KEYS/$name" EXIT  # a failed add leaves nothing behind
       local tag; tag=$(newest "$name" "$url")
       [ -n "$tag" ] || { echo "No release (vX.Y.Z tag) found in $url" >&2; exit 1; }
-      rm -rf "${KEPT:?}/$name"  # never a wheel kept from another add: that one's URL may have been another
+      rm -rf "${KEPT:?}/$name" "${PLUGINS:?}/$name"  # never a wheel kept from another add: that one's URL may have been another
       # shellcheck disable=SC2064
-      trap "rm -f $KEYS/$name; rm -rf $KEPT/$name" EXIT
+      trap "rm -f $KEYS/$name; rm -rf $KEPT/$name $PLUGINS/$name" EXIT
       put "$name" "$url" "$tag"
       local dist; dist=$(dist_of "$name")
-      [ -n "$dist" ] || { echo "Installed, but no plugin named $name is in it: check NAME (uv pip uninstall what it installed)" >&2; exit 1; }
+      [ -n "$dist" ] || { echo "Installed, but no plugin named $name is in it (nothing was kept): check NAME" >&2; exit 1; }
       trap - EXIT
       echo "$name $dist $url $tag" >>"$LIST"
       chmod 600 "$LIST"
       systemctl restart club-minutes
       echo "Installed $name $tag. Turn it on at Admin → Site → Features." ;;
     remove)
-      local name=${2:-} line
+      local name=${2:-}
       lock
       [[ "$name" =~ ^[a-z0-9]+$ ]] || { echo "NAME: lowercase letters and digits, the plugin's own name" >&2; exit 2; }  # a path below
-      line=$(grep "^$name " "$LIST" 2>/dev/null) || { echo "$name isn't installed by this command" >&2; exit 1; }
-      uv pip uninstall -q --python "$APP/.venv/bin/python" "$(cut -d' ' -f2 <<<"$line")"
+      grep -q "^$name " "$LIST" 2>/dev/null || { echo "$name isn't installed by this command" >&2; exit 1; }
+      rm -rf "${PLUGINS:?}/$name"
       grep -v "^$name " "$LIST" >"$LIST.new" || true
       mv "$LIST.new" "$LIST"; chmod 600 "$LIST"
       rm -f "$KEYS/$name"
@@ -160,7 +176,7 @@ print(next((e.dist.name for e in entry_points(group="club_minutes.plugins") if e
         # one plugin that won't install never stops the app's update, or a rollback: it stays out, and says so
         if put "$name" "$url" "$new"; then [ "$new" = "$tag" ] || echo "Plugin $name: $tag → $new"
         elif [ "$new" != "$tag" ] && put "$name" "$url" "$tag"; then echo "Plugin $name: $new didn't install; kept $tag" >&2; new=$tag
-        else echo "Plugin $name: couldn't be installed, so it isn't running (plugin.sh install puts it back)" >&2; new=$tag; fi
+        else rm -rf "${PLUGINS:?}/$name"; echo "Plugin $name: couldn't be installed, so it isn't running (plugin.sh install puts it back)" >&2; new=$tag; fi
         out+="$name $dist $url $new"$'\n'
       done 3<"$LIST"
       printf %s "$out" >"$LIST.new"; chmod 600 "$LIST.new"; mv "$LIST.new" "$LIST" ;;

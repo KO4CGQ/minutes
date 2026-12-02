@@ -373,6 +373,22 @@ def test_a_plugin_cant_act_while_an_admin_views_as_a_member(env, monkeypatch):
         plugins.VIEWING_AS.reset(token)
 
 
+def test_plugin_folders_go_on_the_path_last_and_python_runs_no_pth_there(tmp_path, monkeypatch):
+    """deploy/plugin.sh installs each plugin in PLUGIN_DIR/NAME, outside the app's environment."""
+    marker, d = tmp_path / "ran", tmp_path / "plugins" / "zzfolder"
+    (d / "zzfolder-1.dist-info").mkdir(parents=True)
+    (d / "zzfolder-1.dist-info" / "METADATA").write_text("Metadata-Version: 2.1\nName: zzfolder\nVersion: 1\n")
+    (d / "zzfolder-1.dist-info" / "entry_points.txt").write_text(f"[{plugins.GROUP}]\nzzfolder = plug_zzfolder\n")
+    (d / "x.pth").write_text(f"import os; open({str(marker)!r}, 'w')\n")
+    (tmp_path / "plugins" / "zzfolder.new").mkdir()  # one plugin.sh is still filling: never on the path
+    monkeypatch.setattr(plugins, "PLUGIN_DIR", tmp_path / "plugins")
+    monkeypatch.setattr(sys, "path", list(sys.path))
+    assert "zzfolder" in [e.name for e in plugins._entry_points()]
+    assert sys.path[-1] == str(d) and str(d) + ".new" not in sys.path and not marker.exists()
+    plugins._entry_points()
+    assert sys.path.count(str(d)) == 1
+
+
 def test_video_guest_names_are_capped_and_stripped_of_control_and_bidi_characters():
     assert plugins._guest_name("Pat\u202e Guest\x07\u200b") == "Pat Guest"
     assert len(plugins._guest_name("x" * 500)) == 100
