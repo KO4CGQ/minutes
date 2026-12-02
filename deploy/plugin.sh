@@ -13,6 +13,8 @@ main() {
   trap 'echo "Stopped: \"$BASH_COMMAND\" failed (exit $?)." >&2' ERR
   local APP=/opt/club-minutes ETC=/etc/club-minutes
   local LIST=$ETC/plugins KEYS=$ETC/plugin-keys
+  # each plugin's built wheel, NAME/TAG/*.whl, root's alone: an update or a rollback doesn't need the plugin's repository
+  local KEPT=/var/lib/club-minutes-plugins
   export UV_CACHE_DIR=/var/cache/club-minutes-uv UV_PYTHON_INSTALL_DIR="$APP/.uv-python"  # root's, as update.sh's
   lock() {  # one updater at a time, with update.sh (it holds the lock itself while it runs plugin.sh install)
     [ -z "${CLUB_MINUTES_UPDATE_LOCKED:-}" ] || return 0
@@ -37,25 +39,31 @@ main() {
     local repo=${2#git+}; repo=${repo%%#*}
     timeout 120 git ls-remote --tags --refs "$repo" | sed -n 's|.*refs/tags/\(v[0-9]*\.[0-9]*\.[0-9]*\)$|\1|p' | sort -V | tail -1
   }
-  put() {  # $1 NAME, $2 URL, $3 TAG: install that release into the app's environment. Nothing from the plugin's repo
+  put() {  # $1 NAME, $2 URL, $3 TAG: install that release into the app's environment, from the wheel kept when it was
+    # built, else (none, or it won't install: damaged, or built for another Python) by building it. Nothing from the plugin's repo
     # runs as root: root only clones it (git runs no plugin code; root keeps the deploy key), the app's own user builds
     # the wheel (the build backend runs as that user, which can write only the throwaway folder), and root installs that
     # wheel alone with building off (--no-build), so a dependency that ships only source fails the install, not built as root.
     git_env "$1"
     local repo=${2%%#*} sub=""; repo=${repo#git+}
     if [[ "$2" == *#subdirectory=* ]]; then sub=${2##*#subdirectory=}; sub=${sub%%&*}; fi
-    case "/$sub/" in */../*|//*) echo "URL: subdirectory must be a folder inside the repository" >&2; return 1 ;; esac
+    case "/${sub:-.}/" in */../*|//*) echo "URL: subdirectory must be a folder inside the repository" >&2; return 1 ;; esac
     local pins w; pins=$(mktemp) && w=$(mktemp -d) || return 1
     chmod 755 "$w"; mkdir "$w/wheel" "$w/work"  # work: the unprivileged user's; wheel: root's, where the built file is copied
-    local rc=0; build_install "$repo" "$sub" "$3" "$pins" "$w" || rc=$?
+    local rc=0; kept_or_built "$repo" "$sub" "$3" "$pins" "$w" "$KEPT/$1/$3" || rc=$?
     rm -rf "$pins" "$w"; return "$rc"
   }
-  build_install() {  # $1 repo, $2 subdirectory, $3 TAG, $4 pins file, $5 throwaway folder (put removes it)
+  kept_or_built() {  # $1 repo, $2 subdirectory, $3 TAG, $4 pins file, $5 throwaway folder (put removes it), $6 the kept wheel's folder
     # never moving the app's own packages from the versions it was tested with (its uv.lock)
     # and the app itself pinned too, so a plugin that depends on club-minutes can't pull another copy from PyPI
     { (cd "$APP" && uv export -q --frozen --no-dev --no-hashes --no-emit-project -o "$4") &&
       "$APP/.venv/bin/python" -c 'from importlib.metadata import version; print("club-minutes==" + version("club-minutes"))' >>"$4"; } || return 1
-    retry fresh_clone "$repo" "$3" "$5/work/src" || return 1
+    local kept=("$6"/*.whl)
+    if [ "${#kept[@]}" = 1 ] && [ -f "${kept[0]}" ] && [ ! -L "${kept[0]}" ]; then
+      install_wheel "${kept[0]}" "$4" && return 0
+      echo "The kept copy of $3 didn't install; building it from its repository." >&2
+    fi
+    retry fresh_clone "$1" "$3" "$5/work/src" || return 1
     chown -R minutes:minutes "$5/work" || return 1
     # as the app's own user (it exists, runs the app's Python, reaches the network): no groups, no new privileges, none
     # of root's environment; its home and uv cache are in the throwaway folder
@@ -65,17 +73,34 @@ main() {
     local whl=("$5"/work/out/*.whl)  # written by the unprivileged build: exactly one, copied out of its reach before root reads it
     { [ "${#whl[@]}" = 1 ] && [ -f "${whl[0]}" ] && [ ! -L "${whl[0]}" ]; } || { echo "The build made no single wheel" >&2; return 1; }
     timeout 60 cp -P -- "${whl[0]}" "$5/wheel/" || return 1  # -P: never follows a link the build left; timeout: nor waits on a pipe
+    whl=("$5"/wheel/*.whl)
+    [ ! -L "${whl[0]}" ] || { echo "The build's wheel became a link: refused." >&2; return 1; }  # swapped between the check and the copy
+    install_wheel "${whl[0]}" "$4" || return 1
+    keep "${whl[0]}" "$6" || echo "Couldn't keep a copy of $3 in $KEPT: the next update needs its repository." >&2
+  }
+  keep() {  # $1 wheel, $2 its folder: whole or not at all
+    install -d -m 700 "$KEPT" && rm -rf "$2.new" && mkdir -p "$2.new" && cp -- "$1" "$2.new/" && rm -rf "$2" && mv "$2.new" "$2"
+  }
+  prune() {  # the kept wheels of releases the list no longer has: before an update, so the release it leaves stays until the next
+    local d
+    for d in "$KEPT"/*; do
+      [ -d "$d" ] || continue
+      find "$d" -mindepth 1 -maxdepth 1 ! -name "$(awk -v n="${d##*/}" '$1 == n {print $4}' "$LIST")" -exec rm -rf {} +
+      rmdir --ignore-fail-on-non-empty "$d"
+    done
+  }
+  install_wheel() {  # $1 wheel, $2 pins file
     # Root runs the app's Python later (this script, update.sh's health check), and Python runs any .pth or
     # sitecustomize in its site-packages at start: refuse a wheel that brings one, or scripts/data that land outside
     # site-packages (.data/, e.g. over .venv/bin/python). Read as a zip by the system's Python, no site: no plugin code runs.
-    /usr/bin/python3 -I -S - "$5"/wheel/*.whl <<'PY' || { echo "The plugin's package holds files that would run outside the app (.pth, sitecustomize, .data): refused." >&2; return 1; }
+    /usr/bin/python3 -I -S - "$1" <<'PY' || { echo "The plugin's package holds files that would run outside the app (.pth, sitecustomize, .data): refused." >&2; return 1; }
 import sys, zipfile
 names = zipfile.ZipFile(sys.argv[1]).namelist()
 bad = [n for n in names if n.endswith(".pth") or n.rsplit("/", 1)[-1] in ("sitecustomize.py", "usercustomize.py")
        or n.split("/", 1)[0].endswith(".data")]
 sys.exit(1 if bad else 0)
 PY
-    retry timeout 600 uv pip install -q --no-build --python "$APP/.venv/bin/python" -c "$4" "$5"/wheel/*.whl ||
+    retry timeout 600 uv pip install -q --no-build --python "$APP/.venv/bin/python" -c "$2" "$1" ||  # $1: a .whl
       { echo "Install failed. Dependencies must come as wheels: a package that ships only source isn't built as root." >&2; return 1; }
   }
   dist_of() {  # $1 NAME: the installed package whose entry point is NAME
@@ -97,6 +122,9 @@ print(next((e.dist.name for e in entry_points(group="club_minutes.plugins") if e
       trap "rm -f $KEYS/$name" EXIT  # a failed add leaves nothing behind
       local tag; tag=$(newest "$name" "$url")
       [ -n "$tag" ] || { echo "No release (vX.Y.Z tag) found in $url" >&2; exit 1; }
+      rm -rf "${KEPT:?}/$name"  # never a wheel kept from another add: that one's URL may have been another
+      # shellcheck disable=SC2064
+      trap "rm -f $KEYS/$name; rm -rf $KEPT/$name" EXIT
       put "$name" "$url" "$tag"
       local dist; dist=$(dist_of "$name")
       [ -n "$dist" ] || { echo "Installed, but no plugin named $name is in it: check NAME (uv pip uninstall what it installed)" >&2; exit 1; }
@@ -108,17 +136,20 @@ print(next((e.dist.name for e in entry_points(group="club_minutes.plugins") if e
     remove)
       local name=${2:-} line
       lock
+      [[ "$name" =~ ^[a-z0-9]+$ ]] || { echo "NAME: lowercase letters and digits, the plugin's own name" >&2; exit 2; }  # a path below
       line=$(grep "^$name " "$LIST" 2>/dev/null) || { echo "$name isn't installed by this command" >&2; exit 1; }
       uv pip uninstall -q --python "$APP/.venv/bin/python" "$(cut -d' ' -f2 <<<"$line")"
       grep -v "^$name " "$LIST" >"$LIST.new" || true
       mv "$LIST.new" "$LIST"; chmod 600 "$LIST"
       rm -f "$KEYS/$name"
+      rm -rf "${KEPT:?}/$name"
       systemctl restart club-minutes
       echo "Removed $name. Its data stays in the data folder (plugins/$name.json)." ;;
     list) [ -s "$LIST" ] && awk '{print $1, $4, $3}' "$LIST" || echo "No plugins installed by this command." ;;
     install)
       lock
       [ -s "$LIST" ] || return 0
+      prune || true  # old copies left behind never stop an update
       local name dist url tag new out=""
       while read -r name dist url tag <&3; do  # fd 3: ssh and uv may read stdin
         new=$tag

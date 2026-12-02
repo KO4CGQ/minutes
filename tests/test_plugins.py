@@ -189,7 +189,9 @@ def test_update_check_turns_off_a_plugin_that_wont_load_or_holds_the_update_if_c
     assert plugins.check() == 0 and "Plugin wrong has no release for this version yet" in capsys.readouterr().out
     assert club.site_settings["plugins"] == {"hello": True, "wrong": False}  # turned off; hello untouched
     club.save_site_settings({("plugins", "wrong"): True, ("plugin_hold", "wrong"): True})
-    assert plugins.check() == 1 and "wait for it" in capsys.readouterr().out
+    assert plugins.check() == 1
+    out = capsys.readouterr().out
+    assert "wait for it" in out and "To update without wrong, untick" in out
     assert club.site_settings["plugins"]["wrong"] is True  # held: nothing changed
     assert 'name="plugin_hold_wrong" value="1" checked' in client(a, "n0admn", admin=True).get("/admin/site/features").text
 
