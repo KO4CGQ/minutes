@@ -245,6 +245,23 @@ def test_step_8_rerun_after_a_crash_keeps_what_the_plugin_file_has(tmp_path, mon
     assert plugin["domain"] == "meet.example.org"
 
 
+def test_step_8_keeps_the_rosters_editor_ticks_as_roles(tmp_path, monkeypatch):
+    """A 1.2 folder has no roles.json: the roster's ticks are the roles. Step 8 writes roles.json, so it must carry them."""
+    cfg = tmp_path / "club.yaml"
+    cfg.write_text("jitsi: {domain: meet.example.org}\n")
+    monkeypatch.setenv("CLUB_MINUTES_CONFIG", str(cfg))
+    data = tmp_path / "data"
+    data.mkdir()
+    grid = [["callsign", "full_name", "minutes_editor", "calendar_editor"],
+            ["N0AAAA", "Jane Doe", "TRUE", ""], ["N0BBBB", "John Doe", "", "TRUE"]]
+    (data / "roster-sheet.json").write_text(json.dumps({"Member Roster": grid}))
+    upgrade._v8(data)
+    roles = json.loads((data / "roles.json").read_text())
+    assert roles["minutes_editor"] == ["n0aaaa"] and roles["calendar_editor"] == ["n0bbbb"] and "table" in roles
+    upgrade._v8(data)
+    assert json.loads((data / "roles.json").read_text()) == roles
+
+
 def test_step_7_keeps_the_events_files_other_keys(tmp_path):
     (tmp_path / "events.json").write_text(json.dumps({"events": [], "extra": 1}))
     upgrade._v7(tmp_path)

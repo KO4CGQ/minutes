@@ -202,6 +202,7 @@ def _v8(data: Path) -> None:
         plugin |= {"secret": op.read_text().strip(), "secret_made": op.stat().st_mtime}
     out.parent.mkdir(exist_ok=True)
     _save(out, plugin, 0o600)  # the plugin's file first: what's left of the old places is only removed after it
+    _roles_file(data)  # a roles.json with only a table would hide the roster's Minutes/Calendar editor ticks from then on
     rj = json.loads((data / "roles.json").read_text()) if (data / "roles.json").exists() else {}
     table = rj.setdefault("table", {})
     for k, default in (("officer", ("lead", "calendar", "chow", "contacts", "oversee", "moderate", "treasurer")),

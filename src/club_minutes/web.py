@@ -1449,7 +1449,8 @@ def _admin_log(request: Request, **entry) -> None:
     entry = {"at": int(dt.datetime.now().timestamp()), "member": request.state.real_member,
              "ip": request.client.host if request.client else None, **entry}
     p = DATA / "admin-log.jsonl"
-    with p.open("a") as f:
+    from .auth import _log_locked
+    with _log_locked(), p.open("a") as f:  # the daily trim holds the lock while it rewrites
         f.write(json.dumps(entry) + "\n")
     p.chmod(0o600)
 
@@ -4413,7 +4414,8 @@ def roster_api(request: Request):
             for m in sorted(archive.club.members.values(), key=lambda m: (m.last, m.first)) if m.status.lower() == "active"] if ok else []
     if want and local:  # only the bot's own calls, right or wrong token: anyone on the internet can reach this path
         p = DATA / "api-log.jsonl"
-        with p.open("a") as f:
+        from .auth import _log_locked
+        with _log_locked(), p.open("a") as f:
             f.write(json.dumps({"at": int(time.time()), "path": "/api/roster", "ip": host, "local": local, "ok": ok,
                                 "agent": request.headers.get("user-agent", "")[:120], "members": len(rows)}) + "\n")
         p.chmod(0o600)
