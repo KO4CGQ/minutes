@@ -197,13 +197,20 @@ def test_update_check_turns_off_a_plugin_that_wont_load_or_holds_the_update_if_c
 
 
 def test_update_check_warns_of_a_plugin_that_is_on_but_not_installed_and_holds_if_chosen(env, monkeypatch, capsys):
-    club, _a, _ = env
+    club, a, _ = env
     monkeypatch.setenv("CLUB_MINUTES_CONFIG", str(FIX / "test-club.yaml"))
     club.save_site_settings({("plugins", "ghost"): True})
     assert plugins.check() == 0 and "Plugin ghost is turned on but isn't installed" in capsys.readouterr().out
     assert club.site_settings["plugins"]["ghost"] is True  # warned, not turned off
     club.save_site_settings({("plugin_hold", "ghost"): True})
-    assert plugins.check() == 1 and "Plugin ghost is not installed, and Site" in capsys.readouterr().out
+    assert plugins.check() == 1
+    assert "Plugin ghost is not installed, and Site" in (out := capsys.readouterr().out) and "To update without ghost, untick" in out
+    admin = client(a, "n0admn", admin=True)
+    page = admin.get("/admin/site/features").text
+    assert 'name="plugin_ghost" value="1" checked' in page and 'name="plugin_hold_ghost" value="1" checked' in page and "Not installed on this server" in page
+    admin.post("/admin/site/features", data={})  # both ticks off: the row is gone and the update goes ahead
+    assert not club.plugin_on("ghost") and "ghost" not in club.plugins_hold and plugins.check() == 0
+    assert "plugin_ghost" not in admin.get("/admin/site/features").text
 
 
 def test_a_damaged_settings_file_never_reads_as_hold(env, monkeypatch):

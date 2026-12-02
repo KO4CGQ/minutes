@@ -428,7 +428,7 @@ def _check() -> int:
         print(f"Plugin {n} is turned on but isn't installed (see the lines above if its install failed; plugin.sh add or plugin.sh install puts it back).")
     if held := [n for n in [*bad, *gone] if n in hold]:
         for n in held:
-            print(f"Plugin {n} {'has no release for this version yet (' + bad[n] + ')' if n in bad else 'is not installed'}, and Site → Features says to wait for it: the app stays on the version it had." + (f" To update without {n}, untick \"Wait for …\" under it there." if n in bad else ""))
+            print(f"Plugin {n} {'has no release for this version yet (' + bad[n] + ')' if n in bad else 'is not installed'}, and Site → Features says to wait for it: the app stays on the version it had. To update without {n}, untick \"Wait for …\" under it there.")
         return 1
     for n, why in bad.items():
         print(f"Plugin {n} has no release for this version yet ({why}), so it was turned off. Tick it on again on Site → Features once it has one.")
@@ -536,8 +536,13 @@ def rows(club) -> list[dict]:
     """Site → Features: every installed plugin, running or not, and why not."""
     out = [{"name": p.name, "title": p.title, "description": p.description, "uses": uses(p), "shares": shares(p),
             "on": club.plugin_on(p.name), "hold": p.name in club.plugins_hold, "problem": "", "admin": f"/{p.name}/admin" if p.has_admin else ""} for p in (*LOADED.values(), *OFF.values())]
-    return out + [{"name": n, "title": n, "description": "", "uses": [], "shares": [], "on": club.plugin_on(n),
-                   "hold": n in club.plugins_hold, "problem": why, "admin": ""} for n, why in PROBLEMS.items()]
+    out += [{"name": n, "title": n, "description": "", "uses": [], "shares": [], "on": club.plugin_on(n),
+             "hold": n in club.plugins_hold, "problem": why, "admin": ""} for n, why in PROBLEMS.items()]
+    # ticked in the settings but not installed (removed, or its install failed): a row, so the ticks can be undone
+    gone = sorted(n for n in club.plugins_on | club.plugins_hold if n not in LOADED | OFF | PROBLEMS and re.fullmatch(r"[a-z0-9]+", n))
+    return out + [{"name": n, "title": n, "description": "", "uses": [], "shares": [], "on": club.plugin_on(n), "hold": n in club.plugins_hold,
+                   "problem": "Not installed on this server (plugin.sh add puts it back); untick it, or untick Wait, to update without it.",
+                   "admin": ""} for n in gone]
 
 
 def uses(p: Plugin) -> list[dict]:
