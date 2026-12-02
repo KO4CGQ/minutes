@@ -571,6 +571,7 @@ def _preview_outbox(recipients, subject, body, attachments, only_to, reply_to) -
 EMAIL_LOG_KEEP = 1000  # entries kept in email-log.jsonl
 EMAIL_LOG_DAYS = 90  # and none older
 LOG_DAYS = 90  # admin-log.jsonl and api-log.jsonl
+AUDIT_LOG_DAYS = 730  # chow-log, calendar-log and profile-changes: 2 years (the treasurer-log's is a Site setting)
 LOG_MAX_LINES = 20000  # about 2 MB at ~100 bytes a line: a busy add-on can't fill the disk inside the 90 days
 
 
@@ -649,16 +650,23 @@ def prune_email_log() -> None:
             _rewrite_email_log(p, [line for line in lines[-EMAIL_LOG_KEEP:] if _logged_at(line) >= cutoff])
 
 
-def prune_old_lines(name: str) -> None:
-    """Drop lines older than LOG_DAYS, and all but the newest LOG_MAX_LINES, from a log that only grows (admin-log.jsonl,
-    api-log.jsonl, plugin-calls.jsonl), in the daily job. Under the log lock, which the add-on call log's appends also take."""
+def prune_old_lines(name: str, days: int | None = None, max_lines: int | None = None, keep_unreadable: bool = False) -> None:
+    """Drop lines older than `days` (default LOG_DAYS), and all but the newest `max_lines` (default LOG_MAX_LINES; 0: no cap), from a log that only grows, in the
+    daily job: admin-log.jsonl, api-log.jsonl, plugin-calls.jsonl, and the audit logs (`keep_unreadable`: a line with no
+    readable time is kept, never lost). Under the log lock, which every append to these logs also takes."""
     p = DATA / name
     with _log_locked():
         if not p.exists():
             return
-        lines, cutoff = p.read_text().splitlines(), time.time() - LOG_DAYS * 86400
-        if len(lines) > LOG_MAX_LINES or any(_logged_at(line) < cutoff for line in lines):
-            _rewrite_email_log(p, [line for line in lines if _logged_at(line) >= cutoff][-LOG_MAX_LINES:])
+        lines, cutoff = p.read_text().splitlines(), time.time() - (days or LOG_DAYS) * 86400
+        cap = LOG_MAX_LINES if max_lines is None else max_lines
+
+        def old(line: str) -> bool:
+            at = _logged_at(line)
+            return at < cutoff and not (keep_unreadable and at == 0)
+        if (cap and len(lines) > cap) or any(old(line) for line in lines):
+            kept = [line for line in lines if not old(line)]
+            _rewrite_email_log(p, kept[-cap:] if cap else kept)
 
 
 def forget_email_log(addresses: set[str]) -> None:

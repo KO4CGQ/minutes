@@ -549,6 +549,15 @@ def test_site_offices_and_privacy_tabs(app, tmp_path, monkeypatch):
     assert 'name="names" value="Jane Roe"' in page and 'name="names" value="John Q Public"' in page
     admin.post("/admin/site/privacy", data={"back": "1"})
     assert c.never_record == ["Tiny Visitor"] and not c.is_redacted("Thanks to Jane Roe")  # club.yaml's own list again
+    assert c.treasurer_log_years == 7 and "min=\"3\"" in admin.get("/admin/site/privacy").text
+    for bad in ("2", "101", "", "x"):
+        assert "years" in admin.post("/admin/site/privacy", data={"treasurer_log_years": bad}).text and c.treasurer_log_years == 7, bad
+    admin.post("/admin/site/privacy", data={"treasurer_log_years": "3"})
+    assert c.treasurer_log_years == 3
+    admin.post("/admin/site/privacy", data={"treasurer_log_years": "3", "forever": "1"})
+    assert c.treasurer_log_years == "forever"
+    admin.post("/admin/site/privacy", data={"names": "Jane Roe"})  # a request without the field leaves it be
+    assert c.treasurer_log_years == "forever"
 
 
 def _roles_form(c, **change) -> dict:

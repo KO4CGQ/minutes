@@ -24,6 +24,7 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 - **The leader console:** starting a meeting marks you present (in person or online), the minutes can only be submitted once they're on screen, members' comments on a business item open in a window from its **Comments** button, and the other reports stay folded away until needed.
 - A member who changes callsign keeps everything: links to their page use the new callsign, and old links still work.
 - A meeting's leader and recorder can correct its minutes while they still lead meetings, not for good.
+- **The app's change logs no longer grow forever:** changes to the roster, the calendars and the chow list are kept 2 years, and the Treasurer's log 7 years unless an admin sets another time (at least 3, or for good) on Site → Privacy. Older lines go the night after the update.
 
 ### Fixed
 - Emoji show in the PDFs.

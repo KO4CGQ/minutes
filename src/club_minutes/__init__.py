@@ -189,6 +189,15 @@ def main() -> None:
                     auth.prune_old_lines(name)
                 except Exception as e:  # noqa: BLE001
                     print(f"couldn't prune {name}: {e}")
+            years = club.treasurer_log_years  # a number, or "forever"
+            for name, days in (("chow-log.jsonl", auth.AUDIT_LOG_DAYS), ("calendar-log.jsonl", auth.AUDIT_LOG_DAYS),
+                               ("profile-changes.jsonl", auth.AUDIT_LOG_DAYS),
+                               ("treasurer-log.jsonl", None if years == "forever" else years * 365)):
+                try:
+                    if days:  # age only, no line cap; a line with no readable time stays
+                        auth.prune_old_lines(name, days, 0, keep_unreadable=True)
+                except Exception as e:  # noqa: BLE001
+                    print(f"couldn't prune {name}: {e}")
             try:
                 from . import plugins
                 if n := plugins.drop_stale_temp_files():

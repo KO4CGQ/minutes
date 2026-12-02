@@ -170,6 +170,7 @@ offices:
 
 privacy:
   never_record: []  # names never recorded in the minutes (also on Admin → Site → Privacy)
+  # treasurer_log_years: 7  # how long the Treasurer's change log is kept: 3 to 100 years, or forever (also on Site → Privacy)
 
 # People come only from the roster the app keeps (roster-sheet.json in the data folder).
 # Secrets aren't kept here but in /etc/club-minutes/env (the server admin guide has them all), e.g. CLUB_MINUTES_SMTP_HOST, _PORT, _USER,

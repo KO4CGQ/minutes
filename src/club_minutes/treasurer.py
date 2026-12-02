@@ -32,7 +32,7 @@ import time
 from contextlib import contextmanager
 from pathlib import Path
 
-from . import atomic, chow, meetings
+from . import atomic, auth, chow, meetings
 from .club import DATA, Club, show_date
 
 PAYMENTS = ("dues", "initiation", "chow", "certificate")
@@ -250,9 +250,10 @@ def save(s: dict) -> None:
 
 def _log(action: str, by: str, **details) -> None:
     p = DATA / "treasurer-log.jsonl"
-    with p.open("a") as f:
-        f.write(json.dumps({"at": int(time.time()), "action": action, "by": by, **details}) + "\n")
-    os.chmod(p, 0o600)
+    with auth._log_locked():  # the daily trim holds it while it rewrites the file
+        with p.open("a") as f:
+            f.write(json.dumps({"at": int(time.time()), "action": action, "by": by, **details}) + "\n")
+        os.chmod(p, 0o600)
 
 
 def record(club: Club, s: dict, by: str, kind: str, amount: str, date: str, account: str, member: str | None = None,

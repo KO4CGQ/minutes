@@ -47,7 +47,7 @@ def history(limit: int = 200) -> list[dict]:
 def _append(entry: dict) -> None:
     p = log_path()
     p.parent.mkdir(parents=True, exist_ok=True)
-    with p.open("a") as f:
+    with auth._log_locked(), p.open("a") as f:  # the daily trim holds the lock while it rewrites
         f.write(json.dumps(entry) + "\n")
     os.chmod(p, 0o600)
 
@@ -127,8 +127,8 @@ def forget_member(club: Club, mid: str) -> bool:
     if now and str(now.get("status") or "Active").lower() not in ("inactive", "silent key"):
         return False
     p = log_path()
-    if p.exists():
-        lines = p.read_text().splitlines()
+    with auth._log_locked():  # read and rewrite under the lock, or a line appended between is lost
+        lines = p.read_text().splitlines() if p.exists() else []
         keep = [x for x in lines if _entry_member(x) != mid]
         if len(keep) != len(lines):
             auth._rewrite_email_log(p, keep)  # atomic, owner-only; the same as the other logs' trims
