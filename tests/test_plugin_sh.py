@@ -1,4 +1,5 @@
 """deploy/plugin.sh: a plugin's code is built as the app's user, never as root (the real run needs root and a server)."""
+import json
 import os
 import re
 import shutil
@@ -51,13 +52,14 @@ class Server:
     /usr/bin/python3 -c 'import sys, zipfile; zipfile.ZipFile(sys.argv[1], "w").writestr("hello.py", "")' "$2/hello-1-py3-none-any.whl" ;;
   pip) [ ! -e {tmp}/pip-fails ] || exit 1
     /usr/bin/python3 -c 'import sys, zipfile; zipfile.ZipFile(sys.argv[1])' "${{@: -1}}" 2>/dev/null || exit 1  # a damaged wheel
-    case " $* " in *" --dry-run "*) exit 0 ;; esac
+    case " $* " in *" --dry-run "*) printf 'Would install 2 packages\\n + extra==1.0\\n + hello==1 (from file:///w.whl)\\n' >&2; exit 0 ;; esac
     t=""; o=""; while [ $# -gt 1 ]; do case "$1" in --target) t=$2 ;; --overrides) o=$2 ;; esac; shift; done
     [ -n "$t" ] || exit 9  # never into the app's environment
     cp "$o" {tmp}/overrides; mkdir -p "$t/hello-1.dist-info" && touch "$t/x.pth" && install -m 666 /dev/null "$t/.lock"
     printf '[console_scripts]\\nhello = hello:main\\n\\n[club_minutes.plugins]\\nhello = hello\\n' >"$t/hello-1.dist-info/entry_points.txt"
     echo "install $1" >>{self.log} ;;
 esac''',
+            "bin/curl": f'cat >{tmp}/osv-asked; [ -e {tmp}/osv ] && cat {tmp}/osv || exit 7',  # osv.dev; no file: unreachable
             "bin/setpriv": 'while [[ "$1" = --* ]]; do shift; done; exec "$@"',
             "bin/chown": "", "bin/systemctl": "", "bin/sleep": "",
             "app/.venv/bin/python": "echo club-minutes==1",
@@ -67,6 +69,7 @@ esac''',
             p.parent.mkdir(parents=True, exist_ok=True)
             p.write_text(f"#!/usr/bin/env bash\n{body}\n")
             p.chmod(0o755)
+        (tmp / "osv").write_text('{"results": [{}]}')  # nothing known about the one package the stand-in uv adds
         self.env = {**os.environ, "PATH": f"{tmp}/bin:{os.environ['PATH']}", "CLUB_MINUTES_UPDATE_LOCKED": "1"}
         subprocess.run(["git", "init", "-q", str(self.repo)], check=True)
         self.release("v1.0.0")
@@ -158,6 +161,36 @@ def test_remove_and_a_failed_add_leave_no_kept_wheel_or_folder(server):
     (server.script.parent / "pip-fails").touch()
     assert server.run("add", "hello", f"git+file://{server.repo}").returncode != 0
     assert server.did()[0] == "build" and not server.copies() and not list(server.plugins.iterdir())
+
+
+@pytest.mark.parametrize("answer", ["malicious", "vulnerable", "none"])
+def test_osv_refuses_a_known_malicious_package_and_lists_known_vulnerabilities(tmp_path, answer):
+    s = Server(tmp_path)
+    ids = {"malicious": ["MAL-2024-0001"], "vulnerable": [f"GHSA-000{i}" for i in range(7)] + ["X\n\x1b[2Jfake line"]}.get(answer)
+    if not ids:
+        (tmp_path / "osv").unlink()
+    else:
+        (tmp_path / "osv").write_text(json.dumps({"results": [{"vulns": [{"id": i} for i in ids]}]}))
+    r = s.run("add", "hello", f"git+file://{s.repo}")
+    asked = json.loads((tmp_path / "osv-asked").read_text())["queries"]
+    assert asked == [{"package": {"name": "extra", "ecosystem": "PyPI"}, "version": "1.0"}]  # not the plugin's own
+    if answer == "malicious":
+        assert r.returncode != 0 and "extra 1.0 is a known malicious package (MAL-2024-0001" in r.stderr
+        assert "Install failed" not in r.stderr and not s.list.exists() and not list(s.plugins.glob("*")) and not s.copies()
+    else:
+        assert r.returncode == 0 and "Installed hello" in r.stdout
+        assert ("GHSA-0004 and 2 more, osv.dev" in r.stderr and "\x1b" not in r.stderr) if ids else "Couldn't ask OSV" in r.stderr
+
+
+def test_a_refused_kept_wheel_isnt_built_again_and_a_garbled_answer_passes(server):
+    osv = server.script.parent / "osv"
+    osv.write_text('{"results": [{"vulns": [{"id": "MAL-2024-0001"}]}]}')
+    r = server.run("install")
+    assert "known malicious" in r.stderr and "building it" not in r.stderr and "build" not in server.did()
+    assert not (server.plugins / "hello").exists()  # stops running until its author fixes it
+    osv.write_text('{"results": [{"vulns": [1, {"id": 5}]}]}')
+    r = server.run("install")
+    assert r.returncode == 0 and (server.plugins / "hello").exists() and "Traceback" not in r.stderr
 
 
 def test_root_never_installs_into_the_apps_environment():
