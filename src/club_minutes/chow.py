@@ -58,9 +58,10 @@ def history(limit: int = 500) -> list[dict]:
 def _log(action: str, by: str, **details) -> dict:
     e = {"id": secrets.token_hex(5), "at": int(time.time()), "action": action, "by": by, **details}
     p = DATA / "chow-log.jsonl"
-    with p.open("a") as f:
-        f.write(json.dumps(e) + "\n")
-    os.chmod(p, 0o600)
+    with auth._log_locked():  # the daily trim holds it while it rewrites the file
+        with p.open("a") as f:
+            f.write(json.dumps(e) + "\n")
+        os.chmod(p, 0o600)
     return e
 
 

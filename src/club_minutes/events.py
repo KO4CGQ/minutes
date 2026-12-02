@@ -26,7 +26,7 @@ import time
 from contextlib import contextmanager
 from zoneinfo import ZoneInfo, available_timezones
 
-from . import atomic
+from . import atomic, auth
 from .club import DATA, show_date
 
 CALS = {"events": "Club events", "planning": "Planning", "community": "Community"}
@@ -336,7 +336,7 @@ def delete(evs: list[dict], eid: str, d: str | None, scope: str = "all") -> dict
 
 def log(by: str, action: str, e: dict) -> None:
     """Who changed what on the club calendars (calendar-log.jsonl in the data folder)."""
-    with (DATA / "calendar-log.jsonl").open("a") as fh:
+    with auth._log_locked(), (DATA / "calendar-log.jsonl").open("a") as fh:  # the daily trim holds the lock while it rewrites
         fh.write(json.dumps({"at": int(time.time()), "by": by, "action": action, "calendar": e.get("cal"),
                              "title": e.get("title"), "start": e.get("start")}) + "\n")
 

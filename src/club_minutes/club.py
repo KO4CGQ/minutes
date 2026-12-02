@@ -461,7 +461,7 @@ def check_invite(text) -> None:
 SITE_KEYS = {("club", k) for k in ("date_formats", "name", "callsign", "meeting_day", "meeting_time", "timezone",
                                     "invite_after_visits", "remind_days_before", "public_calendars", "supports_app", "pictures_per_day", "names", "ham", "license_classes", "address", "phone", "website")} | {
     ("meeting", "sections"), ("meeting", "quorum"), ("modules", "chow"), ("calendar", "holidays"), ("calendar", "extra_holidays"), ("calendar", "elections"),
-    ("bylaws", "refs"), ("bylaws", "arrears_note"), ("treasurer", "certificate"), ("privacy", "never_record"),
+    ("bylaws", "refs"), ("bylaws", "arrears_note"), ("treasurer", "certificate"), ("privacy", "never_record"), ("privacy", "treasurer_log_years"),
     ("", "offices"), ("", "roster_keepers"), ("auth", "trusted_proxies"), ("webhooks", "url"), ("webhooks", "kinds")} | {("membership", k) for k in MEMBERSHIP_DEFAULTS}  # "": a top-level club.yaml setting
 
 
@@ -559,6 +559,10 @@ class Club:
         self.email = cfg.get("email") or {}
         self.never_record = [" ".join(str(x).split()) for x in (cfg.get("privacy") or {}).get("never_record") or [] if str(x).strip()]
         self.redact = [_n(x) for x in self.never_record]
+        years = (cfg.get("privacy") or {}).get("treasurer_log_years", 7)  # how long treasurer-log.jsonl is kept
+        if years != "forever" and (isinstance(years, bool) or not isinstance(years, int) or not 3 <= years <= 100):
+            raise ValueError("Keep the Treasurer's log for a whole number of years from 3 to 100, or forever.")
+        self.treasurer_log_years = years
         self.admins = {str(x).lower() for x in cfg.get("admins") or []}  # may turn on admin mode (member ids or current callsigns)
         # Offices whose holders add new members to the roster (the Secretary keeps it, usually).
         self.offices = cfg.get("offices") or []  # the bylaws' offices (offices.py); a default list if empty

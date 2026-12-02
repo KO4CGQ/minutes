@@ -112,10 +112,6 @@ def test_every_data_file_write_is_atomic_or_listed():
 
 # Append-only logs the daily job doesn't trim, and why.
 NOT_TRIMMED = {
-    "chow-log.jsonl": "an audit trail of the chow list, one line per human change: kept",
-    "treasurer-log.jsonl": "an audit trail of the money records, one line per human change: kept",
-    "calendar-log.jsonl": "an audit trail of calendar edits, one line per human change: kept",
-    "profile-changes.jsonl": "the roster's change log: a leaver's lines go with prefs.purge_removed, the rest are kept",
     "preview-outbox.jsonl": "a preview server's emails only (never a live site)",
 }
 

@@ -2807,6 +2807,7 @@ def admin_action(e: dict) -> str:
              "site_calendar": lambda v: "Calendar settings back to club.yaml's" if v == "club.yaml" else f"Calendar: {v.replace('_', ' ')}",
              "site_offices": lambda v: "Offices back to club.yaml's" if v == "club.yaml" else f"Offices: {v.replace('_', ' ')}",
              "site_roles": lambda v: f"Roles: {v}",
+             "treasurer_log_years": lambda v: f"Treasurer's log kept {'forever' if v == 'forever' else f'{v} years'}",
              "site_privacy": lambda v: "Never-recorded names back to club.yaml's" if v == "club.yaml" else "Changed the never-recorded names",
              "site_bylaws": lambda v: "Bylaws settings back to club.yaml's" if v == "club.yaml" else f"Bylaws: {v.replace('_', ' ')}",
              "site_dates": lambda v: "Dates back to club.yaml's" if v == "yaml" else f"Dates: {DATE_PRESETS[v][0] if v in DATE_PRESETS else 'own formats'}",
@@ -3650,8 +3651,16 @@ async def site_privacy(request: Request):
         names = list(dict.fromkeys(x[:80] for x in _lines(form, "names")))[:200]
         yaml_names = [" ".join(str(x).split()) for x in (club.yaml.get("privacy") or {}).get("never_record") or [] if str(x).strip()]
         values = {("privacy", "never_record"): None if names == yaml_names else names}
-    club.save_site_settings(values)
-    _admin_log(request, site_privacy="club.yaml" if form.get("back") else "names")
+        if "treasurer_log_years" in form:  # the page's field; a request without it leaves the setting be
+            values[("privacy", "treasurer_log_years")] = "forever" if form.get("forever") else num(form["treasurer_log_years"])
+    try:
+        if values.get(("privacy", "treasurer_log_years"), 7) is None:  # blank or not a number (None would mean "back to club.yaml's")
+            raise ValueError("Give the years to keep the Treasurer's log, or tick Keep it forever.")
+        club.save_site_settings(values)
+    except ValueError as e:
+        return RedirectResponse("/admin/site/privacy?error=" + quote(str(e)), status_code=303)
+    _admin_log(request, site_privacy="club.yaml" if form.get("back") else "names",
+               **({"treasurer_log_years": values[("privacy", "treasurer_log_years")]} if ("privacy", "treasurer_log_years") in values else {}))
     return RedirectResponse("/admin/site/privacy?note=" + quote("Saved."), status_code=303)
 
 

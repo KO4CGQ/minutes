@@ -20,7 +20,7 @@ What a member may do comes from their **roles**. A role is given by the offices 
 **Roster** in the menu. Members keep their own email, phone, address, birthday and sharing choices up to date on their profile.
 
 - **Officers see everything**; other members see only what each member chose to share.
-- **Every profile change** is emailed to the Secretary and listed under **Roster → Recent changes**, where any officer can undo it.
+- **Every profile change** is emailed to the Secretary and listed under **Roster → Recent changes**, where any officer can undo it. Changes are kept for 2 years.
 - **Editing a member** (roster keepers): **Edit roster details** on their page, in four tabs, each saved on its own. **Details:** name, license class (amateur radio clubs), status, contact details and other spellings of their name. **Titles:** their offices (shown; they change on the Offices page, which keeps their history) and other titles (ticked from those the club uses, or added). Roles aren't set here: they follow the offices, or an admin gives them on Site → Roles. **New callsign** and **Membership log** (joined, left, suspended…). Not their birthday or sharing choices: those are theirs.
 - **Another member's email or status** are permissions of their own (Roster keeper has both, as it ships). A member's email, status and callsign are changed by an admin in admin mode, not a roster keeper, when the member holds an office, is an admin, or can do something the roster keeper can't; their phone, address, titles and other spellings stay everyday roster edits. A new email waits for its owner: a link goes to the new address and the old one is told at once; the change happens when the link is opened, and signs the member out everywhere.
 - **Callsigns are optional.** In an amateur radio club (Admin → Site → Club), a member's callsign and license class may be left blank when adding them; they're shown by name, and the **New callsign** tab adds one later. A club that isn't an amateur radio club doesn't see callsigns or license classes anywhere, and the **New callsign** tab is gone.
@@ -126,7 +126,7 @@ Only if the club has the chow module (an admin turns it on under Admin → Site 
 > [!IMPORTANT]
 > **Arrears and suspension:** the app never suspends anyone. When the club does, a roster keeper sets the member's status to **Suspended** and adds a Membership Log row. Dues keep counting.
 
-**Recording money:** each expense gets a category guessed from its words ("pizza" → Food), which you can change. Payments, other income (drink sales, donations), adjustments (a charge, or a negative one as a credit) and expenses, each with a date and an account. **Delete** fixes a mistake; the log keeps it.
+**Recording money:** each expense gets a category guessed from its words ("pizza" → Food), which you can change. Payments, other income (drink sales, donations), adjustments (a charge, or a negative one as a credit) and expenses, each with a date and an account. **Delete** fixes a mistake; the log keeps it (for 7 years unless an admin sets another time under Admin → Site → Privacy).
 
 📄 **Bills:**
 

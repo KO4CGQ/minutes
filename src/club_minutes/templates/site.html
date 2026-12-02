@@ -139,12 +139,18 @@
 </div>
 {% include "_multi.html" %}
 {% elif tab == 'privacy' %}
-<p class="muted">Names that are never recorded. Each change is in the admin log; changes here win over club.yaml on the server.</p>
+<p class="muted">Names that are never recorded, and how long the Treasurer's log is kept. Each change is in the admin log; changes here win over club.yaml on the server.</p>
 <form method="post" action="/admin/site/privacy" class="profile">
 <div class="card sitesec"><h2>Never recorded {{ origin('privacy.never_record') }}</h2>
 <p class="hint">One name a box: someone who asked not to be in the minutes (a guest, say). A guest with one of these names is left out each time the console saves, a line with one is left out of imported minutes. Minutes already saved keep what they have: edit those by hand.</p>
 {{ lines('names', club.never_record, 'Name never recorded', 'Add a name', 80) }}
 <p class="hint">Pasting several lines into a box adds one name a line.</p>
+</div>
+<div class="card sitesec"><h2>Treasurer's log {{ origin('privacy.treasurer_log_years') }}</h2>
+{% set ty = club.treasurer_log_years %}
+<p><label for="tl-years">Keep it for</label> <input id="tl-years" type="number" name="treasurer_log_years" min="3" max="100" value="{{ ty if ty != 'forever' else 7 }}" aria-describedby="tl-help"> years
+<label class="check"><input type="checkbox" name="forever" value="1"{{ ' checked' if ty == 'forever' }}> Keep it forever</label></p>
+<p class="hint" id="tl-help">The log lists every change to the club's money records, with who made it: the Treasurer's own trail, which only an admin can shorten. Older lines are deleted each night. US guidance for nonprofits is to keep financial records 3 to 7 years; 3 is the least this allows.</p>
 </div>
 <p class="row"><button class="btn">Save</button> <button type="button" class="btn ghost" data-discard hidden>Discard changes</button></p>
 </form>
