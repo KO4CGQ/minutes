@@ -11,6 +11,7 @@ import json
 import logging
 import os
 import re
+import sys
 import tempfile
 import threading
 import time
@@ -45,9 +46,17 @@ KINDS = {"names": "Members' names", "email": "Members' email addresses", "roles"
          "visitors": "What visitors type or give it"}
 ABOUT = {"visitors": "visitors (people not signed in)", "members": "members", "admins": "admins"}
 CALLS_LOG = "plugin-calls.jsonl"  # one line per api.send; trimmed with the other logs (auth.prune_old_lines)
+# deploy/plugin.sh installs each plugin, with the packages it adds, in a folder of its own here, outside the app's
+# environment: root's uv and Python never see a plugin's files, so nothing of a plugin runs as root
+PLUGIN_DIR = Path("/opt/club-minutes-plugins")
 
 
 def _entry_points():
+    # appended, not added as a site: Python runs no .pth and imports no sitecustomize from these, and the app's own
+    # packages (and the standard library) come first
+    for d in sorted(PLUGIN_DIR.glob("*")) if PLUGIN_DIR.is_dir() else ():
+        if re.fullmatch(r"[a-z0-9]+", d.name) and d.is_dir() and str(d) not in sys.path:
+            sys.path.append(str(d))
     return entry_points(group=GROUP)
 
 

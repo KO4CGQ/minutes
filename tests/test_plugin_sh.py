@@ -39,20 +39,28 @@ class Server:
     """plugin.sh run for real in a folder of its own: git and the files are real; uv and what needs root are stand-ins."""
     def __init__(self, tmp: Path):
         self.kept, self.list, self.log, self.repo = tmp / "kept", tmp / "etc/plugins", tmp / "log", tmp / "repo"
+        self.plugins, self.app = tmp / "app-plugins", tmp / "app"  # /opt/club-minutes-plugins, /opt/club-minutes
         self.script = tmp / "plugin.sh"
         self.script.write_text(SCRIPT.read_text().replace("/opt/club-minutes", f"{tmp}/app").replace("/etc/club-minutes", f"{tmp}/etc")
                                .replace("/var/lib/club-minutes-plugins", str(self.kept)))
         (tmp / "etc").mkdir()
         stubs = {
             "bin/uv": f'''case "$1" in
-  export) while [ "$1" != -o ]; do shift; done; : >"$2" ;;
+  export) while [ "$1" != -o ]; do shift; done; printf 'idna==3.7\\n    # via httpx\\nuvloop==0.21 ; sys_platform != "win32"\\n' >"$2" ;;
   build) echo build >>{self.log}; while [ "$1" != --out-dir ]; do shift; done; mkdir -p "$2"
     /usr/bin/python3 -c 'import sys, zipfile; zipfile.ZipFile(sys.argv[1], "w").writestr("hello.py", "")' "$2/hello-1-py3-none-any.whl" ;;
-  pip) [ "$2" = uninstall ] || echo "install ${{@: -1}}" >>{self.log}; [ ! -e {tmp}/pip-fails ] ;;
+  pip) [ ! -e {tmp}/pip-fails ] || exit 1
+    /usr/bin/python3 -c 'import sys, zipfile; zipfile.ZipFile(sys.argv[1])' "${{@: -1}}" 2>/dev/null || exit 1  # a damaged wheel
+    case " $* " in *" --dry-run "*) exit 0 ;; esac
+    t=""; o=""; while [ $# -gt 1 ]; do case "$1" in --target) t=$2 ;; --overrides) o=$2 ;; esac; shift; done
+    [ -n "$t" ] || exit 9  # never into the app's environment
+    cp "$o" {tmp}/overrides; mkdir -p "$t/hello-1.dist-info" && touch "$t/x.pth" && install -m 666 /dev/null "$t/.lock"
+    printf '[console_scripts]\\nhello = hello:main\\n\\n[club_minutes.plugins]\\nhello = hello\\n' >"$t/hello-1.dist-info/entry_points.txt"
+    echo "install $1" >>{self.log} ;;
 esac''',
             "bin/setpriv": 'while [[ "$1" = --* ]]; do shift; done; exec "$@"',
             "bin/chown": "", "bin/systemctl": "", "bin/sleep": "",
-            "app/.venv/bin/python": 'case "$*" in *entry_points*) echo club-minutes-hello ;; *) echo club-minutes==1 ;; esac',
+            "app/.venv/bin/python": "echo club-minutes==1",
         }
         for name, body in stubs.items():
             p = tmp / name
@@ -86,7 +94,22 @@ def server(tmp_path):
     r = s.run("add", "hello", f"git+file://{s.repo}")
     assert r.returncode == 0 and "Installed hello v1.0.0" in r.stdout, r.stderr
     assert s.copies() == ["v1.0.0"] and s.kept.stat().st_mode & 0o777 == 0o700
+    assert s.list.read_text().startswith("hello hello ")  # its package's name, read from the folder's metadata
     return s
+
+
+def test_a_plugin_goes_in_its_own_folder_outside_the_apps_environment(server):
+    """Root's uv and Python start the environment's Python, which would run a .pth a plugin's package brought."""
+    assert (server.plugins / "hello" / "x.pth").exists() and not list(server.app.glob(".venv/lib*/**/*.pth"))
+    assert server.plugins.stat().st_mode & 0o777 == 0o755  # the app's user reads it; only root writes
+    drop = (server.script.parent / "overrides").read_text().splitlines()  # the app's own packages stay out of the folder
+    assert drop == ["idna ; sys_platform == 'never'", "club-minutes ; sys_platform == 'never'"]  # not uvloop: a marker
+    assert not (server.plugins / "hello" / ".lock").exists()  # uv's, writable by anyone
+    (server.plugins / "stray").mkdir()  # not on the list: the app would load it
+    assert server.run("install").returncode == 0 and sorted(p.name for p in server.plugins.iterdir()) == ["hello"]
+    (server.script.parent / "pip-fails").touch()
+    r = server.run("install")
+    assert "isn't running" in r.stderr and not (server.plugins / "hello").exists()  # no stale copy for the app to load
 
 
 def test_an_update_without_the_plugins_repository_installs_the_kept_wheel(server):
@@ -118,31 +141,26 @@ def test_the_next_update_drops_the_release_before_the_last(server):
     assert server.copies() == ["v1.1.0", "v1.2.0"]
 
 
-@pytest.mark.parametrize("bad", ["cut short", ".pth"])
-def test_a_kept_wheel_that_is_damaged_or_would_run_on_its_own_is_built_again(server, bad):
+def test_a_kept_wheel_that_is_damaged_is_built_again(server):
     whl = next(server.kept.glob("hello/v1.0.0/*.whl"))
-    if bad == ".pth":
-        with zipfile.ZipFile(whl, "a") as z:
-            z.writestr("x.pth", "import os")
-    else:
-        whl.write_bytes(whl.read_bytes()[:20])
+    whl.write_bytes(whl.read_bytes()[:20])
     r = server.run("install")
     assert r.returncode == 0 and "building it from its repository" in r.stderr
     assert server.did()[0] == "build" and len(server.did()) == 2  # only the new one was installed
     assert zipfile.ZipFile(next(server.kept.glob("hello/v1.0.0/*.whl"))).namelist() == ["hello.py"]
 
 
-def test_remove_and_a_failed_add_leave_no_kept_wheel(server):
+def test_remove_and_a_failed_add_leave_no_kept_wheel_or_folder(server):
     assert server.run("remove", "..").returncode == 2 and server.kept.is_dir()  # a name, never a path
-    assert server.run("remove", "hello").returncode == 0 and not server.copies()
+    assert server.run("remove", "hello").returncode == 0 and not server.copies() and not list(server.plugins.iterdir())
     (server.kept / "hello/v1.0.0").mkdir(parents=True)  # left by something else: an add never uses it
     shutil.copy(server.script, server.kept / "hello/v1.0.0/other.whl")
     (server.script.parent / "pip-fails").touch()
     assert server.run("add", "hello", f"git+file://{server.repo}").returncode != 0
-    assert server.did()[0] == "build" and not server.copies()
+    assert server.did()[0] == "build" and not server.copies() and not list(server.plugins.iterdir())
 
 
-def test_root_refuses_a_wheel_that_would_run_on_its_own():
-    """Root runs the app's Python after installing: a .pth, sitecustomize or .data/ in the wheel would run as root."""
-    text = SCRIPT.read_text()
-    assert "/usr/bin/python3 -I -S" in text and '".pth"' in text and "sitecustomize.py" in text and '.endswith(".data")' in text
+def test_root_never_installs_into_the_apps_environment():
+    installs = [line for line in SCRIPT.read_text().splitlines() if "uv pip install" in line]
+    assert len(installs) == 2 and all("--dry-run" in line or "--target" in line for line in installs)
+    assert "uv pip uninstall" not in SCRIPT.read_text()  # remove deletes the folder: uv would start the app's Python
