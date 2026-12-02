@@ -1095,12 +1095,61 @@ def test_the_console_records_a_candidates_vote(tmp_path, monkeypatch, engine):
         page.goto(f"http://testserver/console/{m.slug}")
         page.get_by_role("button", name=re.compile("Membership Applications")).click()
         sync_api.expect(page.get_by_role("heading", name="Pat Visitor")).to_be_visible()
-        page.get_by_label("Yes").fill("1")
-        page.get_by_label("No", exact=True).fill("0")
+        page.get_by_label("Yes").fill("1")  # No left empty: counts as 0, as a leader would expect
         page.get_by_role("button", name="Record the vote").click()
         sync_api.expect(page.get_by_text("1–0: passed")).to_be_visible()
         browser.close()
     assert [i.text for i in web.archive.by_slug[m.slug].items("Membership Applications")] == ["Pat Visitor's application was voted on: passed (1–0)."]
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_the_console_records_the_sponsor_of_a_waiting_application(tmp_path, monkeypatch, engine):
+    """console.js Membership Applications: an application with no sponsor is listed, and picking one makes a candidate at once."""
+    sync_api = pytest.importorskip("playwright.sync_api")
+    from fastapi.testclient import TestClient
+
+    from club_minutes import applications, console, web
+    monkeypatch.setattr(applications, "DATA", tmp_path)
+    people = [{"id": "n0admn", "first": "Jane", "last": "Doe", "email": "jane@example.org", "role": "President", "officer": True, "status": "Active"},
+              {"id": "n0bobb", "first": "Bob", "last": "Member", "email": "bob@example.org", "status": "Active"}]
+    club = Club(FIX / "test-club.yaml", roster=people)
+    a = Auth(club, tmp_path / "auth.sqlite")
+    monkeypatch.setattr(web, "authn", a)
+    monkeypatch.setattr(web.archive, "club", club)
+    with applications.edit() as items:
+        items.append({"id": "a1", "guest": "Pat Visitor", "state": "submitted", "form": {"name": "Pat Visitor"}, "sponsor": {"id": None, "typed": "Nobody"}, "club": {}, "doc": {"dates": "%B %-d, %Y"}})
+    for old in [x for x in web.archive.meetings if x.status == "draft"]:  # another test's open meeting
+        console.discard(web.archive, old.slug)
+    m = console.start(web.archive, dt.date.today(), "n0admn", recorder="n0admn")
+    c = TestClient(web.app)
+    c.cookies.set(web.COOKIE, a.new_session("n0admn"))
+
+    def serve(route):
+        r = c.request(route.request.method, route.request.url.replace("http://testserver", ""), data=route.request.post_data_buffer,
+                      headers={k: v for k, v in route.request.headers.items() if k.lower() == "content-type"}, follow_redirects=False)
+        route.fulfill(status=r.status_code, headers=dict(r.headers), body=r.content)
+
+    with sync_api.sync_playwright() as p:
+        try:
+            browser = getattr(p, engine).launch()
+        except Exception as e:  # noqa: BLE001
+            pytest.skip(f"no {engine} for Playwright: {e}")
+        page = browser.new_page(viewport={"width": 375, "height": 800})
+        page.route("http://testserver/**", serve)
+        page.goto(f"http://testserver/console/{m.slug}")
+        page.get_by_role("button", name=re.compile("Membership Applications")).click()
+        sync_api.expect(page.get_by_text("No sponsor yet.")).to_be_visible()
+        page.once("dialog", lambda d: d.accept())  # "Pick the sponsor first."
+        page.get_by_role("button", name="Record the sponsor").click()
+        page.locator("#sp0").select_option("n0bobb")
+        page.once("dialog", lambda d: d.accept())  # "Tick how they confirmed"
+        page.get_by_role("button", name="Record the sponsor").click()
+        page.get_by_label("They confirmed it here, at the meeting").check()
+        page.get_by_label("They signed the paper form on").fill(dt.date.today().isoformat())
+        page.get_by_role("button", name="Record the sponsor").click()
+        sync_api.expect(page.get_by_text("Sponsored by Bob Member (signed")).to_be_visible()
+        browser.close()
+    assert applications.load()["items"][0]["state"] == "candidate"
 
 
 @pytest.mark.parametrize("engine", ENGINES)

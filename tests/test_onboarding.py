@@ -201,3 +201,31 @@ def test_a_voted_candidate_already_on_the_roster_becomes_a_member_at_the_daily_r
     item = applications.load()["items"][0]
     assert item["state"] == "member" and item["member"] == "mnew001"
     assert item["club"]["initiated"] == "2026-12-03"  # the day they joined, not the day the job linked it
+
+
+def test_a_sponsor_recorded_at_the_meeting_makes_a_candidate_voted_on_that_night_only_without_a_waiting_period(with_env):
+    club, as_, sent, tmp = with_env
+    _, token = send_link(as_, sent)
+    as_(None).post(f"/apply/{token}", data=good(club, token, sponsor=""))
+    aid = applications.find(token)["id"]
+    a, night, day = Archive(tmp / "minutes", club), dt.datetime(2026, 11, 12, 20).timestamp(), dt.date(2026, 11, 12)
+    club.save_site_settings({("membership", "listed_days"): 0})
+    assert [w["id"] for w in console.applicants(a, "2026-11-12")["waiting"]] == [aid]
+    assert applications.step(applications.load()["items"][0]) == "Application received, no sponsor yet"  # the console invites no one who has applied
+    for who, at, on, why in (("n0aaaa", True, "", "who is you"), ("n0dddd", True, "", "Active member"), ("n0cccc", False, "", "Tick that they confirmed"),
+                             ("n0cccc", False, "2026-11-13", "future"), ("n0cccc", False, "2025-11-11", "year ago")):
+        with pytest.raises(ValueError, match=why):
+            applications.sponsor_at_meeting(club, aid, who, at, on, "n0aaaa", night)
+    applications.sponsor_at_meeting(club, aid, "n0cccc", True, "2026-11-10", "n0aaaa", night)
+    item = applications.load()["items"][0]
+    assert item["state"] == "candidate" and item["sponsor"]["on_paper"] and item["sponsor"]["at_meeting"] and item["sponsor"]["signed_on"] == "2026-11-10"
+    assert item["ink"][0]["text"] == "Bob Member signed the paper form on November 10, 2026 and confirmed at the meeting (as recorded by Jane Doe)"
+    with pytest.raises(ValueError, match="isn't waiting"):
+        applications.sponsor_at_meeting(club, aid, "n0cccc", True, "", "n0aaaa", night)
+    assert [w for _, w in applications.listed(club, applications.load()["items"], day, [])] == [None]  # no wait: voted on that night
+    for settings in ({"listed_days": 7}, {"listed_days": 0, "listed_by": "meetings"}):
+        club.save_site_settings({("membership", k): v for k, v in settings.items()})
+        assert applications.listed(club, applications.load()["items"], day, []) == []  # a wait: not that night
+    club.save_site_settings({("membership", "listed_days"): 0, ("membership", "listed_by"): "days"})
+    assert meeting(a, "2026-11-12").items(applications.SECTION)[0].text.endswith("sponsored by Bob Member.")
+    console.vote(a, "2026-11-12", aid, 3, 0)

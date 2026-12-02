@@ -17,8 +17,12 @@
   if (D.events_public) HINTS["Upcoming Events"] += " Dated events also go on the public calendar, so keep anything members-only out.";
   const RECENT_GUESTS = 8; // quick-pick buttons; older guests are in the name field's autocomplete
   // A guest on their Nth visit or later gets a reminder to invite them to apply for membership.
-  const visitNo = (g) => { const p = D.guest_history[key(g.callsign)] || D.guest_history[key(g.name)]; return p && !p.member ? p.visits + 1 : 1; };
-  const inviteDue = (g) => visitNo(g) >= D.invite_after;
+  const seen = (g) => D.guest_history[key(g.callsign)] || D.guest_history[key(g.name)];
+  const visitNo = (g) => { const p = seen(g); return p && !p.member ? p.visits + 1 : 1; };
+  // Their application's step (from the server) when it's out or in: no invitation then, the step instead.
+  const appStep = (g) => { const p = seen(g); return p && !p.member ? p.app : ""; };
+  const inviteDue = (g) => visitNo(g) >= D.invite_after && !appStep(g);
+  const stepTag = (g) => (visitNo(g) >= D.invite_after && appStep(g) ? h("span", { class: "hint" }, ` ${appStep(g)}`) : null);
   const INVITE = "Invite them to apply for membership";
   const ordinal = (n) => n + (["th", "st", "nd", "rd"][(n % 100 - 20) % 10] || ["th", "st", "nd", "rd"][n % 100] || "th");
   const panel = document.getElementById("panel");
@@ -260,7 +264,7 @@
     const gname = h("input", { type: "text", placeholder: "Guest name", list: "pastguests", autocomplete: "off", oninput: () => {
       const g = D.guest_history[key(gname.value)];
       guestInfo.textContent = !g ? "" : g.member ? `${g.name} is a member now. Mark them above instead.`
-        : `${g.name}${g.callsign ? " " + g.callsign : ""}: ${ordinal(g.visits + 1)} visit (last ${g.last})` + (g.visits + 1 >= D.invite_after ? `. ${INVITE}.` : "");
+        : `${g.name}${g.callsign ? " " + g.callsign : ""}: ${ordinal(g.visits + 1)} visit (last ${g.last})` + (g.app ? `. Application: ${g.app.toLowerCase()}.` : g.visits + 1 >= D.invite_after ? `. ${INVITE}.` : "");
       if (g && g.callsign && !gcall.value) gcall.value = g.callsign;
     } });
     const gcall = h("input", { type: "text", placeholder: "Callsign", size: 9 });
@@ -286,13 +290,13 @@
       recent.length ? [h("p", { class: "hint" }, "Recent guests: tap to cycle absent → in person → online. Type below for anyone else."),
         h("div", { class: "grid" }, recent.map((g) => h("button", { class: "mbtn " + gwhere(g), onclick: () => toggleGuest(g) },
           g.name, h("small", {}, [g.callsign, `${g.visits} visit${g.visits > 1 ? "s" : ""}`, { inperson: "in person", online: "online" }[gwhere(g)]].filter(Boolean).join(" · ")),
-          g.visits + 1 >= D.invite_after ? h("span", { class: "invite" }, "invite to join") : null)))] : null,
+          g.app ? null : g.visits + 1 >= D.invite_after ? h("span", { class: "invite" }, "invite to join") : null)))] : null,
       datalist,
       (() => { const seen = D.video_guests.filter((n) => !M.guests.some((x) => key(x.name) === key(n)));  // in the video, no name of ours
         return seen.length ? h("div", { class: "row videoguests" }, h("span", {}, "Guests in the video: "), seen.map((n) => h("span", {}, n, " ",
           h("button", { class: "btn small", onclick: () => { M.guests.push({ name: n, callsign: "", notes: "", online: true }); render(); save(); } }, "+ Add as guest")))) : null; })(),
       M.guests.map((g, i) => h("div", { class: "row" }, h("span", { style: "flex:1" }, `${g.name} ${D.ham ? g.callsign || "" : ""} ${g.notes ? "(" + g.notes + ")" : ""}`,
-          inviteDue(g) ? h("span", { class: "invite" }, "invite to join") : null),
+          inviteDue(g) ? h("span", { class: "invite" }, "invite to join") : stepTag(g)),
         h("button", { class: "btn small ghost", title: "Switch between in person and online",
           onclick: () => { if (g.online) delete g.online; else g.online = true; render(); save(); } }, g.online ? "Online" : "In person"),
         h("button", { class: "btn small ghost", onclick: () => { M.guests.splice(i, 1); render(); save(); } }, "Remove"))),
@@ -431,9 +435,9 @@
 
   // ---------- membership applications: the candidates, and the vote from the paper ballot (applications.py) ----------
   function applicationsSection() {
-    const sec = "Membership Applications", box = h("div", {});
-    const send = async (id, data) => {
-      const r = await fetch(`/api/meetings/${M.slug}/vote`, { method: "POST", headers: { "Content-Type": "application/json", Accept: "application/json" },
+    const sec = "Membership Applications", box = h("div", {}), today = D.today;  // the club's today (server), not this computer's
+    const send = async (id, data, what = "vote") => {
+      const r = await fetch(`/api/meetings/${M.slug}/${what}`, { method: "POST", headers: { "Content-Type": "application/json", Accept: "application/json" },
         body: JSON.stringify({ id, ...data }) });
       const j = await r.json().catch(() => ({}));
       if (!r.ok) { alert(j.error || j.detail || "Couldn't save"); return; }
@@ -442,18 +446,31 @@
     const draw = () => {
       const A = D.applicants, here = M.in_person.length + M.remote.length;
       M.sections[sec] = A.lines.map((t) => ({ text: t, member: null }));
-      box.replaceChildren(...A.people.map((p, i) => {
+      const waiting = A.waiting.map((w, i) => {  // applied, no sponsor answer yet: record who sponsors them, here
+        const who = h("select", { id: `sp${i}` }, h("option", { value: "" }, "Pick the sponsor"),
+          D.members.filter((m) => !w.declined.includes(m.id)).map((m) => h("option", { value: m.id, selected: m.id === w.asked_id }, m.name)));
+        const atMeeting = h("input", { type: "checkbox", id: `atm${i}` }), signedOn = h("input", { type: "date", id: `son${i}`, max: today });
+        const how = h("fieldset", { class: "howbox" }, h("legend", {}, "How they confirmed"),
+          h("label", { class: "check", for: `atm${i}` }, atMeeting, " They confirmed it here, at the meeting"),
+          h("div", { class: "row" }, h("label", { for: `son${i}` }, "They signed the paper form on"), signedOn));
+        return h("div", { class: "card" }, h("h3", {}, w.name),
+          h("p", { class: "hint" }, w.received), h("p", { class: "hint" }, w.asked ? `Waiting for ${w.asked} to confirm as sponsor.` : "No sponsor yet."),
+          h("div", { class: "row sponsorrow" }, h("label", { for: `sp${i}` }, w.asked_id ? "Change sponsor" : "Sponsor"), who), how,
+          h("div", { class: "row" }, h("button", { class: "btn small", onclick: () => !who.value ? alert("Pick the sponsor first.") : !(atMeeting.checked || signedOn.value) ? alert("Tick that they confirmed here, or give the day they signed the paper form.")
+            : send(w.id, { member: who.value, at_meeting: atMeeting.checked, signed_on: signedOn.value }, "sponsor") }, "Record the sponsor")));
+      });
+      box.replaceChildren(...waiting, ...A.people.map((p, i) => {
         const b = p.ballot;
-        const yes = h("input", { type: "number", min: 0, max: 9999, value: b && !b.accepted ? b.yes : "", size: 4, id: `yes${i}` });
-        const no = h("input", { type: "number", min: 0, max: 9999, value: b && !b.accepted ? b.no : "", size: 4, id: `no${i}` });
-        const count = () => ({ yes: yes.value === "" ? null : +yes.value, no: no.value === "" ? null : +no.value });
+        const yes = h("input", { type: "number", min: 0, max: 9999, value: b && !b.accepted ? b.yes : "", placeholder: "0", size: 4, id: `yes${i}` });
+        const no = h("input", { type: "number", min: 0, max: 9999, value: b && !b.accepted ? b.no : "", placeholder: "0", size: 4, id: `no${i}` });
+        const count = () => ({ yes: yes.value === "" ? 0 : +yes.value, no: no.value === "" ? 0 : +no.value });  // an empty box is none
         const status = b ? h("p", { class: "msg ok", role: "status" }, b.accepted ? "Accepted." : `${b.yes}\u2013${b.no}: ${b.passed ? "passed" : "not passed"}. The minutes say so; submitting them ${b.passed ? "records it" : "turns the application down"}.`) : null;
-        return h("div", { class: "card" }, h("h3", {}, p.name), h("p", { class: "hint" }, `Sponsored by ${p.sponsor}.`),
+        return h("div", { class: "card" }, h("h3", {}, p.name), h("p", { class: "hint" }, `Sponsored by ${p.sponsor}. ${p.received}.`),
           !p.can_vote ? h("p", { class: "hint" }, `Not up for a vote yet: it can be recorded ${p.due}.`)
             : A.vote ? h("div", { class: "row" },
               h("label", { for: `yes${i}` }, "Yes"), yes, h("label", { for: `no${i}` }, "No"), no,
               h("span", { class: "hint" }, `${here} members present. Passes under: ${A.rule}.`),
-              h("button", { class: "btn small", onclick: () => send(p.id, count()) }, b ? "Replace the count" : "Record the vote"))
+              h("button", { class: "btn small", onclick: () => yes.value === "" && no.value === "" ? alert("Type the count: how many voted yes, and how many no (an empty box counts as 0).") : send(p.id, count()) }, b ? "Replace the count" : "Record the vote"))
               : h("div", { class: "row" }, h("button", { class: "btn small", onclick: () => send(p.id, {}) }, b ? "Accepted" : "Accept them")),
           status);
       }));
@@ -774,9 +791,10 @@
       box.className = ""; box.innerHTML = await r.text(); top.hidden = end.hidden = false;
     }).catch(() => { box.className = "msg warn"; box.textContent = "The preview didn't load, so the minutes can't be submitted yet. Go back a step and return to Review to try again."; });
     const missing = present().filter((k) => !S.done.includes(k));
-    const invites = M.guests.filter(inviteDue);
+    const invites = M.guests.filter(inviteDue), applied = M.guests.filter((g) => visitNo(g) >= D.invite_after && appStep(g));
     return h("div", {},
       h("h2", {}, "Review"),
+      applied.length ? h("p", { class: "hint" }, applied.map((g) => `${g.name}: ${appStep(g).toLowerCase()}.`).join(" ")) : null,
       invites.length ? h("div", { class: "invitebox" }, `Before closing: invite ${invites.map((g) => `${g.name} (${ordinal(visitNo(g))} visit)`).join(", ")} to apply for membership.`,
         invites.map(inviteRow)) : null,
       missing.length ? h("p", { class: "hint" }, `No report recorded for: ${missing.map(label).join(", ")}.`) : null,

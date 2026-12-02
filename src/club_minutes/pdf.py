@@ -164,6 +164,7 @@ def application_base(club, rec: dict, rp_id: str | None = None, preview: bool = 
         a=rec, doc=doc, logo=_kept_logo(doc["logo"]), second=_kept_second(doc["second"]), requirements=richtext.render(doc["requirements"], True),
         rows=_rows(rec.get("answers") or []), sig_css=Markup(signatures.pdf_css({(rec.get("signed") or {}).get("font"), signatures.PLAIN})), statement=richtext.render(rec.get("statement") or "", True),
         recorder=rec.get("paper_by_name") or club.name(rec.get("paper_by")),
+        received=dt.date.fromisoformat(rec["received"]).strftime(doc["dates"]) if rec.get("received") else "",
         when=when, confirms=richtext.render(doc["confirms"], True), credit=doc["credit"],
         sheet=doc.get("sheet") or applications.sheet_colour(), preview=preview)  # sheet: one signed before the colour was kept: today's
     laid = _layout(html)
