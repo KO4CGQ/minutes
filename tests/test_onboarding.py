@@ -1,4 +1,5 @@
 """Guest to member: the candidate in the minutes, the vote, Add as a member, the fees on the PDF, the purge."""
+import dataclasses
 import datetime as dt
 import time
 
@@ -187,3 +188,16 @@ def test_minutes_started_before_the_sponsor_confirmed_list_the_candidate_when_re
     assert not a.by_slug["2026-11-12"].items(applications.SECTION)
     candidate(with_env)
     assert meeting(a, "2026-11-12").items(applications.SECTION)  # Start meeting again (Continue) picks them up
+
+
+def test_a_voted_candidate_already_on_the_roster_becomes_a_member_at_the_daily_run(with_env):
+    club, _, _aid, _a = candidate(with_env)
+    with applications.edit() as items:
+        items[0]["club"]["voted"] = "2026-12-01"
+    pat = dataclasses.replace(club.members["n0cccc"], id="mnew001", first="Pat", last="Visitor", email="pat@example.org", member_since="2026-12-03")
+    club.members["mnew001"] = pat  # added to the roster, but the link back to the application was lost
+    voted = dt.datetime(2026, 12, 1).timestamp()
+    assert applications.purge(club, voted + 91 * 86400) == 0  # not deleted as an unfinished candidate
+    item = applications.load()["items"][0]
+    assert item["state"] == "member" and item["member"] == "mnew001"
+    assert item["club"]["initiated"] == "2026-12-03"  # the day they joined, not the day the job linked it

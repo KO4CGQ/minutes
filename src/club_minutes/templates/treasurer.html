@@ -17,7 +17,7 @@
       <label>Amount<input name="amount" inputmode="decimal" required value="{{ '%d'|format(rate(cfg, 'certificate', '2000-01-01') // 100) }}"></label></div>
     <label>Note<input name="note" maxlength="300" placeholder="e.g. from the old ledger"></label>
     <div class="formrow"><button class="btn small">Record the {{ cert().short }}</button></div></form></details>{% endif %}
-<p class="hint">Dues are {{ dues_text(rate_step(cfg, 'dues', today), true) }}{% if cfg.start %} since {{ fmt(cfg.start) }} (or since joining){% endif %}, plus {% if module('chow') %}{{ money(rate(cfg, 'missed_chow', today)) }} for each missed chow night and {% endif %}the {{ money(rate(cfg, 'initiation', today)) }} initiation fee for new members. {{ cfg.arrears_periods }} {{ rate_step(cfg, 'dues', today).period }}s or more behind is in red.</p>
+<p class="hint">Dues are {{ dues_text(rate_step(cfg, 'dues', today), true) }}{% if cfg.start %} since {{ fmt(cfg.start) }} (or since joining){% endif %}, plus {% if module('chow') %}{{ money(rate(cfg, 'missed_chow', today)) }} for each missed chow night and {% endif %}the {{ money(rate(cfg, 'initiation', today)) }} initiation fee for new members. {{ cfg.arrears_periods }} {{ rate_step(cfg, 'dues', today).period }}{{ 's' if cfg.arrears_periods != 1 }} or more behind is in red.</p>
 <nav class="tabs small"><a href="/treasurer?tab=standing" class="{{ 'on' if not everyone }}">Owe something ({{ owing }})</a><a href="/treasurer?tab=standing&everyone=1" class="{{ 'on' if everyone }}">Everyone ({{ standings|length }})</a></nav>
 <table class="list"><thead><tr><th>Member</th><th class="n">Owes</th><th class="n">{{ rate_step(cfg, 'dues', today).period|capitalize }}s</th>{% if module('chow') %}<th class="n opt">Missed chow</th>{% endif %}{% if cert() %}<th>{{ cert().short|capitalize }}</th>{% endif %}</tr></thead>
 <tbody>{% for x in standings if everyone or x.owed > 0 or x.certificate_late %}<tr{% if x.behind %} class="late"{% endif %}><td><a href="{{ club.member_url(x.member) }}?from=treasurer">{{ club.name(x.member) }}</a>{% if x.suspended %} <span class="chip late">suspended</span>{% endif %}</td>
@@ -114,7 +114,7 @@
     <label>Behind after ({{ rate_step(cfg, 'dues', today).period }}s)<input type="number" name="arrears_periods" min="1" max="52" value="{{ cfg.arrears_periods }}" {{ ro }}></label>
     {% if cert() %}<label>Years to buy the {{ cert().short }}<input type="number" name="certificate_years" min="0" max="10" value="{{ cfg.certificate_years }}" {{ ro }}></label>{% else %}<input type="hidden" name="certificate_years" value="{{ cfg.certificate_years }}">{% endif %}
   </div>
-  <label class="check"><input type="checkbox" name="alerts" value="1" {{ 'checked' if cfg.alerts }} {{ ro }}> Email the Treasurer and the Board when a member reaches that many {{ rate_step(cfg, 'dues', today).period }}s behind (only when On; the app never suspends anyone)</label>
+  <label class="check"><input type="checkbox" name="alerts" value="1" {{ 'checked' if cfg.alerts }} {{ ro }}> Email the Treasurer and the Board when a member reaches that many {{ rate_step(cfg, 'dues', today).period }}{{ 's' if cfg.arrears_periods != 1 }} behind (only when On; the app never suspends anyone)</label>
   <p class="hint">Nothing is owed before the start date: enter older balances as adjustments. Preview is for checking the figures: officers see everything, members see nothing, and no emails go out.</p>
   {% if edit %}<div class="formrow"><button class="btn small">Save</button></div>{% endif %}
 </form>
