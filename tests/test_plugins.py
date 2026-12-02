@@ -350,7 +350,7 @@ def test_features_and_the_data_page_show_declarations_escaped_and_visitors_see_o
     assert "/privacy" not in client(a, "m1").get("/help").text  # not linked until the app's own sections are written (#68)
 
 
-def test_send_only_to_a_declared_https_host_and_logs_no_query_or_body(env, monkeypatch):
+def test_send_only_to_a_declared_https_host_and_logs_no_path_query_or_body(env, monkeypatch):
     seen = []
     monkeypatch.setattr(plugins.httpx, "request", lambda m, u, **kw: seen.append((m, u, kw)) or types.SimpleNamespace(status_code=204))
     env[0].save_site_settings({("plugins", "hello"): True})
@@ -362,7 +362,7 @@ def test_send_only_to_a_declared_https_host_and_logs_no_query_or_body(env, monke
     assert api.send("post", "https://API.example.org/v1/hi?key=secret", json={"name": "Jane"}).status_code == 204
     assert seen[0][2]["timeout"] == 10 and seen[0][2]["follow_redirects"] is False
     line = (clubmod.DATA / plugins.CALLS_LOG).read_text()
-    assert '"host": "api.example.org"' in line and '"path": "/v1"' in line and '"status": 204' in line
+    assert '"host": "api.example.org"' in line and '"status": 204' in line and "/v1" not in line
     assert "secret" not in line and "Jane" not in line
 
 
@@ -401,12 +401,12 @@ def test_video_guest_names_are_capped_and_stripped_of_control_and_bidi_character
     assert len(plugins._guest_name("x" * 500)) == 100
 
 
-def test_the_calls_log_keeps_only_the_first_part_of_the_path(env, monkeypatch):
+def test_the_calls_log_keeps_no_part_of_the_path(env, monkeypatch):
     monkeypatch.setattr(plugins.httpx, "request", lambda m, u, **kw: types.SimpleNamespace(status_code=204))
     env[0].save_site_settings({("plugins", "hello"): True})
     plugins.LOADED["hello"].api.send("POST", "https://api.example.org/hooks/SECRET-TOKEN/x?k=v")
     line = (clubmod.DATA / plugins.CALLS_LOG).read_text()
-    assert '"path": "/hooks"' in line and "SECRET" not in line
+    assert "hooks" not in line and "SECRET" not in line and '"host": "api.example.org"' in line
 
 
 def test_a_torn_opened_file_counts_as_now(tmp_path):

@@ -40,3 +40,28 @@ def test_every_audit_log_append_takes_the_log_lock(tmp_path, monkeypatch):
     assert len(held) == 4
     assert all(len((tmp_path / n).read_text().splitlines()) == 1
                for n in ("chow-log.jsonl", "treasurer-log.jsonl", "calendar-log.jsonl", "profile-changes.jsonl"))
+
+
+def test_the_admin_and_api_log_appends_take_the_log_lock_too(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    import pytest
+    from fastapi import HTTPException
+
+    from club_minutes import web
+    held = []
+
+    @contextlib.contextmanager
+    def locked():
+        held.append(1)
+        yield
+    monkeypatch.setattr(auth, "_log_locked", locked)
+    monkeypatch.setattr(web, "DATA", tmp_path)
+    req = SimpleNamespace(state=SimpleNamespace(real_member="n0call"), client=None)
+    web._admin_log(req, what="x")
+    assert len(held) == 1 and (tmp_path / "admin-log.jsonl").exists()
+    monkeypatch.setenv("CLUB_MINUTES_ROSTER_API_TOKEN", "t")
+    req = SimpleNamespace(client=SimpleNamespace(host="127.0.0.1"), headers={"authorization": "Bearer wrong"})
+    with pytest.raises(HTTPException):  # 403: the attempt is logged all the same
+        web.roster_api(req)
+    assert len(held) == 2 and (tmp_path / "api-log.jsonl").exists()

@@ -213,7 +213,7 @@ def tick(club: Club, url: str, now: float | None = None) -> bool:
     club.save_app_admins(club.app_admins | {r["nominee"]})
     club.save_suspended(club.suspended | set(r["suspend"]))
     _save(None)
-    with (DATA / "admin-log.jsonl").open("a") as f:  # logged first: a mail error mustn't lose it
+    with auth._log_locked(), (DATA / "admin-log.jsonl").open("a") as f:  # logged first: a mail error mustn't lose it
         f.write(json.dumps({"at": int(time.time()), "member": r["by"], "recovery_done": r["nominee"], "suspended": r["suspend"]}) + "\n")
     _tell(club, "Recovering admin access: done", f"{club.name(r['nominee'])} is now an admin." + (
         f" {', '.join(club.name(a) for a in r['suspend'])} {'is' if len(r['suspend']) == 1 else 'are'} suspended as admin; "
