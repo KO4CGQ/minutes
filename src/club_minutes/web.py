@@ -4227,7 +4227,8 @@ async def application_paper(request: Request):
     except ValueError as e:
         return RedirectResponse("/guests?error=" + quote(str(e)), status_code=303)
     return RedirectResponse("/guests?note=" + quote(f"{guest}'s paper application is recorded: "
-                            + ("a candidate." if a["state"] == "candidate" else f"{archive.club.name(a['sponsor']['id'])} has been asked to confirm.")), status_code=303)
+                            + ("a candidate." if a["state"] == "candidate" else f"{archive.club.name(a['sponsor']['id'])} has been asked to confirm."
+                               if a["sponsor"]["id"] else "no sponsor yet. When they have one, pick them under Their sponsor.")), status_code=303)
 
 
 @app.post("/applications/{aid}/withdraw")

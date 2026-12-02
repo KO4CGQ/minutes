@@ -590,13 +590,17 @@ def notify_submitted(club: Club, a: dict, url: str) -> None:
 def record_paper(club: Club, guest: str, mid: str, signed: bool, url: str, by: str, now: float | None = None) -> dict:
     """A paper application handed in at a meeting: from here it follows the online path (the sponsor asked, or already
     confirmed when they signed the paper; then listed, voted on, added). The details stay on the paper until Add a
-    member. `by`: who recorded it (kept, and on the PDF: no one confirmed a signed one in the app). ValueError says why not."""
+    member. `by`: who recorded it (kept, and on the PDF: no one confirmed a signed one in the app). No `mid`: no sponsor
+    yet; it waits, submitted, as an online one whose sponsor matched no one does, until Ask this sponsor picks one.
+    ValueError says why not."""
     now = int(now or time.time())
-    if mid not in club.members or club.members[mid].status.lower() != "active":
+    if not mid and signed:
+        raise ValueError("Pick the sponsor who signed the paper, or untick that they signed.")
+    if mid and (mid not in club.members or club.members[mid].status.lower() != "active"):
         raise ValueError("Pick an Active member as the sponsor.")
     if signed and mid == by:
         raise ValueError("Someone else records a paper application you signed as the sponsor.")
-    if not signed and not club.members[mid].email:
+    if mid and not signed and not club.members[mid].email:
         raise ValueError(f"{club.name(mid)} has no email address to be asked: tick that they signed the paper, or pick another sponsor.")
     if turned_down_recently(club, guest, "", now):
         raise ValueError(f"They applied before, and the club turned them down less than {club.membership['reapply_months']} months ago.")
@@ -612,12 +616,12 @@ def record_paper(club: Club, guest: str, mid: str, signed: bool, url: str, by: s
             items.append(a)
         a.update(paper=True, paper_by=by, paper_by_name=club.name(by), doc=_doc(club, now), email="", state="candidate" if signed else "submitted", token_hash=None, sent=now, used=now, updated=now,
                  expires=now, form=form, answers=[], statement="", signed={"name": form["name"], "at": now},
-                 sponsor={"typed": "", "id": mid, "asked": now, "answer": "yes" if signed else None, "at": now if signed else None, "on_paper": signed,
+                 sponsor={"typed": "", "id": mid or None, "asked": now if mid else None, "answer": "yes" if signed else None, "at": now if signed else None, "on_paper": signed,
                           **({"name": club.name(mid)} if signed else {})}, ink=[], slots=None)
         if signed:
             ink(a, "sponsor", f"{club.name(mid)} signed the paper form (as recorded by {club.name(by)})")
         a = json.loads(json.dumps(a))
-    if not signed:
+    if mid and not signed:  # no sponsor yet: whoever recorded it picks one later (Ask this sponsor)
         try:
             _ask(club, a, url)
         except Exception:

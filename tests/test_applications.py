@@ -670,6 +670,21 @@ def test_a_paper_application_follows_the_online_path(env):
     assert "applied%20already" in as_("n0aaaa").post("/guests/apply", data={"guest": "Pat Visitor", "email": "p@example.org"}, follow_redirects=False).headers["location"]
 
 
+def test_a_paper_application_can_wait_for_a_sponsor(env):
+    club, as_, sent, _ = env
+    r = as_("n0aaaa").post("/applications/paper", data={"guest": "Pat Visitor", "sponsor": "", "signed": "1"}, follow_redirects=False)
+    assert "untick%20that%20they%20signed" in r.headers["location"] and not applications.load()["items"]  # signed, but by whom?
+    n = len(sent)
+    r = as_("n0aaaa").post("/applications/paper", data={"guest": "Pat Visitor", "sponsor": ""}, follow_redirects=False)
+    assert "no%20sponsor%20yet" in r.headers["location"] and len(sent) == n  # nobody to ask yet: no email
+    a = applications.load()["items"][0]
+    assert a["state"] == "submitted" and a["paper"] and a["sponsor"]["id"] is None
+    assert "Ask this sponsor" in as_("n0aaaa").get("/guests").text  # waits on Guests for one to be picked
+    applications.ask_sponsor(club, a["id"], "n0cccc", "http://testserver")
+    a = applications.load()["items"][0]
+    assert a["sponsor"]["id"] == "n0cccc" and a["state"] == "submitted" and len(sent) > n  # asked, as for an online one
+
+
 def test_paper_keeps_a_declined_online_application_and_needs_a_sponsor_to_ask(env, monkeypatch):
     club, as_, sent, _ = env
     _, token = send_link(as_, sent)
