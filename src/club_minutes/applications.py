@@ -582,7 +582,7 @@ def notify_submitted(club: Club, a: dict, url: str) -> None:
                 f"The club will write to that one from now on. If it wasn't you who sent it, please tell the club.\n\n{club.sign_off}\n{branding.name(club)}"))
         auth.send_email(a["form"]["email"], f"Your application to {club_name(club)}", only_to=only, to_self=True, body=(
             f"Hello {name},\n\nThank you for applying to {club_name(club)}: your application has arrived. "
-            f"Your sponsor will be asked to confirm, and the club will be in touch.\n\n{club.sign_off}\n{branding.name(club)}"))
+            f"{'Your sponsor will be asked to confirm, and the club' if sid else 'The club'} will be in touch.\n\n{club.sign_off}\n{branding.name(club)}"))
     except Exception:
         log.exception("couldn't send the emails for application %s", a["id"])
 
@@ -779,6 +779,17 @@ def purge(club: Club, now: float | None = None) -> int:
     Returns how many items were changed or deleted."""
     now = now or time.time()
     n = 0
+    for a in load()["items"]:  # added to the roster but the link was lost (a restart between the two): same name and email
+        try:
+            if a["state"] == "candidate" and a["club"].get("voted") and (m := next((m for m in club.members.values() if m.email and m.email.lower() == a["form"]["email"].lower()
+                                                                                    and m.name.lower().split() == a["form"]["name"].lower().split()), None)):
+                try:  # the day they joined, not today: it's inked on their application
+                    joined = dt.datetime.combine(dt.date.fromisoformat(m.member_since or ""), dt.time(12)).timestamp()
+                except ValueError:
+                    joined = now
+                became_member(a["id"], m.id, joined)
+        except Exception:
+            log.exception("Purge couldn't link application %s", a.get("id") if isinstance(a, dict) else "?")
     with edit() as items:
         for a in list(items):
             try:  # one damaged item must not stop the rest

@@ -364,6 +364,7 @@ def test_membership_settings_defaults_save_and_back_to_club_yaml(env, monkeypatc
     before = club.site_settings
     for bad, why in ((form | {"link_days": "0"}, "from 1 to 365"), (form | {"vote_passes": "coin"}, "pick one"), (form | {"listed_by": "weeks"}, "days or meetings"),
                      (form | {"type0": "grid", "qcols0": ""}, "give cols"), (form | {"type1": "one"}, "give options"),
+                     (form | {"invite": ""}, "needs {link}"), (form | {"keep_days": ""}, "from 1 to 3650"), (form | {"keep_turned_n": ""}, "from 1 to 1200"),
                      (form | {"invite": "Hello {guest}"}, "needs {link}"), (form | {"invite": "{link} {name}"}, "not {name}")):
         assert why in admin.post("/admin/site/membership", data=bad).text and club.site_settings == before, why
     preview = admin.post("/admin/site/membership/preview", data=form | {"label2": "Favorite band?", "type2": "one", "options2": "20 m\n40 m", "required2": "1", "rows": "3", "welcome": "**Hi** there"})
@@ -431,6 +432,19 @@ def test_a_club_with_its_own_secretary_role_still_gets_the_new_permission(tmp_pa
     c = Club(FIX / "test-club.yaml", roster=PEOPLE)
     assert "applications" in c.role_table()["secretary"]["perms"]
     c.save_roles(c.role_table())  # and Roles saves again
+
+
+def test_the_arrived_email_mentions_the_sponsor_only_when_one_is_known(env):
+    club, as_, sent, _ = env
+    for typed, asked in (("N0CCCC", True), ("Zed", False)):
+        _, token = send_link(as_, sent)
+        sent.clear()
+        as_(None).post(f"/apply/{token}", data=good(club, token, sponsor=typed))
+        body = next(m["body"] for m in sent if m["to"] == "pat@example.org")
+        assert ("Your sponsor will be asked to confirm, and the club will be in touch." if asked else "The club will be in touch.") in body
+        assert ("sponsor" in body) is asked
+        with applications.edit() as items:
+            items.clear()
 
 
 def test_the_sponsor_is_typed_and_unmatched_or_empty_waits_for_someone_to_pick(env):

@@ -168,24 +168,24 @@
 </div>
 <p class="hint">The leader console reminds the leader when a guest reaches that many visits, and the Guests page then offers to email them the application.</p></details>
 <details class="card sitesec"><summary><h2>How long applications are kept {{ origin('membership.keep_member' if 'membership.keep_member' in here_keys else 'membership.keep_turned_n' if 'membership.keep_turned_n' in here_keys else 'membership.keep_days') }}</h2></summary>
-{% macro period(k, label) %}<span><input id="m-{{ k }}" type="number" name="{{ k }}_n" min="1" max="1200" value="{{ m[k ~ '_n'] }}" required> <select name="{{ k }}_unit" aria-label="{{ label }}: counted in">{% for u, ul in keep_units.items() %}<option value="{{ u }}"{{ ' selected' if m[k ~ '_unit'] == u }}>{{ ul }}</option>{% endfor %}</select></span>{% endmacro %}
+{% macro period(k, label) %}<span><input id="m-{{ k }}" type="number" name="{{ k }}_n" min="1" max="1200" value="{{ m[k ~ '_n'] }}"> <select name="{{ k }}_unit" aria-label="{{ label }}: counted in">{% for u, ul in keep_units.items() %}<option value="{{ u }}"{{ ' selected' if m[k ~ '_unit'] == u }}>{{ ul }}</option>{% endfor %}</select></span>{% endmacro %}
 <div class="fmtgrid">
 <label for="m-km">A new member's</label><select id="m-km" name="keep_member">{% for k, label in keep_member.items() %}<option value="{{ k }}"{{ ' selected' if m.keep_member == k }}>{{ label }}</option>{% endfor %}</select><span></span>
 <label for="m-keep_member">That long after signing or leaving</label>{{ period('keep_member', "A new member's") }}<span></span>
 <label for="m-keep_turned">One the club turned down</label>{{ period('keep_turned', 'Turned down') }}<span></span>
 <label for="m-keep_withdrawn">A withdrawn one</label>{{ period('keep_withdrawn', 'Withdrawn') }}<span></span>
-<label for="m-keep">An unfinished one</label><span><input id="m-keep" type="number" name="keep_days" min="1" max="3650" value="{{ m.keep_days }}" required> days</span><span></span>
+<label for="m-keep">An unfinished one</label><span><input id="m-keep" type="number" name="keep_days" min="1" max="3650" value="{{ m.keep_days }}"> days</span><span></span>
 </div>
 <p class="hint">Then it's deleted, answers, PDF and all. While they're a member: until 90 days after they leave, as with their other details. One turned down then keeps only the name and email until they may apply again. Unfinished: after its link ran out unused, after the sponsor said no, or when nobody voted.</p></details>
 <details class="card sitesec"><summary><h2>The vote</h2></summary>
 <div class="fmtgrid">
-<label for="m-listed">How long a candidate is listed in the minutes before the vote</label><span><input id="m-listed" type="number" name="listed_days" min="0" max="365" value="{{ m.listed_days }}" required> <select name="listed_by" aria-label="Counted in">{% for k, label in listed_by.items() %}<option value="{{ k }}"{{ ' selected' if m.listed_by == k }}>{{ label }}</option>{% endfor %}</select></span>{{ origin('membership.listed_by' if 'membership.listed_by' in set_here or 'membership.listed_by' in here_keys else 'membership.listed_days') }}
+<label for="m-listed">How long a candidate is listed in the minutes before the vote</label><span><input id="m-listed" type="number" name="listed_days" min="0" max="365" value="{{ m.listed_days }}"> <select name="listed_by" aria-label="Counted in">{% for k, label in listed_by.items() %}<option value="{{ k }}"{{ ' selected' if m.listed_by == k }}>{{ label }}</option>{% endfor %}</select></span>{{ origin('membership.listed_by' if 'membership.listed_by' in set_here or 'membership.listed_by' in here_keys else 'membership.listed_days') }}
 <label for="m-vote">A vote</label><label class="check"><input id="m-vote" type="checkbox" name="vote" value="1"{{ ' checked' if m.vote }}> <span>Members vote on each candidate (unticked: the officers accept the application)</span></label>{{ origin('membership.vote') }}
 <label for="m-pass">What passes</label><select id="m-pass" name="vote_passes">{% for k, label in vote_passes.items() %}<option value="{{ k }}"{{ ' selected' if m.vote_passes == k }}>{{ label }}</option>{% endfor %}</select>{{ origin('membership.vote_passes') }}
 </div>
 <p class="hint">Days count from the first meeting they're listed at; meetings, how many they're listed at before the one with the vote. 0: the vote is at the next meeting after they apply.</p></details>
 <details class="card sitesec"><summary><h2>The invitation email {{ origin('membership.invite') }}</h2></summary>
-<label class="sr" for="m-invite">The invitation email</label><textarea id="m-invite" name="invite" rows="8" maxlength="5000" required>{{ m.invite }}</textarea>
+<label class="sr" for="m-invite">The invitation email</label><textarea id="m-invite" name="invite" rows="8" maxlength="5000">{{ m.invite }}</textarea>
 <p class="hint">Plain text, sent when a guest is sent the application; the club's sign-off follows it.</p>{{ words(invite_words, 'invite', 'the invitation email') }}</details>
 <details class="card sitesec"><summary><h2>The club's statement {{ origin('membership.statement') }}</h2></summary>
 <label class="sr" for="m-stmt">The club's statement</label><textarea data-format id="m-stmt" name="statement" rows="6" maxlength="5000">{{ m.statement }}</textarea>
