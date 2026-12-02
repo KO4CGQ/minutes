@@ -418,7 +418,7 @@ def test_a_notice_goes_to_members_once_per_change(env, monkeypatch):
     e = _meeting(club)
     meetings.cancel(club, e["id"], THU.isoformat(), "Holiday", "sec", "https://example.org")
     meetings.cancel(club, e["id"], THU.isoformat(), "Holiday", "sec", "https://example.org")
-    assert len(mail) == 1 and "No meeting on" in mail[0][1] and "Holiday" in mail[0][2] and "amy@example.org" in mail[0][0]
+    assert len(mail) == 1 and "No meeting on" in mail[0][1] and "Reason: Holiday" in mail[0][2] and "amy@example.org" in mail[0][0]
     assert "old@example.org" not in mail[0][0] and len(mail[0][0]) == 5  # not the Silent Key
     meetings.move(club, e["id"], (THU + dt.timedelta(days=7)).isoformat(), (THU + dt.timedelta(days=8)).isoformat(), "18:00", "", "sec")
     assert len(mail) == 2 and "Meeting moved" in mail[1][1] and "→" in mail[1][1]
@@ -462,3 +462,18 @@ def test_chow_goes_with_a_move_and_back_with_the_put_back_and_members_are_told(e
     mail.clear()
     meetings.restore(club, e["id"], nxt.isoformat(), "sec")
     assert any("back on" in m for m in mail)
+
+
+def test_cancelling_a_moved_night_takes_its_chow_back_and_off(env, monkeypatch):
+    from club_minutes import meetings
+    club, s, _ = env
+    club.modules["chow"] = True
+    nxt = THU + dt.timedelta(days=7)
+    to = nxt + dt.timedelta(days=2)
+    s["nights"] = {nxt.isoformat(): {"member": "bob", "status": "scheduled"}}
+    chow.save(s)
+    e = _meeting(club)
+    meetings.move(club, e["id"], nxt.isoformat(), to.isoformat(), "", "", "sec")
+    meetings.cancel(club, e["id"], nxt.isoformat(), "Holiday", "sec")
+    nights = chow.load()["nights"]
+    assert to.isoformat() not in nights and nights[nxt.isoformat()] == {"member": None, "status": "none", "note": "No meeting (Holiday)"}
