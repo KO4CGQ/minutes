@@ -40,10 +40,10 @@ def test_stage_sync_mirrors_prod_but_keeps_stages_own(tmp_path):
     prod, stage = tmp_path / "prod", tmp_path / "stage"
     (prod / "meetings").mkdir(parents=True), stage.mkdir()
     for f, text in {"roster.json": "prod roster", "meetings/m.md": "prod", "auth.sqlite": "PROD SIGN-INS",
-                    "email-log.jsonl": "prod mail", "update-settings.json": '{"on": true}'}.items():
+                    "email-log.jsonl": "prod mail", "update-settings.json": '{"on": true}', "branding.json": "prod colours"}.items():
         (prod / f).write_text(text)
     for f, text in {"roster.json": "edited on stage", "auth.sqlite": "stage passkeys", "email-log.jsonl": "stage mail",
-                    "stage-sync-paused": "x", "leftover.json": "made on stage"}.items():
+                    "stage-sync-paused": "x", "leftover.json": "made on stage", "branding.json": "stage colours"}.items():
         (stage / f).write_text(text)
     env = {**os.environ, "CLUB_MINUTES_DATA": str(stage), "STAGE_SYNC_FROM": f"{prod}/", "STAGE_OWNER": "", "STAGE_RESTART": "true"}
     script = str(Path(__file__).parents[1] / "deploy" / "stage-sync.sh")
@@ -53,11 +53,12 @@ def test_stage_sync_mirrors_prod_but_keeps_stages_own(tmp_path):
     assert subprocess.run([script], env=env, check=False).returncode == 0
     assert (stage / "roster.json").read_text() == "prod roster" and (stage / "meetings/m.md").read_text() == "prod"
     assert (stage / "auth.sqlite").read_text() == "stage passkeys" and (stage / "email-log.jsonl").read_text() == "stage mail"
+    assert (stage / "branding.json").read_text() == "stage colours"  # stage's own colours, to tell it from prod
     assert not (stage / "update-settings.json").exists() and not (stage / "leftover.json").exists()
     st = json.loads((stage / "stage-sync-status.json").read_text())
     assert st["ok"] and st["by"] == "n0zaaa" and not (stage / "stage-sync-request").exists()
     assert (prod / "auth.sqlite").read_text() == "PROD SIGN-INS" and sorted(p.name for p in prod.iterdir()) == [
-        "auth.sqlite", "email-log.jsonl", "meetings", "roster.json", "update-settings.json"]  # prod untouched
+        "auth.sqlite", "branding.json", "email-log.jsonl", "meetings", "roster.json", "update-settings.json"]  # prod untouched
 
 
 def test_stage_page_sync_now_and_pause(monkeypatch, tmp_path):
@@ -78,7 +79,7 @@ def test_stage_page_sync_now_and_pause(monkeypatch, tmp_path):
     page = c.get("/admin/stage").text
     assert "STAGING" in page and "prod's data" in page and "No sync yet" in page and "Sync now" in page and "Pause nightly sync" in page
     c.post("/admin/stage", data={"action": "sync"})
-    assert (tmp_path / "stage-sync-request").read_text() == "n0admn" and "starts within seconds" in c.get("/admin/stage").text
+    assert (tmp_path / "stage-sync-request").read_text() == "n0admn" and "502 Bad Gateway" in (pg := c.get("/admin/stage").text) and 'id="syncwait"' in pg and 'nonce="' in pg  # warns of the restart, reloads by itself
     c.post("/admin/stage", data={"action": "pause"})
     assert (tmp_path / "stage-sync-paused").exists() and "Resume nightly sync" in c.get("/admin/stage").text
     c.post("/admin/stage", data={"action": "resume"})
@@ -111,3 +112,6 @@ def test_stage_banner_says_little_to_the_public(monkeypatch):
     monkeypatch.setitem(web.templates.env.globals, "STAGE", True)
     page = TestClient(web.app).get("/login").text
     assert "STAGING" in page and "prod's data" not in page and "email goes only" not in page  # signed out: just "a test copy"
+    assert "<title>🧪 " in page  # the tab says it too
+    monkeypatch.setitem(web.templates.env.globals, "STAGE", False)
+    assert "🧪" not in TestClient(web.app).get("/login").text  # never on the live app
