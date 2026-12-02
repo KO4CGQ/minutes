@@ -9,6 +9,7 @@
    "static/style.css",
    "templates/_avatar.html",
    "templates/_icons.html",
+   "templates/_site_head.html",
    "templates/admin.html",
    "templates/base.html"
   ],
@@ -21,6 +22,7 @@
    "static/style.css",
    "templates/_avatar.html",
    "templates/_icons.html",
+   "templates/_site_head.html",
    "templates/base.html",
    "templates/security.html"
   ],
@@ -36,6 +38,7 @@
    "templates/_business_item.html",
    "templates/_icons.html",
    "templates/_pictures.html",
+   "templates/_site_head.html",
    "templates/base.html",
    "templates/business.html"
   ],
@@ -48,6 +51,7 @@
    "static/style.css",
    "templates/_avatar.html",
    "templates/_icons.html",
+   "templates/_site_head.html",
    "templates/base.html",
    "templates/calendar.html"
   ],
@@ -62,6 +66,7 @@
    "templates/_avatar.html",
    "templates/_icons.html",
    "templates/_pager.html",
+   "templates/_site_head.html",
    "templates/base.html",
    "templates/chow.html"
   ],
@@ -76,6 +81,7 @@
    "templates/_business_item.html",
    "templates/_icons.html",
    "templates/_pictures.html",
+   "templates/_site_head.html",
    "templates/base.html",
    "templates/home.html"
   ],
@@ -90,6 +96,7 @@
    "templates/_business_item.html",
    "templates/_icons.html",
    "templates/_pictures.html",
+   "templates/_site_head.html",
    "templates/base.html",
    "templates/home.html"
   ],
@@ -104,6 +111,7 @@
    "templates/_business_item.html",
    "templates/_icons.html",
    "templates/_pictures.html",
+   "templates/_site_head.html",
    "templates/base.html",
    "templates/home.html"
   ],
@@ -118,6 +126,7 @@
    "templates/_icons.html",
    "templates/_minutes.html",
    "templates/_pictures.html",
+   "templates/_site_head.html",
    "templates/base.html",
    "templates/meeting.html"
   ],
@@ -132,6 +141,7 @@
    "templates/_icons.html",
    "templates/_minutes.html",
    "templates/_pictures.html",
+   "templates/_site_head.html",
    "templates/base.html",
    "templates/meeting.html"
   ],
@@ -145,6 +155,7 @@
    "static/style.css",
    "templates/_avatar.html",
    "templates/_icons.html",
+   "templates/_site_head.html",
    "templates/base.html",
    "templates/offices.html"
   ],
@@ -158,6 +169,7 @@
    "templates/_avatar.html",
    "templates/_icons.html",
    "templates/_multi.html",
+   "templates/_site_head.html",
    "templates/base.html",
    "templates/member_edit.html"
   ],
@@ -171,6 +183,7 @@
    "templates/_avatar.html",
    "templates/_icons.html",
    "templates/_multi.html",
+   "templates/_site_head.html",
    "templates/base.html",
    "templates/site.html"
   ],
@@ -184,6 +197,7 @@
    "templates/_avatar.html",
    "templates/_icons.html",
    "templates/_multi.html",
+   "templates/_site_head.html",
    "templates/base.html",
    "templates/site.html"
   ],
@@ -196,6 +210,7 @@
    "static/style.css",
    "templates/_avatar.html",
    "templates/_icons.html",
+   "templates/_site_head.html",
    "templates/base.html",
    "templates/spending.html"
   ],
@@ -209,6 +224,7 @@
    "static/style.css",
    "templates/_avatar.html",
    "templates/_icons.html",
+   "templates/_site_head.html",
    "templates/base.html",
    "templates/treasurer.html"
   ],
@@ -222,6 +238,7 @@
    "static/style.css",
    "templates/_avatar.html",
    "templates/_icons.html",
+   "templates/_site_head.html",
    "templates/base.html",
    "templates/treasurer.html"
   ],
@@ -235,6 +252,7 @@
    "static/style.css",
    "templates/_avatar.html",
    "templates/_icons.html",
+   "templates/_site_head.html",
    "templates/base.html",
    "templates/treasurer.html"
   ]
@@ -244,28 +262,29 @@
   "static/combo.js": "b54d38f7384e4ca8bfe8ece7bcdd6340f18bd8b66af03061e763d644b331b865",
   "static/fields.js": "f9992447cb7eb6c045dd07da0d62ba56c05a84dd692aa8f37f31911b3744601c",
   "static/format.js": "3ede96842ae796914191646abc0c8415ebb1a0571c14ed69cd42d897680fef98",
-  "static/minutes.css": "31d415f04cbaad0edad71760d3d99f7daf8bc62ecc49680ce12837a779b73b13",
+  "static/minutes.css": "321b725cdf52e1053e21d29db43e45f93d8643d9936c06561ae7e53645011056",
   "static/sort.js": "b7a9af370a7fee958f5ab413ae4d0045f4e1828a0fb082646d1e857131668f39",
-  "static/style.css": "0b7f0b07280c81d22ad20e1e5100123b10ea5efa75a4972dec57ae4afabe6c55",
+  "static/style.css": "5c8a35ebc9d839bf3c28e9008bb17be109cb8c44c86b6c79b2ed59a250f9d34e",
   "templates/_avatar.html": "6706c6fa69201c1a1d29914618a54e5da08322a68108e51c2e0cbb040d7e4feb",
   "templates/_business_item.html": "dc406f5b7f8e1318b0a2063fc4679971546b77084557839678f5470448042355",
-  "templates/_icons.html": "d7909338dc8d708dd8f49e8a15337a8af23a6d24b45f9d0ece1212f682d25c26",
-  "templates/_minutes.html": "48754e3e0a905df6b4c4487032e9a6ce0ad79e3f15c843cf5cb90147f429e822",
+  "templates/_icons.html": "0baa2725fa4130c2f567efc5a002b8ad6e816e8185ee2af6ba914a3dff61cfc2",
+  "templates/_minutes.html": "f502f6e53e003959692db6b883da019b46854548f0f855ef469c15eea51183b7",
   "templates/_multi.html": "7ae8197e904664c3ab5539dcdaea28c8010c992083d4b037949b5f9b71bee0a9",
   "templates/_pager.html": "fbeb9da88534d54fc07b8ce94c3bd17cd9f5af058f0abc232ea837687da3a723",
   "templates/_pictures.html": "244db628cfc3c26d42622c744acd11bcf6ae794382f455712df29f41dd16e885",
-  "templates/admin.html": "0c1a6efb472f31ef6feecddaba69b9b4cfa742570b8692557b82f5545d00e5e1",
-  "templates/base.html": "38c353ab904980f231b1d5a63ddd03818bba5b64126fc8a60aa246401ba074f8",
-  "templates/business.html": "4b5d41a9aa940992407948b2b3ec7e645d4ae8ab00923bcef7539162a908e9f9",
-  "templates/calendar.html": "444da838ded3dbe954e463b2680da316ef6328292b88458b305c999e95f5a665",
-  "templates/chow.html": "031b3ed7d83799ee0c49240040a55a75644fa0465f1d6bfa6235a5131e51cb49",
-  "templates/home.html": "8c27386cc174792b11039a91f146d45519c44bea2bd3515e1bfc1e0d236a73fd",
-  "templates/meeting.html": "42a84762587436d49a0f787c88aeffb5e089625e72e5d241baeed1a00b38c9a8",
-  "templates/member_edit.html": "e9b457591f46d72484f7b301fee4dfbcabc8415cf011b9646254f87203f5d173",
-  "templates/offices.html": "402346c5684b6ee5e39f6ca196f725bb748da06bba91f65a178cfc97bb225703",
+  "templates/_site_head.html": "009e1d0de3e415e73d746464a2d617093c15cc6cc8f1ccd6acf1feb549ef726e",
+  "templates/admin.html": "2baf557c4e533b22bf94b464719c3286cfca524528393d8dd5ff767667584066",
+  "templates/base.html": "abca1e97c52791ae4638b7212e36685a02ea9ad7112cc2c558b7f4f93e94072b",
+  "templates/business.html": "77a381bc988024a57f3f67cc09fc41cffdc097d928e6864e96fe259f8c12c7ab",
+  "templates/calendar.html": "7e416b0609c0c51ef892de1cc5fc0aecf0c0f3cc6a5a4292848243e012fb5bb7",
+  "templates/chow.html": "4388c6a3ea9b36ab04dbcc934b1942d60e1f9877850a2307ccdb44c0ecc02144",
+  "templates/home.html": "ad19542251d253c046f88bcbc3db7b15db87b18dcbddfa77468cd2235b939fcc",
+  "templates/meeting.html": "df4909826059e1281b4620e4953f9a1ade4b0fd4119044bc9231e4ca102f8dff",
+  "templates/member_edit.html": "2dfa16f555cbca6943cf5bda5560d6d9acc55d231712c616b7504549991f463c",
+  "templates/offices.html": "d7caadd8bc5920c3ca6b27997a3d05edeec4348330967d38922f80002e4fa63b",
   "templates/security.html": "97b51043e669fbe6375b13ecdf86f1de1bb82ce2cfaf34d5faca9913bf8d75cd",
-  "templates/site.html": "2f686377189115770b3acb98c4d057a35e868d61ca4ee847f24ac46a6298e6af",
-  "templates/spending.html": "8a23641cd7de0f6c2962805f2e0228d3e88d51be895fef1a1d85363d83b9ccb1",
-  "templates/treasurer.html": "13ea214a5536f704aff8040890f9b1752e9dc829333c1d0e54e88d93a5f2ff4c"
+  "templates/site.html": "454f1a865494e168305064bc98e08f29113c2d1b1b9e02b92ff3555f22593925",
+  "templates/spending.html": "79deecb9af33e87f186b97f3bb78d2c616fa9bf09925a9700698378b0e01adad",
+  "templates/treasurer.html": "6ca086451edc12d04afc735ab5296033188b849b869721803de46ab6b6a4daf6"
  }
 }
