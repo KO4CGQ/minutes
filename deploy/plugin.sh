@@ -64,6 +64,7 @@ main() {
     local kept=("$6"/*.whl)
     if [ "${#kept[@]}" = 1 ] && [ -f "${kept[0]}" ] && [ ! -L "${kept[0]}" ]; then
       install_wheel "${kept[0]}" "$4" "$7" && return 0
+      [ $? != 3 ] || return 1  # refused (osv): a build from the repository brings the same packages
       echo "The kept copy of $3 didn't install; building it from its repository." >&2
     fi
     retry fresh_clone "$1" "$3" "$5/work/src" || return 1
@@ -105,7 +106,13 @@ main() {
     # a package the app has only on some systems (a marker) stays: dropped, a plugin needing it would get it nowhere
     sed -n "/;/! s/^\([A-Za-z0-9][A-Za-z0-9._-]*\)[ =].*/\1 ; sys_platform == 'never'/p" "$2" >"$drop"
     install -d -m 755 "$PLUGINS" && rm -rf "$3.new" || return 1
-    if retry timeout 600 uv pip install -q --dry-run --no-build --python "$APP/.venv/bin/python" -c "$2" "$1" &&  # $1: a .whl
+    local plan fits=1
+    if ! plan=$(retry timeout 600 uv pip install --dry-run --no-build --python "$APP/.venv/bin/python" -c "$2" "$1" 2>&1); then  # $1: a .whl
+      printf '%s\n' "$plan" >&2; fits=""
+    elif ! osv "$plan"; then
+      rm -f "$drop"; return 3  # refused: kept_or_built doesn't build it again
+    fi
+    if [ -n "$fits" ] &&
       retry timeout 600 uv pip install -q --no-build --python "$APP/.venv/bin/python" --target "$3.new" -c "$2" --overrides "$drop" "$1"; then  # .whl
       rm -f "$drop" "$3.new/.lock"; rm -rf "$3.old"  # .lock: uv's, left writable by anyone
       chmod -R go-w "$3.new" || return 1
@@ -114,6 +121,38 @@ main() {
       rm -rf "$drop" "$3.new"
       echo "Install failed. Dependencies must come as wheels (a package that ships only source isn't built as root), at versions that fit the app's own." >&2; return 1
     fi
+  }
+  osv() {  # $1 the dry run's output: ask OSV (osv.dev) about each package it would add from PyPI (names and versions
+    # only). One it lists as malicious (a MAL- advisory) is refused (exit 1); known vulnerabilities are listed, not
+    # refused; no answer, or one that isn't what OSV sends, is said and passed (a night's update isn't held by it). The system's Python, no site; curl for the request (Debian's minimal Python has no http).
+    /usr/bin/python3 -I -S - "$1" <<'PY'
+import json, re, subprocess, sys
+# " + name==version"; the plugin's own package says "(from file://...)" after it: not on PyPI, so not asked
+pk = re.findall(r"^ \+ ([A-Za-z0-9._-]+)==([^\s(]+)\s*$", sys.argv[1], re.M)
+if not pk:
+    sys.exit(0)
+q = json.dumps({"queries": [{"package": {"name": n, "ecosystem": "PyPI"}, "version": v} for n, v in pk]})
+try:  # -q first: not root's .curlrc
+    out = subprocess.run(["curl", "-q", "-sSf", "--max-time", "20", "--max-filesize", "8000000", "-H", "Content-Type: application/json",
+                          "--data-binary", "@-", "https://api.osv.dev/v1/querybatch"], input=q, capture_output=True, text=True, check=True).stdout
+    res = json.loads(out)["results"]
+    assert isinstance(res, list) and len(res) == len(pk) and all(isinstance(r, dict) for r in res)
+    found = [[x.get("id") for x in r.get("vulns") or [] if isinstance(x, dict)] for r in res]
+except Exception:
+    print("Couldn't ask OSV (osv.dev) about the plugin's packages; installing without that check.", file=sys.stderr)
+    sys.exit(0)
+bad = 0
+for (n, v), got in zip(pk, found):
+    # only what an id looks like: the answer's text goes to the Updates page and the update email
+    ids = sorted(i for i in got if isinstance(i, str) and re.fullmatch(r"[A-Za-z0-9._-]{1,40}", i))
+    if mal := [i for i in ids if i.startswith("MAL-")]:
+        print(f"{n} {v} is a known malicious package ({', '.join(mal)}, osv.dev): refused.", file=sys.stderr)
+        bad = 1
+    elif ids:
+        more = f" and {len(ids) - 5} more" if len(ids) > 5 else ""
+        print(f"{n} {v} has known vulnerabilities ({', '.join(ids[:5])}{more}, osv.dev); the plugin's author can move to a fixed version.", file=sys.stderr)
+sys.exit(bad)
+PY
   }
   dist_of() {  # $1 NAME: the package in its folder whose entry point is NAME, read as text (none of its code runs)
     local f d
