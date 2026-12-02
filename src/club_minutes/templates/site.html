@@ -459,7 +459,7 @@
   const f = document.querySelector("form[data-colours]"), main = f.elements.main, bar = f.elements.bar, own = f.elements.own_bar;
   const previews = [...f.querySelectorAll(".tp")], notes = f.querySelector("[data-notes]"), unsaved = f.querySelector(".unsaved");
   const was = { main: main.value, bar: bar.value, own: own.checked, styles: previews.map((p) => p.getAttribute("style")), notes: notes.textContent };
-  let timer;
+  let timer, asked = 0;
   // the hex boxes (no name: never sent): typed or pasted, #4f6f2a, 4f6f2a or #4f6, they set their picker; else marked wrong
   const hexes = [...f.querySelectorAll("[data-hex]")];
   const sync = () => hexes.forEach((x) => { x.value = f.elements[x.dataset.hex].value; x.disabled = f.elements[x.dataset.hex].disabled; x.removeAttribute("aria-invalid"); });
@@ -473,9 +473,10 @@
   const show = async () => {
     bar.disabled = !own.checked; hexes.forEach((x) => { if (x.dataset.hex === "bar") x.disabled = bar.disabled; });
     const q = new URLSearchParams({ main: main.value, bar: own.checked ? bar.value : "" });
-    const r = await fetch("/admin/site/colours/preview?" + q, { headers: { Accept: "application/json" } });
-    if (!r.ok) return;
-    const d = await r.json();
+    const mine = ++asked;
+    const d = await fetch("/admin/site/colours/preview?" + q, { headers: { Accept: "application/json" } })
+      .then((r) => r.ok ? r.json() : null).catch(() => null);  // the page left (Save), or no network
+    if (!d || mine !== asked) return;  // a later change or Cancel came first
     previews.forEach((p) => Object.entries(d[p.dataset.mode]).forEach(([k, v]) => p.style.setProperty(k, v)));
     notes.textContent = d.notes.join(" ");
     unsaved.hidden = false;
@@ -483,6 +484,7 @@
   f.addEventListener("input", () => { clearTimeout(timer); timer = setTimeout(show, 150); });
   f.querySelectorAll(".swatch").forEach((b) => b.addEventListener("click", () => { main.value = b.dataset.colour; sync(); show(); }));
   f.querySelector("[data-cancel]").addEventListener("click", () => {
+    clearTimeout(timer); asked++;
     main.value = was.main; bar.value = was.bar; own.checked = was.own; bar.disabled = !own.checked;
     previews.forEach((p, i) => p.setAttribute("style", was.styles[i])); notes.textContent = was.notes; unsaved.hidden = true; sync();
   });

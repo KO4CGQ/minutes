@@ -228,6 +228,29 @@ def test_every_page_fits_a_phone(tmp_path, monkeypatch, engine):
         hexed += [form.locator("[data-hex=main]").get_attribute("aria-invalid"), form.locator("input[name=main]").input_value()]
         form.locator("[data-cancel]").click()
         hexed += [form.locator("[data-hex=main]").input_value() == form.locator("input[name=main]").input_value()]
+        # Cancel while a preview is about to be asked for, then while its answer is on the way: neither comes back after it;
+        # and a preview that never arrives (the page left, no network) is no script error (a failure goes in `blocked`)
+        form.locator("input[name=main]").fill("#2a4f6f")
+        form.locator("[data-cancel]").click()
+        page.wait_for_timeout(600)
+        late = [form.locator(".unsaved").is_hidden()]
+        held = []
+        page.route("**/admin/site/colours/preview?*", lambda route: held.append(route))
+        with page.expect_request("**/admin/site/colours/preview?*"):
+            form.locator("input[name=main]").fill("#2a4f6f")
+        form.locator("[data-cancel]").click()
+        page.wait_for_timeout(100)
+        serve(held.pop())
+        page.wait_for_timeout(600)
+        late += [form.locator(".unsaved").is_hidden(), light.get_attribute("style") == was]
+        page.unroute("**/admin/site/colours/preview?*")
+        page.route("**/admin/site/colours/preview?*", lambda route: route.abort())
+        path = "a colours preview that never arrives"
+        with page.expect_event("requestfailed"):
+            form.locator("input[name=main]").fill("#2a4f6f")
+        page.wait_for_timeout(300)
+        page.unroute("**/admin/site/colours/preview?*")
+        path = "Site → Colours"
         form.locator("input[name=main]").fill("#4f6f2a")
         form.locator(".unsaved").wait_for(state="visible")
         with page.expect_navigation():
@@ -258,6 +281,7 @@ def test_every_page_fits_a_phone(tmp_path, monkeypatch, engine):
     assert not dim, f"dark mode: text too faint for its background: {dim}"
     assert details == (True, True, True, True), details
     assert hexed == ["#44ff66", "true", "#44ff66", True], hexed  # the box follows Cancel too
+    assert late == [True, True, True], late
     assert dropped == (1, 0, "+ Add a guest", 1), dropped  # added, removed at once, focus on + Add; the saved item keeps Keep it
     assert lists == [["(nobody)", "Jane Doe"]] * 2, lists  # Amy is left out of the other box, whichever she is in
     assert not audit, f"labels, touch targets, repeated button names, form grids, touching cards: {audit}"

@@ -32,6 +32,7 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 - Minutes from before 1.2 no longer show a line between community reports: they look as they did when they were made.
 - A page that needs admin mode now says so on a normal page, with a button to turn it on, instead of a line of code.
 - Turning automatic updates off can no longer be undone by an update check at the same moment.
+- A cancelled change to the club's colours could come back in the preview a moment later.
 
 ### Security
 - Fixes the server's log keeping members' calendar feed addresses and sign-in link tokens.
