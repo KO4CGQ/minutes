@@ -4005,6 +4005,9 @@ def calendar_edit(request: Request, id: str = "", d: str = "", date: str = "", c
         raise HTTPException(404)
 
 
+MEETING_LEADERS = "Meeting nights are cancelled or moved with Cancel or Move, by a meeting leader; only a leader can change a meeting series."
+
+
 @app.post("/calendar/save")
 async def calendar_save(request: Request, mid: str = Depends(me)):
     _calendar_editor(request)
@@ -4021,6 +4024,8 @@ async def calendar_save(request: Request, mid: str = Depends(me)):
             v["chow"] = bool(f.get("chow"))
         with events.locked():
             evs = events.load()
+            if not can_lead_now(request) and (f.get("meeting") or (eid and events.get(evs, eid).get("meeting"))):
+                raise ValueError(MEETING_LEADERS)
             if eid:
                 events.change(evs, eid, d or None, cal, v, scope)
                 action = "changed" if not d else {"this": "changed one date of", "following": "changed this and following dates of",
@@ -4042,6 +4047,19 @@ def calendar_delete(request: Request, id: str = Form(...), d: str = Form(""), sc
     _calendar_editor(request)
     if scope not in events.SCOPES:
         raise HTTPException(404)
+    try:
+        series = events.get(events.load(), id)
+    except KeyError:
+        raise HTTPException(404, "That event isn't on the calendar any more.")
+    if series.get("meeting"):
+        if not can_lead_now(request):
+            return RedirectResponse(f"/calendar?error={quote(MEETING_LEADERS)}", status_code=303)
+        if d and scope == "this":  # one night of a meeting series is a Cancel: members, hooks and chow hear of it
+            try:
+                meetings.cancel(archive.club, id, d, "", mid, base_url(request))
+            except ValueError as x:
+                return RedirectResponse(f"/calendar?error={quote(str(x))}", status_code=303)
+            return RedirectResponse(f"/calendar?start={dt.date.fromisoformat(d)}", status_code=303)  # d is a real date: cancel checked it
     with events.locked():
         evs = events.load()
         try:

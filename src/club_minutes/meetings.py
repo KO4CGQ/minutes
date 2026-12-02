@@ -8,7 +8,7 @@ or rescheduled: one record per original date in the series' `changes` (events.py
 A series has `chow` (default True when absent: the club's first series) to say whether chow goes with it.
 
 Core fires, others react: `on(name, fn)` registers, `fire(name, **kw)` calls. Names (the plugin API's first hooks):
-    meeting_cancelled(club, date, reason, by, url, chow)
+    meeting_cancelled(club, date, reason, by, url, chow, was)   was: the move's datetime when the date had been moved, else None
     meeting_moved(club, date, to (a datetime), reason, by, url, chow, notes)
     meeting_restored(club, date, was (the move's datetime, None for a cancel), by, url, chow, notes)
 `date` is the original date. A listener may append a sentence to `notes` for the leader who made the change.
@@ -105,15 +105,15 @@ def _record(club: Club, eid: str, d: str, by: str, url: str, make, notes: list |
     events.log(by, what, {**e, "start": f"{d}{e['start'][10:]}"})
     notes = [] if notes is None else notes
     kw = {"club": club, "date": day, "by": by, "url": url, "chow": e.get("chow", True), "notes": notes}
+    was = dt.datetime.fromisoformat(old["start"]) if old and old.get("moved") else None
     if new is None:  # put back: members who read "No meeting" or the move are told it's as it was
-        was = dt.datetime.fromisoformat(old["start"]) if old and old.get("moved") else None
         fire("meeting_restored", was=was, **kw)
         _notify(club, day, f"{club.label}: Meeting back on {show_date(day, 'weekday')}",
                 f"The club meeting on {show_date(day, 'weekday')} is back on" + (", at its usual date and time." if was else "."), "", url)
         return True
     kw["reason"] = new.get("reason", "")
     if new.get("cancelled"):
-        fire("meeting_cancelled", **kw)
+        fire("meeting_cancelled", was=was, **kw)
         _notify(club, day, f"{club.label}: No meeting on {show_date(day, 'weekday')}",
                 f"There's no club meeting on {show_date(day, 'weekday')}.", new.get("reason", ""), url)
     else:
@@ -164,7 +164,7 @@ def _notify(club: Club, day: dt.date, subject: str, line: str, reason: str, url:
         return
     from . import auth, branding, prefs
     to = [m.email for m in prefs.emailable(club) if prefs.wants(m.id, "meetings") != "off"]
-    body = (f"{line}\n" + (f"\n{reason}\n" if reason else "")
+    body = (f"{line}\n" + (f"\nReason: {reason}\n" if reason else "")
             + f"\nThe calendar: {url}/calendar?start={day}\n\n{club.sign_off}\n{branding.name(club)}")
     try:
         auth.send_email(to, subject, body, only_to=club.email_only_to()) if to else 0
