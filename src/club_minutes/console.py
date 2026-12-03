@@ -12,9 +12,21 @@ import re
 import shutil
 import threading
 import time
+from zoneinfo import ZoneInfo
 
-from . import ai, auth, business, chow, pictures, prefs, snapshot
-from .club import DATA, show_date
+from . import (
+    applications,
+    atomic,
+    auth,
+    business,
+    chow,
+    meetings,
+    pictures,
+    plugins,
+    prefs,
+    snapshot,
+)
+from .club import show_date
 from .meeting import Item, Meeting, item_text, one_line
 from .store import Archive
 
@@ -26,7 +38,8 @@ def _key(s: str) -> str:
     return re.sub(r"[^a-z0-9]", "", s.lower())
 
 
-_starting = threading.Lock()  # two leaders clicking Start at once still get one meeting
+_starting = threading.RLock()  # two leaders clicking Start at once still get one meeting
+_saving = threading.RLock()  # the console's save and a plugin's mark_present never overlap (each would undo the other's change)
 
 # Who is taking an open meeting's minutes: one console (browser tab) at a time, kept while it's open (it checks in every
 # 5 s, and on coming back to the front) and let go HOLD_SECONDS after it closes or loses its connection. Anyone else's console is read-only, with
@@ -70,8 +83,9 @@ def release(slug: str, tab: str) -> None:
             del _holds[slug]
 
 
-def start(archive: Archive, date: dt.date, leader: str | None, recorder: str | None = None) -> Meeting:
-    """Start the minutes of a meeting, or open them if that date's draft is already there. Only one meeting is open at a
+def start(archive: Archive, date: dt.date, leader: str | None, recorder: str | None = None, online: bool = False) -> Meeting:
+    """Start the minutes of a meeting, or open them if that date's draft is already there. A new meeting has its recorder
+    present: online when `online`, else in person (they can change it in Attendance). Only one meeting is open at a
     time: with another still in progress (say, last week's never submitted), it has to be submitted or discarded first.
     Minutes already in the archive (submitted or imported) never reopen here: they're corrected on their page."""
     with _starting:
@@ -79,18 +93,26 @@ def start(archive: Archive, date: dt.date, leader: str | None, recorder: str | N
             if m.status != "draft":
                 raise ValueError(f"{show_date(date, 'long')}'s minutes are already in the archive. To fix something, "
                                  "use Correct these minutes on that page.")
-            return m
+            sync_applications(archive, m)  # a guest may have become a candidate since the minutes were started
+            m.save(archive.root)
+            archive.reload()
+            return archive.by_slug[m.slug]
         if (archive.root / date.isoformat() / "minutes.md").exists():  # on disk but not loaded: unreadable
             raise ValueError(f"{show_date(date, 'long')}'s minutes exist but can't be read, so a new draft would replace them. "
                              "Ask an admin to look at the file (see the server log).")
         if (open_ := [m for m in archive.meetings if m.status == "draft"]):
             raise ValueError(f"The minutes of {show_date(open_[0].date, 'long')} are still open: continue them, or discard them, "
                              "before starting another meeting.")
-        return _start(archive, date, leader, recorder)
+        return _start(archive, date, leader, recorder, online)
 
 
-def _start(archive: Archive, date: dt.date, leader: str | None, recorder: str | None) -> Meeting:
+def _start(archive: Archive, date: dt.date, leader: str | None, recorder: str | None, online: bool = False) -> Meeting:
     m = Meeting(date=date, status="draft", leader=leader, recorder=recorder)
+    opened = archive.root / m.slug / "opened"
+    opened.parent.mkdir(parents=True, exist_ok=True)
+    opened.write_text(str(int(time.time())))
+    if recorder:
+        (m.remote if online else m.in_person).append(recorder)
     prev = previous(archive, date)
     for sec in archive.club.sections():  # the club's agenda, in its order
         m.sections[sec] = []
@@ -104,9 +126,55 @@ def _start(archive: Archive, date: dt.date, leader: str | None, recorder: str | 
     if archive.club.has("chow"):
         later = [(d, x) for d, x in chow.upcoming(chow.load(), date + dt.timedelta(days=1), n=4)]
         m.sections["Upcoming Chow"] = [Item(chow.describe(archive.club, d, x)) for d, x in later]
+    sync_applications(archive, m)
     m.save(archive.root)
     archive.reload()
     return archive.by_slug[m.slug]
+
+
+def _applications(archive: Archive) -> list[dict]:
+    try:
+        return applications.load()["items"]
+    except ValueError:  # damaged (logged by load): the meeting goes on without the candidates
+        return []
+
+
+def sync_applications(archive: Archive, m: Meeting) -> None:
+    """The minutes' Membership Applications section: the candidates, and any vote recorded at this meeting."""
+    lines = applications.section_lines(archive.club, _applications(archive), m.slug, [x.date for x in archive.meetings])
+    m.sections.pop(applications.SECTION, None)
+    if lines:
+        m.sections[applications.SECTION] = [Item(t) for t in lines]
+
+
+def applicants(archive: Archive, slug: str) -> dict:
+    return applications.console_view(archive.club, _applications(archive), slug, [x.date for x in archive.meetings])
+
+
+def vote(archive: Archive, slug: str, aid: str, yes, no) -> None:
+    """Record the paper ballot's count (or the acceptance) for a candidate at this meeting; ValueError says why not."""
+    m = archive.by_slug[slug]
+    _draft(m)
+    if m.date > dt.date.today():
+        raise ValueError("You can record the vote at the meeting, not before.")
+    here = len(m.in_person) + len(m.remote)  # 0: attendance not taken yet, so nothing to compare with
+    if here and all(type(n) is int for n in (yes, no)) and yes + no > here:
+        raise ValueError(f"The yes and no counts add up to more than the {here} members marked present: finish Attendance first.")
+    applications.record_vote(archive.club, aid, slug, [x.date for x in archive.meetings], yes, no)
+    sync_applications(archive, m)
+    m.save(archive.root)
+    archive.reload()
+
+
+def sponsor(archive: Archive, slug: str, aid: str, mid: str, at_meeting: bool, signed_on: str, by: str, handles: bool = False) -> None:
+    """Record the sponsor of an application at this meeting: a candidate at once (and up for a vote tonight when the club
+    has no waiting period); ValueError says why not."""
+    m = archive.by_slug[slug]
+    _draft(m)
+    applications.sponsor_at_meeting(archive.club, aid, mid, at_meeting, signed_on, by, handles=handles)
+    sync_applications(archive, m)
+    m.save(archive.root)
+    archive.reload()
 
 
 def business_state(archive: Archive) -> dict:
@@ -145,49 +213,6 @@ def sync_business(archive: Archive, slug: str, s: dict) -> None:
         m.save(archive.root)
 
 
-# ---------------- AI "ask about" prompts for Community Reports (ai.ask_about) ----------------
-REPORTS_BACK = 4    # a member's last few reports, however many meetings apart (they may come every third week)
-REPORTS_DAYS = 365  # but nothing older than a year
-
-
-def report_histories(archive: Archive) -> dict[str, list[tuple[str, str]]]:
-    """Each active member's last few community reports from submitted minutes, oldest first."""
-    out: dict[str, list[tuple[str, str]]] = {}
-    cutoff = dt.date.today() - dt.timedelta(days=REPORTS_DAYS)
-    for mt in archive.meetings:  # newest first
-        if mt.status == "draft" or mt.date < cutoff:
-            continue
-        for it in mt.items("Community Reports"):
-            m = archive.club.members.get(it.member or "")
-            if m and m.status.lower() not in ("inactive", "silent key") and len(out.setdefault(m.id, [])) < REPORTS_BACK:
-                out[m.id].append((mt.slug, it.text))
-    return {mid: r[::-1] for mid, r in out.items()}
-
-
-def refresh_ask_about(archive: Archive) -> int:
-    """Ask the AI what's worth following up for every member; saved for the console. Returns members covered."""
-    hist = report_histories(archive)
-    prompts = ai.ask_about(archive.club, hist)
-    data = {"at": int(time.time()), "model": archive.club.ai.get("model"),
-            "members": {mid: {"prompts": p, "upto": hist[mid][-1][0]} for mid, p in prompts.items()}}
-    path = DATA / "ask-about.json"
-    tmp = path.with_suffix(".tmp")
-    tmp.write_text(json.dumps(data, indent=1))
-    tmp.chmod(0o600)
-    tmp.replace(path)
-    return len(prompts)
-
-
-def ask_about_for(history: dict[str, list]) -> dict[str, list[str]]:
-    """Saved prompts that are still current: made after the member's latest report shown in the console."""
-    p = DATA / "ask-about.json"
-    if not p.exists():
-        return {}
-    members = json.loads(p.read_text()).get("members", {})
-    return {mid: e["prompts"] for mid, e in members.items()
-            if history.get(mid) and e.get("upto") == history[mid][0][0]}
-
-
 def previous(archive: Archive, date: dt.date) -> Meeting | None:
     return next((m for m in archive.meetings if m.date < date and m.status != "draft"), None)
 
@@ -214,15 +239,21 @@ def context(archive: Archive, m: Meeting) -> dict:
         history[x.id] = past
     guests = {}
     past = []  # earlier guests who aren't members, most recent first (for the quick-pick buttons)
+    apps = _applications(archive)
     for g in archive.guests():
+        call = g["callsign"] if club.ham else None  # not an amateur radio club: callsigns aren't shown or matched
+        step = applications.step(applications.for_guest(apps, g["name"]))  # no invite for a guest who has applied
         if not g.get("member") and g["visits"][-1][0] < m.date:
-            past.append({"name": g["name"], "callsign": g["callsign"], "visits": len(g["visits"]),
-                         "last": g["visits"][-1][0].isoformat()})
-        info = {"name": g["name"], "callsign": g["callsign"], "visits": len(g["visits"]),
-                "last": g["visits"][-1][0].isoformat(), "member": g.get("member")}
-        guests[_key(g["name"])] = info
-        if g["callsign"]:
-            guests[_key(g["callsign"])] = info
+            past.append({"name": g["name"], "callsign": call, "visits": len(g["visits"]),
+                         "last": g["visits"][-1][0].isoformat(), "app": step})
+        info = {"name": g["name"], "callsign": call, "visits": len(g["visits"]),
+                "last": g["visits"][-1][0].isoformat(), "member": g.get("member"), "app": step}
+        for n in g["names"]:  # as first listed, and as they spelled it on their application
+            guests[_key(n)] = info
+        if call:
+            guests[_key(call)] = info
+    people = applicants(archive, m.slug)
+    waiting = people["waiting"]
     return {
         "meeting": {
             "slug": m.slug, "date": m.slug, "status": m.status, "leader": m.leader,
@@ -231,24 +262,70 @@ def context(archive: Archive, m: Meeting) -> dict:
                          for s in m.section_order(club.sections())},
         },
         "state": load_state(archive, m.slug),
-        "members": [{"id": x.id, "name": x.name, "short": club.shown_name(x.id), "callsign": x.callsign}
+        "members": [{"id": x.id, "name": x.name, "short": club.shown_name(x.id), "callsign": x.callsign if club.ham else None}
                     for x in members],
+        "ham": club.ham,
         "history": history,
         "guest_history": guests,
         "past_guests": sorted(past, key=lambda g: (g["last"], g["visits"]), reverse=True),
-        "sections": m.section_order(club.sections()),  # the console's steps, between Attendance and Review
+        # the console's steps, between Attendance and Review; Membership Applications too when one waits for a sponsor
+        "sections": [*(order := m.section_order(club.sections())), *([applications.SECTION] if applications.SECTION not in order and waiting else [])],
         "hints": club.section_hints(),  # for the club's own sections
         "quorum": quorum_rule(club),
         "invite_after": int(club.info.get("invite_after_visits", 3)),
+        "today": dt.datetime.now(ZoneInfo(club.timezone)).date().isoformat(),  # the club's, for date boxes' limits
         "events_public": "events" in (club.info.get("public_calendars") or []),  # Club events shown to anyone
         "email": {"roster": len(recipients(archive)), "only_to": club.email.get("only_to")},
         "chow": chow_tonight(archive, m) if club.has("chow") else None,
         "business": business_items(archive, m.slug),
-        "ask_about": ask_about_for(history),
+        "applicants": people,
         "celebrations": celebrations(club, m.date),
         "paid_since": paid_since(archive, m.date),
+        "video_guests": plugins.console_attendance(club),
         **calendar_ahead(archive, m.date),
     }
+
+
+def attendance(archive: Archive, slug: str) -> dict:
+    """The console's check-in answer: attendance as it is now (a plugin may have marked someone online since the last
+    save) and the guests plugins see in a video meeting, for the open console to show."""
+    guests = plugins.console_attendance(archive.club)
+    m = archive.by_slug[slug]
+    return {"in_person": m.in_person, "remote": m.remote, "video_guests": guests}
+
+
+def open_meeting(archive: Archive) -> dict | None:
+    """For plugins (Api.meeting): the draft open in the console, its date, when the console opened it (kept in the
+    meeting's folder as `opened`) and that night's online link from the calendar's weekly meeting ('' if none)."""
+    from . import events
+    m = next((m for m in archive.meetings if m.status == "draft"), None)
+    if not m:
+        return None
+    opened = archive.root / m.slug / "opened"
+    try:
+        when = int(opened.read_text())
+    except (OSError, ValueError):  # drafts from before this existed, or a torn write: count from now
+        when = int(time.time())
+        opened.parent.mkdir(parents=True, exist_ok=True)
+        opened.write_text(str(when))
+    online = next((events.occurrence(e, m.date)["online"] for e in events.load()
+                   if e.get("meeting") and m.date in events.dates(e, m.date, m.date)), "")
+    return {"date": m.slug, "opened": when, "online": online, "present": [*m.in_person, *m.remote]}
+
+
+def mark_present(archive: Archive, id: str, by: str, in_person: bool = False) -> bool:
+    """For plugins (Api.mark_present): tick a member present (online, or in person) in the open meeting unless they're
+    in its attendance already. The same lock and save as the console's own, so every view picks it up."""
+    with _saving:
+        m = next((m for m in archive.meetings if m.status == "draft"), None)
+        if not m or id not in archive.club.members or id in m.in_person or id in m.remote:
+            return False
+        (m.in_person if in_person else m.remote).append(id)
+        m.quorum = archive.club.quorum_record(m.in_person + m.remote)
+        m.save(archive.root)
+        archive.reload()
+    log.info("%s marked %s %s in the %s meeting", by, id, "in person" if in_person else "online", m.slug)
+    return True
 
 
 def quorum_rule(club) -> dict | None:
@@ -299,7 +376,7 @@ def calendar_ahead(archive: Archive, date: dt.date, days: int = 92) -> dict:
             "when": f"{e.starts:%Y-%m-%dT%H:%M}" if e.starts else e.start.isoformat(),
             "until": f"{e.ends:%Y-%m-%dT%H:%M}" if e.ends else (e.end.isoformat() if e.end > e.start else None)} for e in items
            if e.kind in READ_OUT and not e.from_minutes and e.id not in quiet and not (e.id or "").startswith("due-")]
-    after = [d for e in evs if e.get("meeting") for d in store.dates(e, date + dt.timedelta(days=1), date + dt.timedelta(days=60))]
+    after = meetings.nights(archive.club, date + dt.timedelta(days=1), date + dt.timedelta(days=60))
     return {"calendar": out, "next_meeting": min(after, default=date + dt.timedelta(days=7)).isoformat()}
 
 
@@ -354,6 +431,11 @@ class Unreadable(Exception):
 
 def apply(archive: Archive, slug: str, data: dict) -> Meeting:
     """Save the console's full meeting state (last write wins)."""
+    with _saving:
+        return _apply(archive, slug, data)
+
+
+def _apply(archive: Archive, slug: str, data: dict) -> Meeting:
     m = archive.by_slug[slug]
     _draft(m)
     d, club = data["meeting"], archive.club
@@ -392,6 +474,7 @@ def apply(archive: Archive, slug: str, data: dict) -> Meeting:
     m.guests = [g for g in guests if not club.is_redacted(g["name"])]
     m.sections = sections
     m.sections.update(business_sections(archive, slug))  # tracked: never from the browser
+    sync_applications(archive, m)
     m.save(archive.root)
     state_path(archive, slug).write_text(json.dumps(data.get("state") or {}))
     archive.reload()
@@ -406,15 +489,18 @@ def _draft(m: Meeting) -> None:
 
 
 def submit(archive: Archive, slug: str, by: str | None = None) -> Meeting:
+    _draft(archive.by_slug[slug])
+    plugins.console_attendance(archive.club)  # plugins settle attendance (video joins) before the minutes are final
     m = archive.by_slug[slug]
-    _draft(m)
     # Upcoming Chow comes from the chow schedule as it stands now: tonight's chow, tonight's changes, what's next.
     if archive.club.has("chow"):
         m.sections["Upcoming Chow"] = [Item(t) for t in chow.minutes_section(archive.club, chow.load(), chow.history(), slug)]
     m.sections.update(business_sections(archive, slug))
+    sync_applications(archive, m)
     m.status = "published"
     m.shown = snapshot.take(archive.club, m)  # the minutes keep what they show from today (snapshot.py)
     m.save(archive.root)
+    applications.settle(slug)  # a vote recorded here: passed, or turned down
     _holds.pop(slug, None)  # finished: nobody holds them now
     if by:
         closed_by[slug] = by
@@ -426,7 +512,10 @@ def discard(archive: Archive, slug: str, by: str | None = None) -> None:
     """Delete a draft (e.g. a practice run). Submitted minutes can't be discarded."""
     m = archive.by_slug[slug]
     _draft(m)
-    shutil.rmtree(archive.root / slug)
+    try:
+        shutil.rmtree(archive.root / slug)
+    except FileNotFoundError:  # already deleted on the server (delete-meeting without a restart): just forget it
+        pass
     _holds.pop(slug, None)
     if by:
         closed_by[slug] = by
@@ -469,9 +558,7 @@ def mark_pending(archive: Archive, slug: str, name: str, url: str, what: list[st
     """Note that `name`'s email is due, so a failed or lost send (an email server error, a restart mid-send) can be sent
     again: from the meeting page, or by the daily job (corrections.retry_pending). A successful send removes it."""
     p = archive.root / slug / f"{name}.pending"
-    tmp = p.with_name(p.name + ".tmp")
-    tmp.write_text(json.dumps({"at": int(time.time()), "url": url, "what": what or []}))
-    tmp.replace(p)
+    atomic.write(p, json.dumps({"at": int(time.time()), "url": url, "what": what or []}))
 
 
 PENDING_DAYS = 90  # as the Email log keeps its entries
@@ -513,9 +600,7 @@ def send_to_members(archive: Archive, slug: str, subject: str, body: str, pdf_no
     except Exception as e:
         log.exception("emailing %s failed", subject)
         status = {"at": int(time.time()), "error": str(e)}
-    tmp = archive.root / slug / f"{name}.tmp"
-    tmp.write_text(json.dumps(status))
-    tmp.replace(archive.root / slug / name)
+    atomic.write(archive.root / slug / name, json.dumps(status))
     if "error" not in status:
         (archive.root / slug / f"{name}.pending").unlink(missing_ok=True)
     return status
@@ -540,7 +625,7 @@ def email_minutes(archive: Archive, slug: str, make_pdf, url: str) -> dict:
             f"{f', recorded by {recorder.name}' if recorder else ''}. The PDF is attached.\n\n"
             f"Read them online, along with past minutes: {url}\n\n"
             f"Replies go to {' and '.join(x.first for x in repliers) or 'the club'}.\n\n"
-            f"To get a link instead of the PDF, or stop these emails: {url.split('/meetings/')[0]}/profile/email\n\n73,\n{club.label}")
+            f"To get a link instead of the PDF, or stop these emails: {url.split('/meetings/')[0]}/profile/email\n\n{club.sign_off}\n{club.label}")
     subject, reply_to = f"{club.label} meeting minutes, {date}", reply_addresses(*repliers)
     return send_to_members(archive, slug, subject, body, " The PDF is attached.", make_pdf, reply_to, "emailed.json")
 

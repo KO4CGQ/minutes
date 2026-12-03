@@ -348,6 +348,22 @@ def test_the_weekly_meeting_is_on_the_calendar_from_the_start(tmp_path):
     assert not any(e.title == "W0TEST meeting" for e in calview.entries(c, Archive(tmp_path, c), "n0bbbb", today, today + dt.timedelta(days=20))[0])
 
 
+def test_meeting_nights_come_from_the_calendar_and_the_seed_is_optional(tmp_path):
+    from club_minutes import meetings
+    c = club()
+    del c.info["meeting_day"], c.info["meeting_time"]
+    (events.DATA / "events-meeting-added").unlink()
+    assert not meetings.has_nights(c) and meetings.first(c) is None  # no seed, no series: nothing made, the warning shows
+    c.info.update(meeting_day="Thursday", meeting_time="19:30")
+    assert meetings.has_nights(c) and meetings.first(c) == (3, "19:30")  # seeded once
+    c.info.update(meeting_day="Tuesday", meeting_time="18:00")
+    assert meetings.first(c) == (3, "19:30")  # later seeds are ignored: the series decides
+    evs = events.load()
+    events.delete(evs, evs[0]["id"], None)
+    events.save(evs)
+    assert not meetings.has_nights(c) and meetings.first(c) == (1, "18:00")  # no series left: dues keep the seed's weekday
+
+
 def test_an_event_in_another_time_zone_shows_in_club_time(tmp_path):
     # Field Day: the fourth full weekend of June (always the 4th Saturday), 1800 UTC Saturday to 2059 UTC Sunday
     v = events.from_form({"title": "Field Day", "date": "2026-06-27", "time": "18:00", "end_date": "2026-06-28", "end_time": "20:59",
@@ -413,7 +429,7 @@ def test_imported_minutes_offer_the_original_and_new_ones_the_pdf(tmp_path, monk
     monkeypatch.setattr(web, "archive", Archive(root, c))
     o, n = m.get(f"/meetings/{old.slug}").text, m.get(f"/meetings/{new.slug}").text
     assert "Download original" in o and "Download PDF" not in o and 'original.pdf" download>' in o  # saved, the page stays
-    assert m.get(f"/meetings/{old.slug}/original.pdf").headers["content-disposition"] == f'inline; filename="{old.date.day}-{old.date:%b}-{old.date:%y}-minutes-original.pdf"'.lower()
+    assert m.get(f"/meetings/{old.slug}/original.pdf").headers["content-disposition"] == f'attachment; filename="{old.date.day}-{old.date:%b}-{old.date:%y}-minutes-original.pdf"'.lower()
     assert "Download original" not in n and "Download PDF" in n and 'minutes.pdf" download>' in n
     assert "Download PDF" in m.get(f"/meetings/{fixed.slug}").text  # imported, but no original to show: the PDF instead
 
@@ -601,3 +617,88 @@ def test_holidays_and_elections_are_none_unless_club_yaml_picks_a_region(tmp_pat
     cfg.write_text("club: {name: T}\ncalendar: {elections: us-ohio}\n")
     with pytest.raises(ValueError, match="us-ohio"):  # a misspelled region stops the app at start, saying which
         Club(cfg, roster=[])
+
+
+def test_cancel_and_reschedule_a_meeting_from_the_calendar(tmp_path, monkeypatch):
+    t, c, _ = signed_in(tmp_path, monkeypatch, "n0bbbb")
+    with events.locked():
+        evs, meet = net(title="W0TEST meeting", date="2026-11-12", time="19:30", end_time="21:30")
+        meet["meeting"] = True
+        events.save(evs)
+    form_ = {"id": meet["id"], "d": "2026-11-19"}
+    for what, extra in (("cancel", {"reason": "Holiday"}), ("move", {"date": "2026-11-20", "time": "18:00"}), ("restore", {})):
+        r = t.post(f"/calendar/meeting/{what}", data={**form_, **extra}, follow_redirects=False)
+        assert r.status_code == 403 and events.load()[0]["changes"] == {}, what  # a member who isn't a calendar editor
+    c.members["n0bbbb"].calendar_editor = True
+    for what in ("cancel", "move", "restore"):  # a calendar editor edits events but can't call off a night
+        assert t.post(f"/calendar/meeting/{what}", data=form_, follow_redirects=False).status_code == 403
+    c.members["n0bbbb"].minutes_editor = True
+    t.post("/calendar/meeting/cancel", data={**form_, "reason": "Holiday"})
+    c.save_site_settings({("club", "public_calendars"): ["events"]})
+    pub = calview.entries(c, Archive(tmp_path, c), None, dt.date(2026, 11, 1), dt.date(2026, 11, 30), public=True)[0]
+    assert [e.title for e in pub if e.title.startswith("No meeting")] == ["No meeting"]  # a public calendar says "No meeting", not why
+    page = t.get("/calendar?start=2026-11-19").text
+    assert "No meeting (Holiday)" in page and "Put the meeting back as planned" in page
+    assert events.load()[0]["changes"] == {"2026-11-19": {"cancelled": True, "reason": "Holiday"}}
+    t.post("/calendar/meeting/move", data={**form_, "date": "2026-11-20", "time": "18:00", "reason": "Hall booked"})
+    assert events.load()[0]["changes"]["2026-11-19"] == {"moved": True, "start": "2026-11-20T18:00", "end": "2026-11-20T20:00", "reason": "Hall booked"}
+    r = t.post("/calendar/meeting/move", data={**form_, "date": "nonsense"}, follow_redirects=False)
+    assert "error=" in r.headers["location"] and "2026-11-20T18:00" in str(events.load()[0]["changes"])
+    t.post("/calendar/meeting/restore", data=form_)
+    assert events.load()[0]["changes"] == {}
+    assert t.post("/calendar/meeting/cancel", data={"id": meet["id"], "d": "2026-11-20"}, follow_redirects=False).headers["location"].startswith("/calendar?error=")  # not a date of the series
+    page = t.get("/calendar?start=2026-11-19").text
+    assert "Cancel this meeting" in page and "Cancel it and email members" in page and "Not on the public calendar" in page
+    assert "club&#39;s chat" not in page  # no webhooks set up
+    assert "Fix it on the Chow page" in t.get("/calendar?note=chow-busy").text  # a note is a code the app knows
+    assert "Free text" not in t.get("/calendar?note=Free+text").text  # anything else shows nothing
+
+
+def test_a_repeating_club_events_entry_can_be_ticked_as_a_club_meeting(tmp_path, monkeypatch):
+    t, c, _ = signed_in(tmp_path, monkeypatch, "n0aaaa")
+    c.modules["chow"] = True
+    t.post("/calendar/save", data={"cal": "events", "title": "Tuesday meeting", "date": "2026-11-10", "time": "19:00", "repeat": "weekly",
+                                   "meeting": "1"})
+    t.post("/calendar/save", data={"cal": "events", "title": "Yard sale", "date": "2026-11-14", "meeting": "1", "chow": "1"})  # doesn't repeat: not a meeting
+    meet, sale = events.load()
+    assert meet["meeting"] is True and meet["chow"] is False and not sale.get("meeting") and "chow" not in sale
+    assert "Chow at this meeting" in t.get(f"/calendar/edit?id={meet['id']}&d=2026-11-17").text
+
+
+def test_only_a_meeting_leader_changes_a_meeting_series_and_deleting_a_night_cancels_it(tmp_path, monkeypatch):
+    from urllib.parse import unquote
+
+    from club_minutes import meetings
+    t, c, _ = signed_in(tmp_path, monkeypatch, "n0bbbb")
+    c.members["n0bbbb"].calendar_editor = True  # edits events, doesn't lead
+    with events.locked():
+        evs, meet = net(title="W0TEST meeting", date="2026-11-12", time="19:30")
+        meet["meeting"] = True
+        events.save(evs)
+    before = events.load()
+    day = {"id": meet["id"], "d": "2026-11-19"}
+    mail = []
+    monkeypatch.setattr(meetings, "_notify", lambda club, d, subject, line, reason, url: mail.append(subject))
+    r = t.post("/calendar/delete", data={**day, "scope": "this"}, follow_redirects=False)
+    assert "by a meeting leader" in unquote(r.headers["location"]) and events.load() == before
+    one = {"cal": "events", "title": "W0TEST meeting", "date": "2026-11-19", "time": "20:00", "repeat": "weekly", "scope": "this", **day}
+    assert "by a meeting leader" in t.post("/calendar/save", data=one).text and events.load() == before
+    make = {"cal": "events", "title": "Fox hunt", "date": "2026-11-21", "repeat": "weekly", "meeting": "1"}
+    assert "by a meeting leader" in t.post("/calendar/save", data=make).text and events.load() == before
+    c.members["n0bbbb"].minutes_editor = True  # now a leader
+    r = t.post("/calendar/delete", data={**day, "scope": "this"}, follow_redirects=False)
+    got = events.load()[0]
+    assert r.headers["location"] == "/calendar?start=2026-11-19" and got["changes"] == {"2026-11-19": {"cancelled": True, "reason": ""}}
+    assert got["skip"] == [] and len(mail) == 1 and "No meeting on" in mail[0]
+
+
+def test_a_cancelled_night_is_not_overwritten_by_editing_it_or_dropped_by_a_new_day():
+    evs, meet = net(date="2099-01-01", time="19:30")  # Thursdays
+    meet["changes"] = {"2099-01-08": {"cancelled": True, "reason": ""}}
+    with pytest.raises(ValueError, match="Restore first"):
+        events.change(evs, meet["id"], "2099-01-08", "events", form(date="2099-01-08", time="20:00", repeat="weekly"), "this")
+    with pytest.raises(ValueError, match="cancelled or moved"):  # every date, on a new weekday
+        events.change(evs, meet["id"], "2099-01-15", "events", form(date="2099-01-16", time="19:30", repeat="weekly"), "all")
+    assert meet["changes"] == {"2099-01-08": {"cancelled": True, "reason": ""}}
+    events.change(evs, meet["id"], "2099-01-15", "events", form(date="2099-01-15", time="20:00", repeat="weekly"), "all")  # a new time: kept
+    assert meet["changes"] and meet["start"] == "2099-01-01T20:00"

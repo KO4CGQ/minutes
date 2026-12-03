@@ -3,11 +3,17 @@
 
 club:
   name: Example Radio Club
-  callsign: W0CLUB
-  # app_name: Example Club Minutes   # the app's name in pages and emails; default "<callsign> Minutes" (Admin → Site sets it too)
-  meeting_day: Thursday     # required, with meeting_time
-  meeting_time: "19:30"     # 24-hour; the "Start meeting" button pulses from 30 minutes before
-  invite_after_visits: 3   # remind the leader to invite a guest to apply on their Nth visit
+  callsign: W0CLUB          # the club's own call; optional (Admin → Site sets it too)
+  # ham: true               # an amateur radio club: members' callsigns and license classes are shown and may be added. false hides them everywhere
+  #                         # (kept in the roster). Left out: true when the club has a callsign above, else false (Admin → Site sets it too)
+  # address: "123 Main St, Anytown"   # optional: the club's address, phone and website, printed at the top of the application's PDF
+  # phone: "555-0100"
+  # website: example.org
+  # license_classes: [Technician, General, Amateur Extra]   # the License class choices, on the application and the roster (the default: the US ones)
+  # app_name: Example Club Minutes   # the app's name in pages and emails; default "<callsign> Minutes", or "<name> Minutes" without a callsign (Admin → Site sets it too)
+  meeting_day: Thursday     # optional, with meeting_time: used once, on a new install, to put the weekly meeting on the calendar;
+  meeting_time: "19:30"     # 24-hour. Ignored after; meeting nights are then set on the calendar (the "Start meeting" button pulses from 30 minutes before)
+  invite_after_visits: 3   # remind the leader to invite a guest to apply on their Nth visit, and let them be emailed the application (Admin → Site → Membership sets it too)
   timezone: America/New_York  # for the club calendars; left out: the server's own
   public_calendars: []     # e.g. [events, community]: shown to anyone at /calendar/public and /calendar/public.ics
   supports_app: false      # true: the club gives toward Club Minutes; the menu's Support link goes away for everyone
@@ -22,10 +28,49 @@ club:
     long: "%B %-d"        # e.g. November 5; with the weekday: Thursday, November 5
     # Day first:  list: "%-d %b %Y"  document: "%-d %B %Y"  short: "%-d %b"  long: "%-d %B"
 
+# Membership applications (Admin → Site → Membership sets all of these too; each default is shown).
+# membership:
+#   link_days: 30          # days the emailed application link works
+#   listed_days: 0         # how long a candidate is listed in the minutes before the vote (0: the vote is at the next meeting)
+#   listed_by: days        # what listed_days counts: days, or meetings (listed at that many, voted on at the next)
+#   vote: true             # members vote on a candidate; false: the officers accept the application
+#   vote_passes: unanimous # unanimous, two_thirds or majority
+#   reapply_months: 24     # months before someone turned down may apply again
+#   keep_days: 90          # days an unfinished application is kept, then deleted
+#   keep_member: member    # a new member's: while they're a member (until 90 days after they leave), or keep_member_n after it was signed or after they left
+#   keep_member_n: 7       # with keep_member signed or left; keep_member_unit: days, months or years
+#   keep_member_unit: years
+#   keep_turned_n: 90      # one the club turned down; keep_turned_unit: days, months or years (the names and emails, as invited and as they wrote them, stay until they may apply again)
+#   keep_turned_unit: days
+#   keep_withdrawn_n: 90   # a withdrawn one
+#   keep_withdrawn_unit: days
+#   statement: "By signing, you agree to follow the club's bylaws."   # shown above the signature; may be empty; {club}, {short}, {dues}, {initiation_fee}, {certificate_fee} filled in
+#   welcome: "Thank you for your interest in joining us."   # under the form's heading; empty: a short thank-you
+#   invite: "Hello {guest}, here is your application to {club}: {link} (it works for {days})."   # the invitation email; {link} is required; also {first_name}, {short}, {until}, {next_meeting}, {visits}, {bylaws}
+#   fields:                # per detail: required, optional or hidden (callsign, first_licensed, license_class, expires, street, city, state, zip, phone, occupation, sponsor)
+#     street: optional     # defaults: street, city, state and zip required, the rest optional
+#   hints:                 # the small text under a detail ("" shows none): name, callsign, first_licensed, license_class, expires, street, city, state, zip, phone, email, occupation, sponsor
+#     phone: "A mobile number is best."   # defaults: a hint under callsign and sponsor only
+#   accept: "I accept these conditions."   # the sentence beside the box the guest must tick
+#   sponsor_confirms: "To your knowledge, the applicant is of good character."   # shown to the sponsor and kept on the PDF; empty: a built-in sentence
+#   club_lines: [Secretary signature, Date]   # blank lines added to the PDF's "For the club"
+#   directory: false       # true: ask which details members may see in the roster; applied to their profile when they're added
+#   requirements: "Applicants must be 21 or older."   # who may apply, on the form under the welcome text; empty: nothing
+#   requirements_pdf: false   # true: print it on the PDF too, under the title
+#   pdf_order: before      # the PDF's questions: before or after the statement, signature and sponsor
+#   pdf_size: normal       # the PDF's text: normal or small
+#   pdf_headings: {questions: Background}   # the PDF's own headings: applicant, questions, statement, sponsor, club
+#   questions:             # the club's own, in order (half: true shares a line of the PDF with the next half one); type: yesno, several (options), short, long or grid (rows and cols)
+#     - {label: "Have you been to a meeting before?", type: yesno}
+#     - {label: "Which bands do you use?", type: grid, rows: [20 m, 2 m], cols: [Fixed, Portable, Mobile]}
+#     - {id: heard1, label: "How did you hear about us?", type: one, options: [A friend, Online, Other]}   # id: six letters or digits, for show_if
+#     - {label: "If other, how?", type: short, show_if: [{q: heard1, is: Other}]}   # asked only when one of these is picked (q: a question's id, or license_class)
+
 auth:
   rp_id: minutes.example-tailnet.ts.net   # passkeys only work on this exact HTTPS hostname
   # rp_name: Example Club Minutes   # the name phones show for a passkey; default: the app's name (admin → Site)
   session_days: 180                      # "remember this device"
+  # trusted_proxies: [192.0.2.10]        # web proxies on other machines, believed about visitors' addresses (Admin → Site → Connections sets it too)
   # origins: [https://minutes.example-tailnet.ts.net]   # addresses passkeys are accepted from; default https://<rp_id>
   # base_url: https://minutes.example-tailnet.ts.net    # the start of links in emails; default the first origin
 
@@ -46,7 +91,7 @@ links:  # shown in the "Club Links" footer of the minutes and on the Links page
   - label: Constitution and Bylaws   # a page of this app: /page, shown in full in the minutes and their PDF
     url: /bylaws
 
-# Holidays and election days on the calendars, by region. None by default. Also on Admin → Site → Features.
+# Holidays and election days on the calendars, by region. None by default. Also on Admin → Site → Calendar.
 # calendar:
 #   holidays: us        # a country, or a state or region in it: us, us-oh, fr, de-by, gb-sct… (from python-holidays)
 #   extra_holidays:     # the club's own: a date, or a weekday rule (nth 1-4 or -1 for the last), + days after
@@ -97,22 +142,18 @@ links:  # shown in the "Club Links" footer of the minutes and on the Links page
 #         Chow step and the minutes' Upcoming Chow, and a fee for a missed night on the Treasurer pages.
 # modules:
 #   chow: true
-#   jitsi: true     # members join the club's Jitsi Meet server signed in from here (with the jitsi: block below)
 
-# Jitsi Meet sign-in (only with modules: jitsi). The secret is CLUB_MINUTES_JITSI_SECRET in /etc/club-minutes/env (32+ characters), the
-# same one the Jitsi server's Prosody has (server admin guide → Video meetings).
-# jitsi:
-#   domain: meet.example.org   # the club's Jitsi server
-#   app_id: club-minutes       # Prosody's app_id
-#   room: club                 # the club's one room, until rooms: (or Site → Video) lists them
-#   rooms:                     # the club's rooms; each guest_ setting: true = guests may, false = a host must allow it
-#     - {slug: club, name: Club meeting, about: "The weekly meeting, Tuesdays at 7 PM",   # about: shown under its name
-#        guests: true, guest_mic: false, guest_camera: false, guest_screen: false,
-#        guest_chat: true, last_host_leaves: end, p2p: false}   # last_host_leaves: stay, guests (dropped) or end;
-#                                                  # p2p: true lets calls of two connect directly (guests' limits then don't hold)
-#     - {slug: board, name: Board, guests: false, roles: [board], others: knock}   # roles: who comes straight in
-#                                                  # (role keys; none: every member); others: knock or no
-#   adhoc: {on: false}         # members may open rooms of their own (with the same settings as a room, for all of them)
+# Plugins (experimental) installed on the server, each off until turned on here or on Site → Features (server admin guide → Plugins):
+# plugins:
+#   hello: true     # the plugin's NAME
+# plugin_hold:      # wait for this plugin before updating the app (a release for the new version), instead of turning it off
+#   hello: true
+
+# Event webhooks are set on Admin → Site → Features only (the address, the kinds sent and an app-made secret; server admin guide → Event
+# webhooks): the two names below are kept in the data folder's site-settings.json, and a value here is not read.
+# webhooks:
+#   url: https://hooks.example.org/club-minutes   # https only (http for localhost)
+#   kinds: [meeting_started, meeting_cancelled, meeting_moved, meeting_restored, minutes_published]
 
 # Offices whose holders can add new members from the Roster page (default: Secretary and Treasurer). Also on Admin → Site → Offices.
 # roster_keepers: [Secretary, Treasurer]
@@ -127,16 +168,10 @@ offices:
   - Treasurer
   - {title: Trustee, officer: false, seats: 3}
 
-# AI assistance (suggested follow-ups from the minutes), through OpenRouter. Needs the API key in the
-# environment too: CLUB_MINUTES_OPENROUTER_KEY=... in /etc/club-minutes/env. Leave out to keep AI off.
-# ai:
-#   model: provider/model-name   # any chat model id from openrouter.ai/models
-#   enabled: true
-
 privacy:
   never_record: []  # names never recorded in the minutes (also on Admin → Site → Privacy)
+  # treasurer_log_years: 7  # how long the Treasurer's change log is kept: 3 to 100 years, or forever (also on Site → Privacy)
 
 # People come only from the roster the app keeps (roster-sheet.json in the data folder).
 # Secrets aren't kept here but in /etc/club-minutes/env (the server admin guide has them all), e.g. CLUB_MINUTES_SMTP_HOST, _PORT, _USER,
-# _PASSWORD, _FROM, _REPLY_TO (email); CLUB_MINUTES_BACKUP_PASSPHRASE; CLUB_MINUTES_ROSTER_API_TOKEN (the Discord bot);
-# CLUB_MINUTES_OPENROUTER_KEY (AI).
+# _PASSWORD, _FROM, _REPLY_TO (email); CLUB_MINUTES_BACKUP_PASSPHRASE; CLUB_MINUTES_ROSTER_API_TOKEN (the club's other tools, such as a chat bot).

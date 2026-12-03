@@ -28,7 +28,7 @@ CODE_BLOCK = re.compile(r"^([ \t]*)```[^`\n]*\n(.*?)^\1```[ \t]*$", re.MULTILINE
 CODE = re.compile(r"`([^`\n]+)`")
 QUOTE = re.compile(r"^[ \t]*(?:&gt;[ \t]?)+", re.MULTILINE)  # "> " after escaping (the one < or > Markdown may read); indented: in a list item
 TITLED_QR = re.compile(r"(\[[^\[\]\n]+\]\(https?://[^\s()]+)\)[ \t]*\[QR\]", re.IGNORECASE)
-NOT_LINK = re.compile(r"\[(?![^\[\]\n]*\]\([^\n]*\))")  # a "[" no link starts at: "[text](…)" on one line, no other bracket
+NOT_LINK = re.compile(r"(?<!\\)\[(?![^\[\]\n]*\]\([^\n]*\))")  # a "[" no link starts at: "[text](…)" on one line, no other bracket
 QUOTE_MARK = re.compile(r"^(?:[ \t]*>[ \t]?)*")
 
 
@@ -73,6 +73,13 @@ def _lists_apart(text: str) -> str:
     return "\n".join(out)
 
 
+def escape(text: str) -> str:
+    """Text someone else typed, escaped so it shows as typed inside a line of minutes (no marks, links, mentions or list
+    starts). shortcut: a bare web address still becomes a plain link, as anywhere else."""
+    t = re.sub(r"([\\*_\[\]()])", r"\\\1", text.replace("`", "'").lstrip(">"))
+    return re.sub(r"^(\d+)\.", r"\1\\.", re.sub(r"^([-+])", r"\\\1", t))
+
+
 def mentions(text: str) -> set[str]:
     """The member ids mentioned in the text."""
     return {m.group(2) for m in MENTION.finditer(text or "")}
@@ -94,7 +101,7 @@ def render(text: str, pdf: bool = False, names=None) -> Markup:
     def pill(m: re.Match) -> str:  # a private-use token Markdown leaves alone, swapped for the pill after it
         name = names.known_name(m.group(2)) if names else None
         pills.append(html.escape(m.group(1)) if name is None else "a member" if name == "" else (f'<span class="who">{html.escape(name)}</span>' if pdf else
-                     f'<a class="who" href="/members/{m.group(2)}">{html.escape(name)}</a>'))
+                     f'<a class="who" href="{names.member_url(m.group(2))}">{html.escape(name)}</a>'))
         return f"\ue000{len(pills) - 1}\ue001"
     text = MENTION.sub(pill, text)
     text = URL.sub(lambda m: f"[{m.group(1)}]({m.group(1)}{' \"qr\"' if m.group(2) else ''})", text or "")  # "[QR]" after one: a code
@@ -110,8 +117,8 @@ def render(text: str, pdf: bool = False, names=None) -> Markup:
 
     def link(m: re.Match) -> str:
         href, label = html.unescape(m.group(1)), m.group(3)
-        if not SAFE_HREF.match(href):
-            return label  # javascript: and the like: just the words
+        if not SAFE_HREF.match(href) or re.search(r"\s", href):
+            return label  # javascript: and the like, or an address with a space (Markdown glued "a(b c)" together): just the words
         if re.search("[\ue000-\ue004]", href):
             return label  # a mention or code inside the address: its HTML would break the tag; just the words
         h = html.escape(href)

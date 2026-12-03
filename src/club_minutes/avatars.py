@@ -10,6 +10,7 @@ from __future__ import annotations
 import hashlib
 import io
 
+from . import atomic
 from .club import DATA, inside
 
 SIZE = 256
@@ -55,10 +56,7 @@ def save(mid: str, data: bytes) -> None:
     img.save(out, *(("PNG",) if clear else ("JPEG",)), optimize=True, **({} if clear else {"quality": 85}))  # a new file: no EXIF, no location
     remove(mid)  # the old picture may have the other extension
     p = inside(_dir(), f"{mid}.{'png' if clear else 'jpg'}")
-    tmp = p.with_suffix(".tmp")
-    tmp.write_bytes(out.getvalue())
-    tmp.chmod(0o600)
-    tmp.replace(p)
+    atomic.write(p, out.getvalue(), 0o600)
 
 
 def remove(mid: str) -> bool:

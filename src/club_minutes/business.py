@@ -17,14 +17,13 @@ import contextlib
 import datetime as dt
 import fcntl
 import json
-import os
 import re
 import secrets
 import time
 
-from . import branding
+from . import atomic, branding
 from .club import DATA, Club, show_date
-from .richtext import plain
+from .richtext import plain, render
 
 MAX_TEXT = 5000  # an item's text, a comment or a note (Jim, 2026-11-20: a drafted email fits); longer is refused, never cut
 
@@ -44,7 +43,6 @@ def load() -> dict:
     s = json.loads(p.read_text()) if p.exists() else {}
     s.setdefault("items", [])
     s.setdefault("seeded", False)
-    s.setdefault("suggestions", [])  # from the AI (ai.py); pending until a leader accepts or dismisses
     s.setdefault("notes", [])        # members' notes for an upcoming meeting (can't make it, news to pass on)
     return s
 
@@ -52,10 +50,7 @@ def load() -> dict:
 def save(s: dict) -> None:
     p = _path()
     p.parent.mkdir(parents=True, exist_ok=True)
-    tmp = p.with_suffix(".tmp")
-    tmp.write_text(json.dumps(s, indent=1))
-    os.chmod(tmp, 0o600)
-    tmp.replace(p)
+    atomic.write(p, json.dumps(s, indent=1), 0o600)
 
 
 @contextlib.contextmanager
@@ -343,40 +338,11 @@ def forget_meeting(s: dict, date: str) -> int:
     return before - len(s["items"])
 
 
-# ---------------- AI suggestions: never applied until a person accepts them ----------------
 
-def add_suggestions(s: dict, meeting: str, found: list[dict], model: str) -> int:
-    """Store suggestions for a meeting, replacing that meeting's earlier pending ones."""
-    s["suggestions"] = [x for x in s["suggestions"] if not (x["meeting"] == meeting and x["status"] == "pending")]
-    for f in found:
-        s["suggestions"].append({"id": secrets.token_hex(5), "meeting": meeting, "status": "pending",
-                                 "model": model, "at": int(time.time()), **f})
-    return len(found)
-
-
-def accept_suggestion(s: dict, sid: str, by: str, text: str | None = None, owner: str | None = None,
-                      due: str | None = None) -> dict:
-    """The leader's (possibly edited) version of a suggestion becomes a tracked item, or updates one."""
-    g = next((x for x in s["suggestions"] if x["id"] == sid and x["status"] == "pending"), None)
-    if not g:
-        raise ValueError("That suggestion was already handled.")
-    text = g["text"] if text is None else text
-    owner = g["owner"] if owner is None else owner
-    due = g["due"] if due is None else due
-    if g["kind"] == "update":
-        x = edit(s, g["item"], by, owner=owner, due=due)
-        _note(x, by, "owner/due from an AI suggestion, accepted")
-    else:
-        x = add(s, text, by, owner=owner, due=due, opened=g["meeting"], note="added from an AI suggestion")
-    g["status"], g["result"] = "accepted", x["id"]
-    return x
-
-
-def dismiss_suggestion(s: dict, sid: str, by: str) -> None:
-    g = next((x for x in s["suggestions"] if x["id"] == sid and x["status"] == "pending"), None)
-    if not g:
-        raise ValueError("That suggestion was already handled.")
-    g["status"], g["by"] = "dismissed", by
+def from_meeting(s: dict, date: str) -> list[dict]:
+    """The items a meeting added, or that hold a comment said at it or picked into its minutes."""
+    return [x for x in s["items"] if x["opened"] == date
+            or any(date in (c.get("meeting"), c.get("minutes")) for c in x.get("comments", []))]
 
 
 QUIET_WEEKS = 6
@@ -435,7 +401,7 @@ def sections(s: dict, club: Club, date: str, since: str | None = None) -> dict[s
 def view(club: Club, x: dict, today: str, since: str | None = None) -> dict:
     """An item for the console and the Business page. `since`: the previous meeting, for "new comments"."""
     cutoff = dt.datetime.fromisoformat(since).timestamp() if since else 0  # from that meeting's day on
-    return {**x, "new_comments": [{**c, "name": c.get("guest") or club.shown_name(c["by"])} for c in x.get("comments", []) if c["at"] >= cutoff],
+    return {**x, "new_comments": [{**c, "name": c.get("guest") or club.shown_name(c["by"]), "html": str(render(c["text"], names=club))} for c in x.get("comments", []) if c["at"] >= cutoff],
             "owner_name": club.name(x["owner"]) if x["owner"] else None,
             "overdue": bool(x["status"] == "open" and x["due"] and x["due"] < today), "quiet": quiet(x, today)}
 
@@ -476,7 +442,7 @@ def reminder_email(club: Club, mid: str, items: list[tuple[dict, str]], today: d
     body = (f"Hi {m.first},\n\nA reminder about club business you're looking after:\n\n{lines}\n\n"
             f"If it's finished, mark it done (or change the date) here: {url}/business\n"
             f"Or just bring it up at the next meeting.\n\n"
-            f"To stop these reminders, or choose which emails you get: {url}/profile/email\n\n73,\n{branding.name(club)}")
+            f"To stop these reminders, or choose which emails you get: {url}/profile/email\n\n{club.sign_off}\n{branding.name(club)}")
     return subject, body
 
 

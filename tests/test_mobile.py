@@ -5,19 +5,22 @@ New GET pages are picked up automatically from the app's routes. Pages are serve
 the test client, so no server runs. Run in Chromium, Firefox and WebKit; an engine that isn't installed is skipped
 (`uv run playwright install chromium firefox webkit`, then `sudo .venv/bin/playwright install-deps` once).
 """
+import datetime as dt
 import re
 from pathlib import Path
 
 import pytest
+import test_applications as ta
 
 from club_minutes import auth as authmod
 from club_minutes.auth import Auth
 from club_minutes.club import Club
 from club_minutes.web import SITE_TABS
 
+phone_env = ta.env  # the applications tests' club, sign-ins and data folder
 FIX = Path(__file__).parent / "fixtures"
 SKIP = {"/logout", "/login/link", "/healthz"}  # not pages
-EXTRA = ["/links?edit=1", "/calendar?view=month", "/members/n0admn/edit", "/treasurer?tab=money", "/treasurer?tab=bills", "/treasurer?tab=settings"] + [f"/admin/security/{t}" for t in ("signins", "devices", "failed", "bans", "admin", "backups", "uploads")] + ["/help/officers", "/help/server-admin", "/help/jitsi"]
+EXTRA = ["/links?edit=1", "/calendar?view=month", "/members/n0admn/edit", "/treasurer?tab=money", "/treasurer?tab=bills", "/treasurer?tab=settings"] + [f"/admin/security/{t}" for t in ("signins", "devices", "failed", "bans", "admin", "backups", "uploads")] + ["/help/officers", "/help/server-admin"]
 EXTRA += [f"/admin/site/{t[0]}" for t in SITE_TABS if t[0] != "look"]  # every Site tab
 IPV6 = "2001:db8:85a3:1234:5678:8a2e:370:7334"  # real addresses can be this long
 ENGINES = ["chromium", "firefox", "webkit"]  # Chrome/Edge, Firefox, and Safari's engine (close to Safari, not the same)
@@ -55,7 +58,7 @@ AUDIT = """() => {
     return [...el.childNodes].map(nm).join(""); };
   const name = (el) => (el.getAttribute("aria-label") || (el.getAttribute("aria-labelledby") || "").split(/\\s+/).map((i) => document.getElementById(i)?.textContent || "").join(" ")
     || [...el.childNodes].map(nm).join("") || el.title || "").replace(/\\s+/g, " ").trim().toLowerCase();
-  const out = { unlabelled: [], small: [], repeated: [], grid: [] };
+  const out = { unlabelled: [], small: [], repeated: [], grid: [], touching: [] };
   const desc = (el) => `${el.tagName.toLowerCase()}[${el.name || el.id || el.type || ""}]`;
   for (const el of document.querySelectorAll("input, select, textarea")) {
     if (["hidden", "submit", "button", "reset", "image"].includes(el.type)) continue;
@@ -73,6 +76,11 @@ AUDIT = """() => {
     if (row && n && shown(el)) (byName[n] ??= new Map()).set(row, el.matches("a") ? el.getAttribute("href") : el);
   }
   for (const [n, rows] of Object.entries(byName)) if (new Set(rows.values()).size > 1) out.repeated.push(`"${n}" x${rows.size}`);
+  for (const el of document.querySelectorAll(".card + .card")) {  // two cards one under another need a gap
+    const a = el.previousElementSibling.getBoundingClientRect(), b = el.getBoundingClientRect();
+    if (a.height && b.height && b.top >= a.bottom - 1 && b.top - a.bottom < 4) out.touching.push(el.textContent.trim().slice(0, 30));
+    // a grid's or flex row's own gap spaces its cards: a margin too would set a row's cards at different heights
+    if (/grid|flex/.test(getComputedStyle(el.parentElement).display) && getComputedStyle(el).marginTop !== "0px") out.touching.push("margin in a grid: " + el.textContent.trim().slice(0, 30)); }
   for (const g of document.querySelectorAll(".fmtgrid")) if ([...g.children].filter((c) => c.type !== "hidden").length % 3) out.grid.push(`${g.children.length} cells: ${g.textContent.trim().slice(0, 30)}`);
   return out;
 }"""
@@ -170,6 +178,10 @@ def test_every_page_fits_a_phone(tmp_path, monkeypatch, engine):
             page.goto("http://testserver" + path)
             seen.append(path)
             inspect(path)
+        # the console's New Business: its Items and Motions cards
+        page.goto(f"http://testserver/console/{open_.slug}")
+        page.get_by_role("button", name="New Business").click()
+        inspect("the console's New Business")
         # a recovery under way (the page above showed no recovery), and the correction's preview, which only a POST shows
         recovery.start(club, "n0admn", "n0nomn", [], "Motion to restore admin access", "http://testserver")
         page.goto("http://testserver/recover")
@@ -216,6 +228,29 @@ def test_every_page_fits_a_phone(tmp_path, monkeypatch, engine):
         hexed += [form.locator("[data-hex=main]").get_attribute("aria-invalid"), form.locator("input[name=main]").input_value()]
         form.locator("[data-cancel]").click()
         hexed += [form.locator("[data-hex=main]").input_value() == form.locator("input[name=main]").input_value()]
+        # Cancel while a preview is about to be asked for, then while its answer is on the way: neither comes back after it;
+        # and a preview that never arrives (the page left, no network) is no script error (a failure goes in `blocked`)
+        form.locator("input[name=main]").fill("#2a4f6f")
+        form.locator("[data-cancel]").click()
+        page.wait_for_timeout(600)
+        late = [form.locator(".unsaved").is_hidden()]
+        held = []
+        page.route("**/admin/site/colours/preview?*", lambda route: held.append(route))
+        with page.expect_request("**/admin/site/colours/preview?*"):
+            form.locator("input[name=main]").fill("#2a4f6f")
+        form.locator("[data-cancel]").click()
+        page.wait_for_timeout(100)
+        serve(held.pop())
+        page.wait_for_timeout(600)
+        late += [form.locator(".unsaved").is_hidden(), light.get_attribute("style") == was]
+        page.unroute("**/admin/site/colours/preview?*")
+        page.route("**/admin/site/colours/preview?*", lambda route: route.abort())
+        path = "a colours preview that never arrives"
+        with page.expect_event("requestfailed"):
+            form.locator("input[name=main]").fill("#2a4f6f")
+        page.wait_for_timeout(300)
+        page.unroute("**/admin/site/colours/preview?*")
+        path = "Site → Colours"
         form.locator("input[name=main]").fill("#4f6f2a")
         form.locator(".unsaved").wait_for(state="visible")
         with page.expect_navigation():
@@ -236,6 +271,7 @@ def test_every_page_fits_a_phone(tmp_path, monkeypatch, engine):
         dim = {}
         for path in seen:
             dark.goto("http://testserver" + path)
+            dark.add_style_tag(content="*, *::before, *::after { transition: none !important; }")  # the colours as they settle, not mid-fade (a button's .15s background)
             if low := dark.evaluate(LOW_CONTRAST):
                 dim[path] = low[:4]
             if dark.evaluate("getComputedStyle(document.body).backgroundColor.match(/[\\d.]+/g).slice(0, 3).some((v) => +v > 80)"):
@@ -245,9 +281,10 @@ def test_every_page_fits_a_phone(tmp_path, monkeypatch, engine):
     assert not dim, f"dark mode: text too faint for its background: {dim}"
     assert details == (True, True, True, True), details
     assert hexed == ["#44ff66", "true", "#44ff66", True], hexed  # the box follows Cancel too
+    assert late == [True, True, True], late
     assert dropped == (1, 0, "+ Add a guest", 1), dropped  # added, removed at once, focus on + Add; the saved item keeps Keep it
     assert lists == [["(nobody)", "Jane Doe"]] * 2, lists  # Amy is left out of the other box, whichever she is in
-    assert not audit, f"labels, touch targets, repeated button names, form grids: {audit}"
+    assert not audit, f"labels, touch targets, repeated button names, form grids, touching cards: {audit}"
     assert not too_wide, f"pages wider than a 375px phone: {too_wide}"
     assert not blocked, f"blocked by the security policy, or a script error: {blocked}"
 
@@ -351,7 +388,7 @@ def test_a_name_after_a_minutes_line_never_splits(engine):
     line = ("Took his new antenna down since it got into the neighbor's TV, then put an 80m Hamstick on his jeep "
             '<a class="who" href="/members/n0rich">Rich S</a>')
     url = "https://example.org/a/very/long/address/without/any/spaces/at/all/to/break/at/minutes.pdf"
-    html = f'<style>{css}</style><article class="minutes"><ul class="items reports"><li>{line}</li><li>See <a href="{url}">{url}</a></li></ul></article>'
+    html = f'<style>{css}</style><article class="minutes"><ul class="items lined"><li>{line}</li><li>See <a href="{url}">{url}</a></li></ul></article>'
     with sync_api.sync_playwright() as p:
         try:
             browser = getattr(p, engine).launch()
@@ -369,6 +406,72 @@ def test_a_name_after_a_minutes_line_never_splits(engine):
         browser.close()
     assert not split, f"the name split at widths {split[:10]}"
     assert not wide, f"the long address made the page too wide at {wide[:10]}"
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_console_comments_open_in_a_window_that_stays_open(tmp_path, monkeypatch, engine):
+    """console.js Old Business: an item's comments sit behind "Comments (N)" (Jim, 2026-11-29: shown under it they crowded
+    the step); putting one in the minutes keeps its window open, and closing it returns to the button."""
+    sync_api = pytest.importorskip("playwright.sync_api")
+    from fastapi.testclient import TestClient
+
+    from club_minutes import business, console, web
+    club = Club(FIX / "test-club.yaml", roster=[{"id": "n0admn", "first": "Jane", "last": "Doe", "email": "jane@example.org", "role": "President", "officer": True}])
+    a = Auth(club, tmp_path / "auth.sqlite")
+    monkeypatch.setattr(web, "authn", a)
+    monkeypatch.setattr(web.archive, "club", club)
+    s = business.load()
+    x = business.add(s, "Fix the tower light", "n0admn", opened="2026-11-05")
+    business.comment(s, x["id"], "n0admn", "The bulb is ordered.\n\nIt comes Friday.")
+    business.add(s, "Paint the shack", "n0admn", opened="2026-11-05")
+    business.save(s)
+    m = console.start(web.archive, dt.date(2026, 11, 12), "n0admn", recorder="n0admn")
+    c = TestClient(web.app)
+    c.cookies.set(web.COOKIE, a.new_session("n0admn"))
+
+    def serve(route):
+        r = c.request(route.request.method, route.request.url.replace("http://testserver", ""), data=route.request.post_data_buffer,
+                      headers={k: v for k, v in route.request.headers.items() if k.lower() in ("content-type", "accept")}, follow_redirects=False)
+        route.fulfill(status=r.status_code, headers=dict(r.headers), body=r.content)
+
+    with sync_api.sync_playwright() as p:
+        try:
+            browser = getattr(p, engine).launch()
+        except Exception as e:  # noqa: BLE001
+            pytest.skip(f"no {engine} for Playwright: {e}")
+        page = browser.new_page(viewport={"width": 375, "height": 800})
+        page.route("http://testserver/**", serve)
+        alerts = []
+        page.on("dialog", lambda d: (alerts.append(d.message), d.dismiss()))
+        page.goto(f"http://testserver/console/{m.slug}")
+        page.get_by_role("button", name=re.compile("Old Business")).click()
+        sync_api.expect(page.get_by_text("The bulb is ordered.")).to_be_hidden()  # not under the item any more
+        page.get_by_role("button", name="Comments (1)").click()
+        win = page.get_by_role("dialog", name=re.compile("Fix the tower light"))
+        sync_api.expect(win.get_by_text("It comes Friday.")).to_be_visible()  # the whole comment
+        win.get_by_role("button", name="Add to the minutes").click()
+        sync_api.expect(page.get_by_role("dialog").get_by_role("button", name=re.compile("In the minutes"))).to_be_visible()  # redrawn, still open
+        assert page.evaluate("document.documentElement.scrollWidth") <= 375
+        page.keyboard.press("Escape")
+        sync_api.expect(page.get_by_role("dialog")).to_have_count(0)
+        sync_api.expect(page.get_by_text("1 in the minutes")).to_be_visible()
+        focused = page.evaluate("document.activeElement.textContent")
+        # an item's only comment deleted from its window: the next one said doesn't open the window by itself
+        page.evaluate("window.confirm = () => true")
+        item = page.locator(".bizitem").nth(1)
+        for text in ("Said by mistake", "Said again"):
+            item.get_by_text("Record what's said").click()
+            item.get_by_label("Who said it").fill("Jane Doe")
+            item.get_by_label("What they said").fill(text)
+            item.get_by_role("button", name="Add to the item and the minutes").click()
+            sync_api.expect(item.get_by_role("button", name="Comments (1)")).to_be_visible()
+            sync_api.expect(page.get_by_role("dialog")).to_have_count(0)
+            if text == "Said by mistake":
+                item.get_by_role("button", name="Comments (1)").click()
+                page.get_by_role("dialog").get_by_title("Delete (recorded by mistake)").click()
+                sync_api.expect(item.get_by_role("button", name="Comments (1)")).to_have_count(0)
+        browser.close()
+    assert "Comments (1)" in focused and not alerts, (focused, alerts)
 
 
 @pytest.mark.parametrize("engine", ENGINES)
@@ -595,8 +698,8 @@ def test_a_quote_goes_on_over_several_lines(engine):
 
 @pytest.mark.parametrize("engine", ENGINES)
 def test_preview_shows_the_text_as_the_server_renders_it_and_goes_back(engine):
-    """format.js: Preview swaps the box for the server's rendering (stubbed here with the same renderer), focus on it;
-    Back to editing brings the box back with its text, focus in it."""
+    """format.js: Preview (an eye) swaps the box for the server's rendering (stubbed here with the same renderer), focus on it;
+    Back to editing (the same button, a pencil) brings the box back with its text, focus in it."""
     sync_api = pytest.importorskip("playwright.sync_api")
     from club_minutes import richtext
     root = Path(__file__).parents[1] / "src/club_minutes/static"
@@ -619,8 +722,12 @@ def test_preview_shows_the_text_as_the_server_renders_it_and_goes_back(engine):
         region.locator("blockquote.rquote").wait_for()
         assert not box.is_visible() and page.get_by_role("button", name="Bold").is_disabled()
         assert page.evaluate("document.activeElement.className") == "fmtpreview"
+        icon = lambda: page.evaluate("document.querySelector('.fmt-prev svg path').getAttribute('d')")
+        assert page.locator(".fmt-prev").inner_text() == ""  # an icon, not words (the eye, then the pencil)
+        pencil = icon()
         page.get_by_role("button", name="Back to editing").click()
         assert box.is_visible() and box.input_value() == "> quoted" and region.count() == 0
+        assert icon() != pencil and page.get_by_role("button", name="Preview").is_visible()
         assert page.evaluate("document.activeElement.tagName") == "TEXTAREA"
         browser.close()
 
@@ -666,6 +773,7 @@ def test_typing_an_at_sign_picks_a_member(engine):
         box.click()
         box.type("Thanks @ja")
         assert page.get_by_role("option").count() == 1
+        assert page.get_by_role("option").inner_text() == "Jane Doe · N0CALL"  # the full name and callsign, no short name
         box.press("Enter")
         assert box.input_value() == "Thanks @[Jane D](n0call) "
         assert page.get_by_role("listbox").is_hidden()
@@ -707,20 +815,19 @@ def test_a_tap_on_a_home_items_box_opens_the_item(engine):
 
 
 @pytest.mark.parametrize("engine", ENGINES)
-def test_site_video_enter_saves_and_leaving_unsaved_asks(tmp_path, monkeypatch, engine):
-    """Site → Video: Enter in a room's name saves (never presses a room's Delete); a change is marked and brings up
-    Discard; a room's Delete deletes it alone; leaving a Site tab with unsaved changes asks first."""
+def test_site_enter_saves_and_leaving_unsaved_asks(tmp_path, monkeypatch, engine):
+    """Site → Club: Enter in the name saves; a change is marked and brings up Discard; Discard throws it away; leaving
+    a Site tab with unsaved changes asks first."""
     sync_api = pytest.importorskip("playwright.sync_api")
     from fastapi.testclient import TestClient
 
+    from club_minutes import branding, limits, web
     from club_minutes import club as clubmod
-    from club_minutes import meet, web
     monkeypatch.setattr(clubmod, "DATA", tmp_path)
+    monkeypatch.setattr(branding, "DATA", tmp_path)
+    monkeypatch.setattr(limits, "DATA", tmp_path, raising=False)
     club = Club(FIX / "test-club.yaml", roster=[{"id": "n0admn", "first": "Amy", "last": "Appleseed", "email": "amy@example.org", "role": "President", "officer": True}])
-    club.modules["jitsi"] = True
-    club.yaml = {**club.yaml, "modules": {**(club.yaml.get("modules") or {}), "jitsi": True}, "jitsi": {"domain": "meet.example.org", "app_id": "club-minutes"}}
     club.save_app_admins({"n0admn"})
-    monkeypatch.setenv("CLUB_MINUTES_JITSI_SECRET", "x" * 40)
     a = Auth(club, tmp_path / "auth.sqlite")
     monkeypatch.setattr(web, "authn", a)
     monkeypatch.setattr(web.archive, "club", club)
@@ -728,8 +835,6 @@ def test_site_video_enter_saves_and_leaving_unsaved_asks(tmp_path, monkeypatch, 
     a.set_admin(tok, 60)
     c = TestClient(web.app)
     c.cookies.set(web.COOKIE, tok)
-    c.post("/admin/site/video", data={"rows": "2", "name0": "Club meeting", "slug0": "club", "name1": "Board", "slug1": "board"})
-    assert [r["slug"] for r in meet.rooms(club)] == ["club", "board"]
 
     def serve(route):
         q = route.request
@@ -746,34 +851,356 @@ def test_site_video_enter_saves_and_leaving_unsaved_asks(tmp_path, monkeypatch, 
         page.route("http://testserver/**", serve)
         asked = []
         page.on("dialog", lambda d: (asked.append(d.type), d.accept() if d.type == "confirm" else d.dismiss()))
-        page.goto("http://testserver/admin/site/video")
-        page.locator("details.role").first.evaluate("e => e.open = true")
-        page.fill("input[name=name0]", "Club night")
+        page.goto("http://testserver/admin/site/club")
+        page.fill("input[name=name]", "Club night")
         with page.expect_navigation():
-            page.press("input[name=name0]", "Enter")
-        assert [r["name"] for r in meet.rooms(club)] == ["Club night", "Board"] and not asked
-        page.locator("details.role").first.evaluate("e => e.open = true")
+            page.press("input[name=name]", "Enter")
+        assert club.info["name"] == "Club night" and not asked
         assert page.is_hidden("[data-discard]")
-        page.fill("input[name=name0]", "Not saved")
-        assert "changed" in page.get_attribute("input[name=name0]", "class") and page.is_visible("[data-discard]")
-        page.fill("input[name=name0]", "Club night")  # back as it was: nothing to save
-        assert "changed" not in page.get_attribute("input[name=name0]", "class") and page.is_hidden("[data-discard]")
-        page.fill("input[name=name0]", "Not saved")
-        page.locator("details.role").nth(1).evaluate("e => e.open = true")
-        with page.expect_navigation():
-            page.click("text=Delete Board")
-        assert [r["name"] for r in meet.rooms(club)] == ["Club night"] and asked == ["confirm"]  # Board alone; the typing discarded
-        asked.clear()
-        page.locator("details.role").first.evaluate("e => e.open = true")
-        page.fill("input[name=name0]", "Thrown away")
+        page.fill("input[name=name]", "Not saved")
+        assert "changed" in page.get_attribute("input[name=name]", "class") and page.is_visible("[data-discard]")
+        page.fill("input[name=name]", "Club night")  # back as it was: nothing to save
+        assert "changed" not in page.get_attribute("input[name=name]", "class") and page.is_hidden("[data-discard]")
+        page.fill("input[name=name]", "Thrown away")
         with page.expect_navigation():
             page.click("text=Discard changes")
-        assert page.input_value("input[name=name0]") == "Club night" and not asked
-        page.locator("details.role").first.evaluate("e => e.open = true")
-        page.fill("input[name=name0]", "Unsaved")
+        assert page.input_value("input[name=name]") == "Club night" and not asked
+        page.fill("input[name=name]", "Unsaved")
         try:
             page.goto("http://testserver/", timeout=3000)
         except Exception:  # noqa: BLE001, S110  # the dismissed "Leave site?" stops the navigation
             pass
         assert asked == ["beforeunload"]
+        # Membership's second picture: chosen, it shows; saved with the tab
+        page = browser.new_page()
+        page.route("http://testserver/**", serve)
+        asked.clear()
+        page.on("dialog", lambda d: (asked.append(d.type), d.dismiss()))
+        page.goto("http://testserver/admin/site/membership")
+        pic = {"name": "x.png", "mimeType": "image/png", "buffer": (Path(branding.HERE) / "static" / "favicon.png").read_bytes()}
+        page.locator("details:has(#m-order) > summary").click()
+        page.set_input_files("#m-second", pic)
+        page.wait_for_selector("#second img[src^='data:image/png']")
+        if engine != "webkit":  # Playwright's WebKit leaves the file out of an intercepted upload
+            with page.expect_navigation():
+                page.click("form.sitemembership > p.row button:text-is('Save')")
+            assert page.locator("[name=second_remove]").count() == 1 and branding.path("second").exists() and not asked
+        browser.close()
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_site_membership_adds_a_question_and_the_application_form_opens(tmp_path, monkeypatch, engine):
+    """Site → Membership: + Add a question builds a row, Save keeps it; the guest's public form then shows it, with no script errors."""
+    sync_api = pytest.importorskip("playwright.sync_api")
+    from fastapi.testclient import TestClient
+
+    from club_minutes import applications, web
+    from club_minutes import club as clubmod
+    monkeypatch.setattr(clubmod, "DATA", tmp_path)
+    monkeypatch.setattr(applications, "DATA", tmp_path)
+    monkeypatch.setattr(applications.auth, "send_email", lambda *a, **k: 0)
+    club = Club(FIX / "test-club.yaml", roster=[{"id": "n0admn", "first": "Amy", "last": "Appleseed", "email": "amy@example.org", "role": "President", "officer": True, "status": "Active"}])
+    club.save_app_admins({"n0admn"})
+    a = Auth(club, tmp_path / "auth.sqlite")
+    monkeypatch.setattr(web, "authn", a)
+    monkeypatch.setattr(web.archive, "club", club)
+    tok = a.new_session("n0admn")
+    a.set_admin(tok, 60)
+    c = TestClient(web.app)
+    c.cookies.set(web.COOKIE, tok)
+
+    def serve(route):
+        q = route.request
+        r = c.request(q.method, q.url.replace("http://testserver", ""), content=q.post_data_buffer,
+                      headers={"content-type": q.headers.get("content-type", "")}, follow_redirects=q.method == "POST")
+        route.fulfill(status=r.status_code, headers=dict(r.headers), body=r.content)
+
+    with sync_api.sync_playwright() as p:
+        try:
+            browser = getattr(p, engine).launch()
+        except Exception as e:  # noqa: BLE001
+            pytest.skip(f"no {engine} for Playwright: {e}")
+        page = browser.new_page()
+        page.context.route("http://testserver/**", serve)  # the preview opens in a new tab
+        errors = []
+        page.on("pageerror", lambda e: errors.append(str(e)))
+        page.on("console", lambda m: errors.append(m.text) if "Content Security Policy" in m.text else None)
+        page.goto("http://testserver/admin/site/membership")
+        # the page's sections fold (Jim, 2026-11-29: it was very long); only the first starts open
+        folds = page.eval_on_selector_all("form.sitemembership > details.sitesec", "ds => ds.map(d => d.open)")
+        assert len(folds) > 5 and folds[0] and not any(folds[1:]), folds
+        # a wrong box in a folded section isn't `required` (the browser would block Save with nothing shown): the server says what's wrong
+        page.eval_on_selector("#m-invite", "t => { t.value = ''; }")  # emptied while folded away
+        page.click("main form.sitemembership button.btn >> text=Save")
+        page.wait_for_selector("p.msg.err")
+        assert "needs {link}" in page.inner_text("p.msg.err")
+        page.goto("http://testserver/admin/site/membership")
+        # PDF lines: + Add a line keeps the card in its column, its box as wide as the card (1280px: two columns)
+        page.click("summary:has-text(\"The PDF's lines\")")
+        card = page.locator("details.sitesec:has(#m-lines)")
+        was = card.bounding_box()["width"]
+        page.click("text=+ Add a line")
+        box = page.locator(".lines[aria-labelledby=m-lines]").bounding_box()  # the line, its ▲ ▼ ✕ and + Add a line
+        assert card.bounding_box()["width"] == was and box["width"] > was - 60, (was, card.bounding_box(), box)
+        page.goto("http://testserver/admin/site/membership")
+        page.click("summary:has-text(\"The club's statement\")")
+        page.click("summary:has-text(\"The club's own questions\")")
+        words = page.locator("#w-statement")
+        page.click(".wordsbtn[popovertarget=w-statement]")  # Placeholders you can use: a dialog, closed by Esc
+        assert words.is_visible() and words.locator("code", has_text="{short}").is_visible()
+        page.keyboard.press("Escape")
+        assert not words.is_visible()
+        page.click("text=+ Add a question")
+        page.fill("input[name=label0]", "Bands")
+        opts, grid = page.locator("#qlist [data-for='one several']"), page.locator("#qlist [data-for=grid]")
+        assert not opts.is_visible() and not grid.is_visible()  # short text: neither
+        page.select_option("select[name=type0]", "several")
+        assert opts.is_visible() and not grid.is_visible()
+        page.select_option("select[name=type0]", "one")
+        assert opts.is_visible() and not grid.is_visible()  # pick one: choices too
+        page.select_option("select[name=type0]", "grid")
+        assert not opts.is_visible() and grid.is_visible()
+        page.click("[aria-labelledby=qr0] >> text=+ Add a row")  # the list editor: + Add, then Enter for the next box
+        page.keyboard.type("20 m"); page.keyboard.press("Enter"); page.keyboard.type("2 m")
+        page.click("[aria-labelledby=qc0] >> text=+ Add a column")
+        if engine == "chromium":  # Firefox won't let a page fake a paste's data
+            page.evaluate("""() => { const d = new DataTransfer(); d.setData("text/plain", "Fixed\\nMobile\\n");  // pasted lines: a box each
+                                    document.activeElement.dispatchEvent(new ClipboardEvent("paste", {clipboardData: d, bubbles: true, cancelable: true})); }""")
+            assert page.locator("input[name=qcols0]").count() == 2 and page.input_value("input[name=qcols0] >> nth=1") == "Mobile"
+        else:
+            page.keyboard.type("Fixed"); page.keyboard.press("Enter"); page.keyboard.type("Mobile")
+        with page.expect_navigation():
+            page.click("main form.sitemembership button.btn >> text=Save")
+        assert [{k: v for k, v in q.items() if k != "id"} for q in club.membership["questions"]] == [
+            {"label": "Bands", "type": "grid", "rows": ["20 m", "2 m"], "cols": ["Fixed", "Mobile"]}]
+        with page.expect_popup() as pop:
+            page.click("text=Preview the form")
+        pop.value.wait_for_load_state()
+        assert pop.value.is_visible("text=20 m") and pop.value.is_disabled("button:has-text('Send my application')")
+        pop.value.close()
+        page.click("text=+ Add a question")  # its section is still open after the Save
+        page.fill("input[name=label1]", "Licensed?"); page.select_option("select[name=type1]", "yesno")
+        page.click("[aria-label='Move the new question up']")  # ▲: before Bands
+        with page.expect_navigation():
+            page.click("main form.sitemembership button.btn >> text=Save")
+        assert [q["label"] for q in club.membership["questions"]] == ["Licensed?", "Bands"]
+        page.click("[aria-label='Remove Licensed?']")  # ✕: gone from the page, and on Save
+        assert page.locator("#qlist .qrow").count() == 1
+        with page.expect_navigation():
+            page.click("main form.sitemembership button.btn >> text=Save")
+        assert [q["label"] for q in club.membership["questions"]] == ["Bands"]
+        kept = club.membership["questions"]
+        club.save_site_settings({("membership", "questions"): [{"id": "heard0", "label": "Heard?", "type": "one", "options": ["Friend", "Other"]},
+                                                            {"label": "How?", "type": "short", "required": True, "show_if": {"q": "heard0", "is": "Other"}}]})
+        page.goto("http://testserver/admin/site/membership/preview")  # a dependent question: hidden until its answer is ticked
+        assert not page.is_visible("input[name=q1]")
+        page.check("input[name=q0][value=Other]")
+        assert page.is_visible("input[name=q1]")
+        page.check("input[name=q0][value=Friend]")
+        assert not page.is_visible("input[name=q1]")
+        page.goto("http://testserver/admin/site/membership")
+        page.click("summary:has-text(\"The club's own questions\")")
+        assert page.is_visible("text=only when “Heard?” is Other")
+        club.save_site_settings({("membership", "questions"): kept})
+        page.goto("http://testserver/admin/site/agenda")
+        first = page.locator(".agrow").first.locator("[data-move='1']")
+        name = page.locator(".agrow").first.locator("[name^=name]").input_value()
+        first.click()  # ▼: the first section one place down
+        with page.expect_navigation():
+            page.click("main form.siteagenda button.btn >> text=Save")
+        assert club.sections()[1] == name, (name, club.sections())  # it was first
+        c.cookies.clear()  # the guest is nobody
+        applications.send(club, "Pat Visitor", "pat@example.org", "http://testserver")
+        with applications.edit() as items:
+            items[0]["token_hash"] = applications._hash("t" * 20)
+        page.goto("http://testserver/apply/" + "t" * 20)
+        assert page.locator("input[name=q0]").count() == 4 and page.is_visible("input[name=signature]")
+        assert not errors, errors
+        browser.close()
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_submit_shows_only_once_the_minutes_are_on_screen(tmp_path, monkeypatch, engine):
+    """console.js Review: no Submit while the preview loads, nor if it fails (never submitted sight unseen)."""
+    sync_api = pytest.importorskip("playwright.sync_api")
+    from fastapi.testclient import TestClient
+
+    from club_minutes import console, web
+    club = Club(FIX / "test-club.yaml", roster=[{"id": "n0admn", "first": "Jane", "last": "Doe", "email": "jane@example.org", "role": "President", "officer": True}])
+    a = Auth(club, tmp_path / "auth.sqlite")
+    monkeypatch.setattr(web, "authn", a)
+    monkeypatch.setattr(web.archive, "club", club)
+    m = console.start(web.archive, dt.date(2026, 11, 12), "n0admn", recorder="n0admn")
+    c = TestClient(web.app)
+    c.cookies.set(web.COOKIE, a.new_session("n0admn"))
+    live = {"fail": False}
+
+    def serve(route):
+        if "/live" in route.request.url and live["fail"]:
+            return route.fulfill(status=500, body="no")
+        r = c.request(route.request.method, route.request.url.replace("http://testserver", ""), data=route.request.post_data_buffer,
+                      headers={k: v for k, v in route.request.headers.items() if k.lower() == "content-type"}, follow_redirects=False)
+        route.fulfill(status=r.status_code, headers=dict(r.headers), body=r.content)
+
+    with sync_api.sync_playwright() as p:
+        try:
+            browser = getattr(p, engine).launch()
+        except Exception as e:  # noqa: BLE001
+            pytest.skip(f"no {engine} for Playwright: {e}")
+        page = browser.new_page(viewport={"width": 375, "height": 800})
+        page.route("http://testserver/**", serve)
+        page.on("dialog", lambda d: d.dismiss())
+        page.goto(f"http://testserver/console/{m.slug}")
+        live["fail"] = True
+        page.get_by_role("button", name=re.compile("Review")).click()
+        sync_api.expect(page.get_by_text("The preview didn't load")).to_be_visible()
+        assert page.get_by_role("button", name="Submit minutes").count() == 0  # hidden ones aren't in the role tree
+        live["fail"] = False
+        page.get_by_role("button", name=re.compile("Back")).click()
+        page.get_by_role("button", name=re.compile("Review")).click()
+        sync_api.expect(page.get_by_role("button", name="Submit minutes")).to_have_count(2)
+        browser.close()
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_the_console_records_a_candidates_vote(tmp_path, monkeypatch, engine):
+    """console.js Membership Applications: the candidate is listed, the paper ballot's count is recorded and its result shown."""
+    sync_api = pytest.importorskip("playwright.sync_api")
+    from fastapi.testclient import TestClient
+
+    from club_minutes import applications, console, web
+    monkeypatch.setattr(applications, "DATA", tmp_path)
+    club = Club(FIX / "test-club.yaml", roster=[{"id": "n0admn", "first": "Jane", "last": "Doe", "email": "jane@example.org", "role": "President", "officer": True, "status": "Active"}])
+    a = Auth(club, tmp_path / "auth.sqlite")
+    monkeypatch.setattr(web, "authn", a)
+    monkeypatch.setattr(web.archive, "club", club)
+    with applications.edit() as items:
+        items.append({"id": "a1", "guest": "Pat Visitor", "state": "candidate", "form": {"name": "Pat Visitor"}, "sponsor": {"id": "n0admn", "at": 1}, "club": {}})
+    m = console.start(web.archive, dt.date(2026, 11, 12), "n0admn", recorder="n0admn")
+    c = TestClient(web.app)
+    c.cookies.set(web.COOKIE, a.new_session("n0admn"))
+
+    def serve(route):
+        r = c.request(route.request.method, route.request.url.replace("http://testserver", ""), data=route.request.post_data_buffer,
+                      headers={k: v for k, v in route.request.headers.items() if k.lower() == "content-type"}, follow_redirects=False)
+        route.fulfill(status=r.status_code, headers=dict(r.headers), body=r.content)
+
+    with sync_api.sync_playwright() as p:
+        try:
+            browser = getattr(p, engine).launch()
+        except Exception as e:  # noqa: BLE001
+            pytest.skip(f"no {engine} for Playwright: {e}")
+        page = browser.new_page(viewport={"width": 375, "height": 800})
+        page.route("http://testserver/**", serve)
+        page.goto(f"http://testserver/console/{m.slug}")
+        page.get_by_role("button", name=re.compile("Membership Applications")).click()
+        sync_api.expect(page.get_by_role("heading", name="Pat Visitor")).to_be_visible()
+        page.get_by_label("Yes").fill("1")  # No left empty: counts as 0, as a leader would expect
+        page.get_by_role("button", name="Record the vote").click()
+        sync_api.expect(page.get_by_text("1–0: passed")).to_be_visible()
+        browser.close()
+    assert [i.text for i in web.archive.by_slug[m.slug].items("Membership Applications")] == ["Pat Visitor's application was voted on: passed (1–0)."]
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_the_console_records_the_sponsor_of_a_waiting_application(tmp_path, monkeypatch, engine):
+    """console.js Membership Applications: an application with no sponsor is listed, and picking one makes a candidate at once."""
+    sync_api = pytest.importorskip("playwright.sync_api")
+    from fastapi.testclient import TestClient
+
+    from club_minutes import applications, console, web
+    monkeypatch.setattr(applications, "DATA", tmp_path)
+    people = [{"id": "n0admn", "first": "Jane", "last": "Doe", "email": "jane@example.org", "role": "President", "officer": True, "status": "Active"},
+              {"id": "n0bobb", "first": "Bob", "last": "Member", "email": "bob@example.org", "status": "Active"}]
+    club = Club(FIX / "test-club.yaml", roster=people)
+    a = Auth(club, tmp_path / "auth.sqlite")
+    monkeypatch.setattr(web, "authn", a)
+    monkeypatch.setattr(web.archive, "club", club)
+    with applications.edit() as items:
+        items.append({"id": "a1", "guest": "Pat Visitor", "state": "submitted", "form": {"name": "Pat Visitor"}, "sponsor": {"id": None, "typed": "Nobody"}, "club": {}, "doc": {"dates": "%B %-d, %Y"}})
+    for old in [x for x in web.archive.meetings if x.status == "draft"]:  # another test's open meeting
+        console.discard(web.archive, old.slug)
+    m = console.start(web.archive, dt.date.today(), "n0admn", recorder="n0admn")
+    c = TestClient(web.app)
+    c.cookies.set(web.COOKIE, a.new_session("n0admn"))
+
+    def serve(route):
+        r = c.request(route.request.method, route.request.url.replace("http://testserver", ""), data=route.request.post_data_buffer,
+                      headers={k: v for k, v in route.request.headers.items() if k.lower() == "content-type"}, follow_redirects=False)
+        route.fulfill(status=r.status_code, headers=dict(r.headers), body=r.content)
+
+    with sync_api.sync_playwright() as p:
+        try:
+            browser = getattr(p, engine).launch()
+        except Exception as e:  # noqa: BLE001
+            pytest.skip(f"no {engine} for Playwright: {e}")
+        page = browser.new_page(viewport={"width": 375, "height": 800})
+        page.route("http://testserver/**", serve)
+        page.goto(f"http://testserver/console/{m.slug}")
+        page.get_by_role("button", name=re.compile("Membership Applications")).click()
+        sync_api.expect(page.get_by_text("No sponsor yet.")).to_be_visible()
+        page.once("dialog", lambda d: d.accept())  # "Pick the sponsor first."
+        page.get_by_role("button", name="Record the sponsor").click()
+        page.locator("#sp0").select_option("n0bobb")
+        page.once("dialog", lambda d: d.accept())  # "Tick how they confirmed"
+        page.get_by_role("button", name="Record the sponsor").click()
+        page.get_by_label("They confirmed it here, at the meeting").check()
+        from zoneinfo import ZoneInfo
+        club_today = dt.datetime.now(ZoneInfo(club.timezone)).date()  # not the runner's: in UTC it can be tomorrow, which the form refuses
+        page.get_by_label("They signed the paper form on").fill(club_today.isoformat())
+        page.get_by_role("button", name="Record the sponsor").click()
+        sync_api.expect(page.get_by_text("Sponsored by Bob Member (signed")).to_be_visible()
+        browser.close()
+    assert applications.load()["items"][0]["state"] == "candidate"
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_the_application_pages_fit_a_phone_and_read_left_aligned(phone_env, engine):
+    """The public form, its thank-you page, the sponsor's page and Guests (with application forms in its rows) at 390px."""
+    sync_api = pytest.importorskip("playwright.sync_api")
+
+    from club_minutes import applications
+    club, as_, sent, _ = phone_env
+    _, token = ta.send_link(as_, sent)
+    form = ta.good(club, token) | {"sponsor": "Nobody Known"}
+    done = as_(None).post(f"/apply/{token}", data=form)
+    aid = applications.find(token)["id"]
+    with applications.edit() as items:  # a second guest with a link out, so Guests shows both kinds of form
+        items.append({"id": "a2", "guest": "New Face", "email": "new@example.org", "state": "sent", "sent": 1, "used": None,
+                      "token_hash": applications._hash("tok2"), "expires": 4102444800, "club": {}})
+    c = as_("n0aaaa")
+    c.get("/guests")  # warm up
+
+    def serve(route):
+        if route.request.url.endswith("/thanks"):  # the thank-you page is the POST's own answer
+            return route.fulfill(status=200, content_type="text/html", body=done.text)
+        r = c.request(route.request.method, route.request.url.replace("http://testserver", ""), follow_redirects=False)
+        route.fulfill(status=r.status_code, headers=dict(r.headers), body=r.content)
+
+    with sync_api.sync_playwright() as p:
+        try:
+            browser = getattr(p, engine).launch()
+        except Exception as e:  # noqa: BLE001
+            pytest.skip(f"no {engine} for Playwright: {e}")
+        page = browser.new_page(viewport={"width": 390, "height": 800})
+        page.route("http://testserver/**", serve)
+        wide = {}
+        for path in ("/guests", f"/applications/{aid}/sponsor", "/apply/tok2"):
+            page.goto("http://testserver" + path)
+            wide[path] = page.evaluate("document.documentElement.scrollWidth")
+        page.goto("http://testserver/guests")  # each guest's application forms are in a dialog, opened by its button
+        assert not page.locator("#ap-1").is_visible()
+        page.get_by_role("button", name="Application received, no sponsor yet: Pat Visitor's application").click()
+        assert page.locator("#sp-1").is_visible() and page.evaluate("document.documentElement.scrollWidth") <= 390
+        box = page.locator("#ga1").bounding_box()
+        assert box["x"] >= 0 and box["x"] + box["width"] <= 390, box
+        page.keyboard.press("Escape")
+        assert not page.locator("#sp-1").is_visible()
+        page.goto("http://testserver/thanks")
+        wide["thanks"] = page.evaluate("document.documentElement.scrollWidth")
+        assert "Thank you" in page.content()
+        page.goto("http://testserver/apply/tok2")
+        aligned = page.evaluate("[...document.querySelectorAll('.login.apply form label, .login.apply .muted p')].map(e => getComputedStyle(e).textAlign)")
+        assert set(aligned) <= {"left", "start"} and aligned, aligned
+        assert all(w <= 390 for w in wide.values()), wide
         browser.close()

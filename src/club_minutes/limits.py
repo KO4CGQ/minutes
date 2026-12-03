@@ -6,8 +6,8 @@ upload_limit), so a huge upload can't fill the disk.
 from __future__ import annotations
 
 import json
-import os
 
+from . import atomic
 from .club import DATA
 
 DEFAULT_MB, MIN_MB, MAX_MB = 10, 1, 100
@@ -33,8 +33,5 @@ def set_upload_mb(n: int) -> int:
         raise ValueError(f"Pick {MIN_MB} to {MAX_MB} MB.")
     p = DATA / "limits.json"
     p.parent.mkdir(parents=True, exist_ok=True)
-    tmp = p.with_suffix(".tmp")
-    tmp.write_text(json.dumps({"upload_mb": n}))
-    os.chmod(tmp, 0o600)
-    tmp.replace(p)
+    atomic.write(p, json.dumps({"upload_mb": n}), 0o600)
     return n

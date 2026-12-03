@@ -3,6 +3,8 @@ import json
 import os
 from pathlib import Path
 
+RESTART = "Restart the web service (systemctl restart club-minutes) so it shows the change."  # it keeps minutes in memory
+
 
 def dt_date(s: str):
     import datetime as dt
@@ -22,14 +24,14 @@ def main() -> None:
     ic.add_argument("--on", type=dt_date, help="YYYY-MM-DD they were really corrected (the footer's date); default today")
     sub.add_parser("roster", help="rebuild the roster cache (roster.json) from the roster (roster-sheet.json)")
     lk = sub.add_parser("login-link", help="print a one-time sign-in link for a member (admin recovery)")
-    lk.add_argument("who", help="callsign, or the member's email")
+    lk.add_argument("who", help="callsign, member id, or the member's email")
     lk.add_argument("--base-url", help="defaults to https://<auth.rp_id>")
     fm = sub.add_parser("first-member", help="a new club, once: start the roster with its first member (an admin) and print their sign-in link")
-    fm.add_argument("callsign")
+    fm.add_argument("callsign", nargs="?", default="", help="optional (none for a club that isn't amateur radio)")
     fm.add_argument("--first", required=True)
     fm.add_argument("--last", required=True)
     fm.add_argument("--email", required=True, help="their sign-in links go here")
-    fm.add_argument("--class", dest="license_class", required=True, help="license class: Technician, General or \"Amateur Extra\"")
+    fm.add_argument("--class", dest="license_class", default="", help="license class: Technician, General or \"Amateur Extra\" (optional)")
     fm.add_argument("--base-url", help="defaults to https://<auth.rp_id>")
     rn = sub.add_parser("rename-id", help="finish a callsign change that stopped partway (the log says so): with the service stopped")
     rn.add_argument("old", help="the old id: the old callsign in lowercase")
@@ -44,8 +46,8 @@ def main() -> None:
     ci.add_argument("--write", action="store_true", help="save it (refuses if a chow schedule already exists)")
     rem = sub.add_parser("reminders", help="daily: business item and chow reminders, and the meeting-day email")
     rem.add_argument("--dry-run", action="store_true", help="print what would be sent; send and record nothing")
+    sub.add_parser("webhooks", help="every minute: send the event webhooks that are due (and retry failed ones)")
     sub.add_parser("auto-update", help="nightly: install a newer release that needs no steps by hand, after a backup (if turned on)")
-    sub.add_parser("ai-ask-about", help="ask the AI for 'ask about' prompts for each member's community report (also runs after each Submit)")
     bk = sub.add_parser("backup", help="an encrypted backup of the data folder, checked, kept and sent off the server")
     bk.add_argument("--if-due", action="store_true", help="only if the schedule on the Backups page says one is due (the hourly timer)")
     rs = sub.add_parser("restore", help="unpack a backup into an empty folder (asks for the passphrase)")
@@ -53,6 +55,7 @@ def main() -> None:
     rs.add_argument("dest", type=Path)
     un = sub.add_parser("data-undo", help="put back the data folder's copy from before an upgrade (update.sh, when the new version didn't start)")
     un.add_argument("was", type=int, help="the data version before the update")
+    sub.add_parser("plugins-check", help="update.sh: turn off a plugin that has no release for this version, or make the update wait for it")
     srv = sub.add_parser("serve", help="run the web UI")
     srv.add_argument("--host", default="127.0.0.1")
     srv.add_argument("--port", type=int, default=8000)
@@ -62,14 +65,17 @@ def main() -> None:
     if a.cmd == "data-undo":
         print("Put back the data from before the upgrade." if upgrade.undo(a.was) else "No upgrade to undo.")
         return
-    if a.cmd != "restore":
+    if a.cmd == "plugins-check":  # before the data upgrade: the version before is still running on that data
+        from . import plugins
+        raise SystemExit(plugins.check())
+    if a.cmd not in ("restore", "webhooks"):  # webhooks only reads the queue and settings: deliver() checks the version
         for what in upgrade.run():  # every command sees the data in this version's shape
             print(f"Data upgraded: {what}")
 
     if a.cmd == "import":
         from .importer import import_archive
         ms = import_archive(a.src)
-        print(f"imported {len(ms)} meetings")
+        print(f"imported {len(ms)} meetings. {RESTART}")
     elif a.cmd == "import-correction":
         import datetime as dt
 
@@ -79,7 +85,7 @@ def main() -> None:
             m = import_correction(Archive(), dt.date.fromisoformat(a.date), a.pdf, a.by.lower(), a.reason, a.on)
         except ValueError as e:
             raise SystemExit(str(e)) from None
-        print(f"{m.slug}: now version {m.version}. Restart the web service so it picks it up.")
+        print(f"{m.slug}: now version {m.version}. {RESTART}")
     elif a.cmd == "backup":
         from . import backup
         from .club import Club
@@ -104,7 +110,7 @@ def main() -> None:
         from .auth import Auth
         from .club import Club
         auth = Auth(Club())
-        mid = a.who.lower() if a.who.lower() in auth.club.members else auth.member_by_email(a.who)
+        mid = auth.club.resolve(a.who) or auth.member_by_email(a.who)
         if not mid or not auth.is_active(mid):
             raise SystemExit(f"No active member matches {a.who!r}")
         print(f"Sign-in link for {auth.club.name(mid)} (one use, 15 minutes):")
@@ -113,22 +119,22 @@ def main() -> None:
         from . import membership, roster
         from .auth import Auth
         from .club import Club
-        sheet = roster.LocalSheet(roster._local())
+        sheet = roster.Sheet(roster._local())
         if sheet.path.exists():  # never over a roster: a missing one on a running club means restore, not start again
             raise SystemExit(f"There's already a roster ({sheet.path}). Add members in the app: Roster → Add a member.")
         if not a.email:
             raise SystemExit("--email is needed: sign-in links go there.")
         club = Club()
-        sheet.save({"Member Roster": [roster.PreviewSheet.HEADER], "Membership Log": [roster.PreviewSheet.LOG_HEADER]})
+        sheet.save({"Member Roster": [roster.HEADER], "Membership Log": [roster.LOG_HEADER]})
         try:
             mid = membership.add_member(club, {"callsign": a.callsign, "first": a.first, "last": a.last, "email": a.email,
-                                               "license_class": a.license_class}, by="first-member")
+                                               "license_class": a.license_class}, by="first-member", admin_ok=True)
         except Exception as e:  # noqa: BLE001
             sheet.path.unlink(missing_ok=True)  # as if never run: fix the details and run it again
             raise SystemExit(str(e)) if isinstance(e, ValueError) else e
-        print(f"Started the roster with {club.name(mid)} ({club.members[mid].callsign}).")
+        print(f"Started the roster with {club.name(mid)} ({club.members[mid].callsign or mid}).")
         if not club.is_admin(mid):
-            print(f"Note: {club.members[mid].callsign} isn't under admins: in club.yaml, so they can't turn on admin mode yet. "
+            print(f"Note: {club.members[mid].callsign or mid} isn't under admins: in club.yaml, so they can't turn on admin mode yet. "
                   "Add it there, then restart the app.")
         print("Their sign-in link (one use, 15 minutes), then add a passkey and the other members in the app:")
         print(Auth(club).create_link(mid, base_url=a.base_url))
@@ -149,7 +155,10 @@ def main() -> None:
         if n := business.forget_meeting(s, d.name):
             print(f"Removed {n} business item(s) added at that meeting.")
         business.save(s)
-        print(f"Deleted {d}. Restart the web service so it drops it from memory.")
+        print(f"Deleted {d}. {RESTART}")
+    elif a.cmd == "webhooks":
+        from . import webhooks
+        webhooks.deliver()
     elif a.cmd == "reminders":
         import datetime as dt
 
@@ -175,16 +184,46 @@ def main() -> None:
                 auth.prune_email_log()  # a quiet site sends no email to trigger it
             except Exception as e:  # noqa: BLE001
                 print(f"couldn't prune the Email log: {e}")
-            for name in ("admin-log.jsonl", "api-log.jsonl"):
+            for name in ("admin-log.jsonl", "api-log.jsonl", "plugin-calls.jsonl"):
                 try:
                     auth.prune_old_lines(name)
                 except Exception as e:  # noqa: BLE001
                     print(f"couldn't prune {name}: {e}")
+            years = club.treasurer_log_years  # a number, or "forever"
+            for name, days in (("chow-log.jsonl", auth.AUDIT_LOG_DAYS), ("calendar-log.jsonl", auth.AUDIT_LOG_DAYS),
+                               ("profile-changes.jsonl", auth.AUDIT_LOG_DAYS),
+                               ("treasurer-log.jsonl", None if years == "forever" else years * 365)):
+                try:
+                    if days:  # age only, no line cap; a line with no readable time stays
+                        auth.prune_old_lines(name, days, 0, keep_unreadable=True)
+                except Exception as e:  # noqa: BLE001
+                    print(f"couldn't prune {name}: {e}")
             try:
-                if n := prefs.purge_removed():
+                from . import plugins
+                if n := plugins.drop_stale_temp_files():
+                    print(f"deleted {n} leftover add-on temp file(s)")
+            except Exception as e:  # noqa: BLE001
+                print(f"couldn't clear the add-on temp files: {e}")
+            try:
+                n, purged = prefs.purge_removed()
+                if n:
                     print(f"dropped the settings and sign-ins of {n} member(s) now Inactive, a Silent Key or off the roster")
+                if purged:
+                    print(f"deleted the personal details of {purged} member(s) who left {prefs.PURGE_DAYS} days ago")
             except Exception as e:  # noqa: BLE001
                 print(f"couldn't drop the settings of members who left: {e}")
+            try:
+                from . import applications, papers
+                if n := applications.purge(club):
+                    print(f"deleted or trimmed {n} old membership application(s)")
+                papers.daily(club)
+            except Exception as e:  # noqa: BLE001
+                print(f"couldn't purge old membership applications: {e}")
+            try:
+                if upgrade.forget_copy():
+                    print("deleted the copy of the data kept from before the last update (a week old)")
+            except Exception as e:  # noqa: BLE001
+                print(f"couldn't delete the copy kept from before the last update: {e}")
             try:
                 from . import pictures
                 from .store import Archive
@@ -239,7 +278,7 @@ def main() -> None:
         # chow reminders and the meeting-day email, each sent once even if this runs twice
         from .club import MEETINGS
         from .store import Archive
-        extra = prefs.chow_reminders(club, today, url) + prefs.digest(club, Archive(MEETINGS, club), today, url)
+        extra = prefs.chow_reminders(club, today, url) + prefs.digest(club, Archive(MEETINGS, club), today, url) + prefs.purge_list(club, today, url)
         new, sent = prefs.unsent([k for _, k, _, _ in extra]), []
         for mid, key, subject, body in extra:
             if key not in new:
@@ -264,12 +303,6 @@ def main() -> None:
         from .club import Club
         club = Club()
         print(updates.auto(club, f"https://{club.auth.get('rp_id', 'localhost')}"))
-    elif a.cmd == "ai-ask-about":
-        from . import console
-        from .club import MEETINGS, Club
-        from .store import Archive
-        n = console.refresh_ask_about(Archive(MEETINGS, Club()))
-        print(f"prompts for {n} members saved")
     elif a.cmd == "chow-import":
         from . import chow
         from .club import Club
@@ -292,5 +325,5 @@ def main() -> None:
             print(f"Saved {len(s['nights'])} nights to {chow._path()}")
     elif a.cmd == "serve":
         import uvicorn
-        uvicorn.run("club_minutes.web:app", host=a.host, port=a.port, reload=a.reload,
-                    proxy_headers=True, forwarded_allow_ips="127.0.0.1")
+        # the app itself decides which proxies to believe (proxies.py)
+        uvicorn.run("club_minutes.web:app", host=a.host, port=a.port, reload=a.reload, proxy_headers=False)

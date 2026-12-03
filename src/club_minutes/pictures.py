@@ -12,12 +12,14 @@ from __future__ import annotations
 import datetime as dt
 import io
 import json
+import os
 import re
 import secrets
+import shutil
 import threading
 import time
 
-from . import limits
+from . import atomic, limits
 from .club import DATA, inside
 
 MAX_EACH = 4  # pictures on one report, item or comment
@@ -31,6 +33,12 @@ def _dir():
     d = DATA / "pictures"
     d.mkdir(parents=True, exist_ok=True)
     return d
+
+
+def space() -> tuple[int, int]:
+    """(bytes the pictures take, bytes free on the disk holding the data folder), for Admin -> Security -> Uploads."""
+    with os.scandir(_dir()) as it:
+        return sum(e.stat().st_size for e in it if e.is_file()), shutil.disk_usage(DATA).free
 
 
 def path(pid: str, small: bool = False):
@@ -172,10 +180,7 @@ def _save(data: bytes) -> str:
         out = io.BytesIO()
         copy.save(out, "JPEG", quality=85, optimize=True)  # a new file: no EXIF, no location
         p = path(pid, small)
-        tmp = p.with_suffix(".tmp")
-        tmp.write_bytes(out.getvalue())
-        tmp.chmod(0o600)
-        tmp.replace(p)
+        atomic.write(p, out.getvalue(), 0o600)
     return pid
 
 

@@ -19,9 +19,9 @@ def club():
 
 
 def test_defaults_and_validation():
-    assert prefs.get("n0aaaa") == {"digest": "on", "minutes": "pdf", "business": "now", "roster": "now", "chowlist": "pdf", "chow_days": [3]}
+    assert prefs.get("n0aaaa") == {"digest": "on", "meetings": "on", "minutes": "pdf", "business": "now", "roster": "now", "chowlist": "pdf", "chow_days": [3]}
     p = prefs.save("n0aaaa", {"minutes": "link", "business": "nonsense", "roster": "on", "evil": "x", "chow_days": ["7", "1", "5", "x"]})
-    assert p == {"digest": "on", "minutes": "link", "business": "now", "roster": "now", "chowlist": "pdf", "chow_days": [7, 1]}
+    assert p == {"digest": "on", "meetings": "on", "minutes": "link", "business": "now", "roster": "now", "chowlist": "pdf", "chow_days": [7, 1]}
     assert prefs.save("n0aaaa", {"chow_days": []})["chow_days"] == []  # none ticked: off
 
 
@@ -63,6 +63,7 @@ def test_meeting_day_email(tmp_path, monkeypatch):
     Meeting(date=dt.date(2026, 11, 5), status="published", sections={"Upcoming Events": [Item("Hamfest in the spring")]}).save(tmp_path)
     with events.locked():
         evs = []
+        events.add(evs, "events", events.from_form({"title": "Club meeting", "date": "2026-01-01", "time": "19:30", "repeat": "weekly"}), "x")["meeting"] = True
         events.add(evs, "events", events.from_form({"title": "VE testing", "date": "2026-11-14", "time": "10:00"}), "x")
         events.add(evs, "events", events.from_form({"title": "Next month", "date": "2026-12-14"}), "x")
         events.save(evs)
@@ -91,9 +92,9 @@ def test_email_tab(tmp_path, monkeypatch):
     t.cookies.set(web.COOKIE, a.new_session("n0aaaa"))
     r = t.get("/profile/email")
     assert r.status_code == 200 and "Roster changes" not in r.text  # Secretaries only
-    r = t.post("/profile/email", data={"digest": "off", "minutes": "off", "business": "now", "chow_days": ["7", "1"]}, follow_redirects=False)
+    r = t.post("/profile/email", data={"digest": "off", "meetings": "on", "minutes": "off", "business": "now", "chow_days": ["7", "1"]}, follow_redirects=False)
     assert r.headers["location"] == "/profile/email?saved=1"
-    assert prefs.get("n0aaaa") == {"digest": "off", "minutes": "off", "business": "now", "roster": "now", "chowlist": "pdf", "chow_days": [7, 1]}
+    assert prefs.get("n0aaaa") == {"digest": "off", "meetings": "on", "minutes": "off", "business": "now", "roster": "now", "chowlist": "pdf", "chow_days": [7, 1]}
 
 
 def test_week_start_setting_and_month_grid(tmp_path, monkeypatch):
@@ -101,7 +102,8 @@ def test_week_start_setting_and_month_grid(tmp_path, monkeypatch):
 
     from club_minutes import web
     from club_minutes.auth import Auth
-    assert prefs.settings("n0aaaa") == prefs.settings(None) == {"week_start": "sunday", "support_link": "show"}
+    for who in ("n0aaaa", None):  # their signature: a random font, theirs alone (test_applications)
+        assert prefs.settings(who) | {"signature": None} == {"week_start": "sunday", "support_link": "show", "signature": None}
     assert prefs.save_settings("n0aaaa", {"week_start": "friday", "evil": "x"})["week_start"] == "sunday"  # not a choice
     c = club()
     a = Auth(c, tmp_path / "auth.sqlite")
@@ -138,7 +140,7 @@ def test_support_link_member_hides_it_club_turns_it_off(tmp_path, monkeypatch):
     t.post("/profile/settings", data={"support_link": "hide"})
     assert link not in t.get("/").text and "I already give toward the app" in (st := t.get("/profile/settings").text)
     assert 'href="https://github.com/sponsors/jflattery"' in st and 'href="https://ko-fi.com/jflattery"' in st
-    assert prefs.settings("n0aaaa") == {"week_start": "monday", "support_link": "hide"}  # a form with one setting keeps the other
+    assert prefs.settings("n0aaaa") | {"signature": None} == {"week_start": "monday", "support_link": "hide", "signature": None}  # a form with one setting keeps the other
     t.post("/profile/settings", data={"support_link": "<script>"})  # not a choice: nothing changes
     assert prefs.settings("n0aaaa")["support_link"] == "hide"
     t.post("/profile/settings", data={"support_link": "show"})
@@ -172,8 +174,8 @@ def test_a_removed_members_choices_are_dropped_and_no_one_elses(tmp_path, monkey
     a.new_session("n0aaaa", "Mozilla/5.0", "192.0.2.2", "passkey")
     a.new_session("n0cccc", "Mozilla/5.0", "192.0.2.3", "passkey")
     a.new_session("n0bbbb", "Mozilla/5.0", "192.0.2.4", "passkey")
-    assert prefs.purge_removed(lambda: Club(FIX / "test-club.yaml", roster=[])) == 0  # a roster that didn't load: nothing goes
-    assert prefs.purge_removed(club) == 2 and prefs.purge_removed(club) == 0
+    assert prefs.purge_removed(lambda: Club(FIX / "test-club.yaml", roster=[]))[0] == 0  # a roster that didn't load: nothing goes
+    assert prefs.purge_removed(club)[0] == 2 and prefs.purge_removed(club)[0] == 0
     assert prefs.get("n0aaaa")["minutes"] == "link" and prefs.settings("n0cccc")["support_link"] == "show"
     assert prefs.get("n0gone")["minutes"] == "pdf" and prefs.settings("n0gone")["support_link"] == "show"
     members = {r[0] for t in ("sessions", "signins") for r in a.db.execute(f"select member from {t}")}
@@ -185,5 +187,44 @@ def test_a_roster_missing_most_members_purges_nothing(tmp_path, monkeypatch):
     monkeypatch.setattr(auth, "DATA", tmp_path)
     for m in ("n0aaaa", "n0bbbb", "n0zzzz"):
         prefs.save(m, {"minutes": "link"})
-    assert prefs.purge_removed(lambda: Club(FIX / "test-club.yaml", roster=[{"id": "n0aaaa", "first": "Amy", "last": "A"}])) == 0
+    assert prefs.purge_removed(lambda: Club(FIX / "test-club.yaml", roster=[{"id": "n0aaaa", "first": "Amy", "last": "A"}]))[0] == 0
     assert prefs.get("n0bbbb")["minutes"] == "link"
+
+
+def _big_club(inactive):
+    rows = [{"id": f"m{i:03d}", "first": "Jane", "last": f"D{i}", "email": f"j{i}@example.org",
+             "status": "Inactive" if i in inactive else "Active"} for i in range(80)]
+    return lambda: Club(FIX / "test-club.yaml", roster=rows)
+
+
+def test_a_damaged_leaver_file_skips_the_pass_and_is_left_alone(tmp_path, monkeypatch, caplog):
+    from club_minutes import auth
+    monkeypatch.setattr(auth, "DATA", tmp_path)
+    prefs.save("n0gone", {"minutes": "link"})
+    (prefs.DATA / "removed.json").write_text("{torn")
+    assert prefs.purge_removed(club) == (0, 0)
+    assert (prefs.DATA / "removed.json").read_text() == "{torn" and prefs.get("n0gone")["minutes"] == "link"
+    assert "Restore it from a backup" in caplog.text
+
+
+def test_leavers_over_a_week_trip_the_hold_not_just_one_night(tmp_path, monkeypatch):
+    from club_minutes import auth
+    monkeypatch.setattr(auth, "DATA", tmp_path)
+    day = dt.date(2026, 3, 1)
+    for n in range(2):
+        prefs.purge_removed(_big_club(set(range(15 * (n + 1)))), day + dt.timedelta(days=n))
+    assert len(prefs._read("removed.json")) == 15 and len(prefs.purge_hold()) == 15  # night 2: 30 of 80 is over a quarter
+    prefs.confirm_hold(day + dt.timedelta(days=1))  # the admin confirms the held ones
+    prefs.purge_removed(_big_club(set(range(31))), day + dt.timedelta(days=2))  # one more leaver the next night
+    assert prefs.purge_hold() == [] and len(prefs._read("removed.json")) == 31  # not held again for the confirmed batch
+
+
+def test_meeting_change_emails_skip_those_who_turned_them_off(monkeypatch):
+    from club_minutes import meetings
+    sent = []
+    monkeypatch.setattr("club_minutes.auth.send_email", lambda to, *a, **k: sent.append(to))
+    c = club()
+    assert prefs.wants("n0bbbb", "meetings") == "on"  # the default
+    prefs.save("n0bbbb", {"meetings": "off"})
+    meetings._notify(c, dt.date.today(), "Cancelled", "Not this week.", "", "https://example.org")
+    assert sent == [["amy@example.org"]]

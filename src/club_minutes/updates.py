@@ -10,6 +10,7 @@
 """
 from __future__ import annotations
 
+import fcntl
 import json
 import logging
 import os
@@ -19,7 +20,7 @@ import time
 from importlib.metadata import version as installed_version
 from pathlib import Path
 
-from . import branding
+from . import atomic, branding
 from .club import DATA, PREVIEW, STAGE
 
 log = logging.getLogger("club_minutes.updates")
@@ -76,13 +77,14 @@ def source() -> str:
 def set_source(value: str) -> None:
     if not STAGE or value not in SOURCES:
         raise ValueError("Only a staging server chooses what to update from.")
-    _save_auto({**auto_settings(), "from": value})
+    _change_auto(lambda s: {"from": value})
 
 
 def running_commit() -> str:
     """The commit this install is at ("" if it can't tell)."""
-    try:
-        return subprocess.run(["git", "-C", str(Path(__file__).resolve().parents[2]), "rev-parse", "HEAD"],
+    here = str(Path(__file__).resolve().parents[2])
+    try:  # root owns the code, the app runs as its own user: git reads someone else's folder only when told it's safe
+        return subprocess.run(["git", "-c", f"safe.directory={here}", "-C", here, "rev-parse", "HEAD"],
                               capture_output=True, text=True, timeout=10, check=True).stdout.strip()
     except Exception:  # noqa: BLE001
         return ""
@@ -230,9 +232,7 @@ def request(by: str, target: str, notes_confirmed: bool) -> None:
     if rel and rel.get("deploy_notes") and not notes_confirmed:
         raise ValueError("This release needs the steps under Deploy notes first. Tick the box once they're done.")
     p = DATA / "update-request.json"
-    tmp = p.with_suffix(".tmp")
-    tmp.write_text(json.dumps({"at": int(time.time()), "by": by, "from": running(), "to": target}))
-    tmp.replace(p)  # the path unit fires on the file appearing
+    atomic.write(p, json.dumps({"at": int(time.time()), "by": by, "from": running(), "to": target}))  # the path unit fires on the file appearing
 
 
 # ---------------- automatic updates (club-minutes-autoupdate.timer: hourly; runs at the hour set on the Updates page) ----------------
@@ -246,14 +246,18 @@ def auto_settings() -> dict:
     return {"on": False, "hour": AUTO_HOUR, "told": [], "from": "releases", **_read(p)}
 
 
-def _save_auto(s: dict) -> None:
-    p = DATA / "update-settings.json"
-    _write(p, s)
+def _change_auto(change) -> None:
+    """Read-modify-write update-settings.json under a file lock: the web app and the hourly job are separate processes.
+    change(settings) returns the fields to set."""
+    DATA.mkdir(parents=True, exist_ok=True)
+    with open(DATA / "update-settings.lock", "w") as f:
+        fcntl.flock(f, fcntl.LOCK_EX)  # released when the file closes
+        s = auto_settings()
+        _write(DATA / "update-settings.json", {**s, **change(s)})
 
 
 def set_auto(on: bool, hour: int | None = None) -> None:
-    s = auto_settings()
-    _save_auto({**s, "on": bool(on), "hour": hour if hour in range(24) else s["hour"]})
+    _change_auto(lambda s: {"on": bool(on), "hour": hour if hour in range(24) else s["hour"]})
 
 
 def _tell_admins(club, subject: str, body: str) -> None:
@@ -261,7 +265,7 @@ def _tell_admins(club, subject: str, body: str) -> None:
     to = [m.email for mid, m in club.members.items() if club.is_admin(mid) and m.email]
     if to:
         try:
-            auth.send_email(to, f"{branding.name(club)}: {subject}", body + f"\n\n73,\n{branding.name(club)}")
+            auth.send_email(to, f"{branding.name(club)}: {subject}", body + f"\n\n{club.sign_off}\n{branding.name(club)}")
         except Exception:
             log.exception("couldn't email the admins about an automatic update")
 
@@ -287,7 +291,7 @@ def auto(club, url: str, wait: float = 900, poll: float = 10, now=None) -> str:
         if v not in s["told"]:
             _tell_admins(club, f"version {v} needs you", f"Version {v} is out, but it needs steps by hand on the server "
                          f"first, so it wasn't installed automatically:\n\n{rel['deploy_notes']}\n\nThen update from {page}")
-            _save_auto({**s, "told": [*s["told"], v][-20:]})
+            _change_auto(lambda s: {"told": [*s["told"], v][-20:]})
         return f"{v} needs steps by hand"
     st = status()
     if "requested" in st or "running" in st:
@@ -306,6 +310,7 @@ def auto(club, url: str, wait: float = 900, poll: float = 10, now=None) -> str:
             ok = done.get("ok")
             _tell_admins(club, f"updated to {v}" if ok else f"the update to {v} failed",
                          (f"The app updated itself to {v} overnight, after a backup ({b.get('name')})."
+                          + "".join(f"\n\n{x}" for x in done.get("output", "").splitlines() if x.startswith("Plugin "))  # moved or turned off
                           if ok else f"The automatic update to {v} failed. The updater's last words are below: if it had "
                                      f"installed anything, they say whether it went back to the version before. "
                                      f"It won't try {v} again by itself.\n\n"

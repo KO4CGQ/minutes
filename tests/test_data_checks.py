@@ -35,7 +35,7 @@ FAIL_LOUDLY = {"chow.json": SAVED, "business.json": SAVED, "events.json": SAVED,
                "roles.json": "who may do what: never guessed"}
 DAMAGEABLE = ("chow.json", "business.json", "events.json", "calendar-feeds.json", "ask-about.json", "email-prefs.json",
               "settings.json", "treasurer.json", "admins.json", "roles.json", "admins-suspended.json", "recovery.json",
-              "meet-rooms.json", "site-settings.json", "links.json", "branding.json", "limits.json", "update-check.json",
+              "site-settings.json", "links.json", "branding.json", "limits.json", "update-check.json",
               "update-request.json", "update-settings.json", "backup-status.json", "stage-sync-status.json",
               "reminders-sent.json", "email-log.jsonl", "chow-log.jsonl", "calendar-log.jsonl", "treasurer-log.jsonl",
               "profile-changes.jsonl", "admin-log.jsonl", "api-log.jsonl", "ai-log.jsonl")
@@ -146,6 +146,7 @@ def test_a_failed_roster_save_changes_nothing(tmp_path, monkeypatch):
 STALE = {  # one row each that is long gone
     "sessions": ["insert into sessions (token_hash, member, created, expires) values ('old', 'w0demo', 1, 2)"],
     "links": ["insert into links (token_hash, member, expires, created) values ('old', 'w0demo', 2, 1)"],
+    "known_browsers": ["insert into known_browsers (token_hash, member, expires) values ('old', 'w0demo', 2)"],
     "email_changes": ["insert into email_changes (token_hash, member, email, expires, created) values ('old', 'w0demo', 'a@example.org', 2, 1)"],
     "challenges": ["insert into challenges (id, challenge, member, kind, expires) values ('old', x'00', 'w0demo', 'login', 2)"],
     "signins": ["insert into signins (at, member) values (1, 'w0demo')"],
@@ -165,15 +166,14 @@ def test_every_login_table_is_pruned_or_listed(tmp_path):
         a.db.execute(sql)
     a.prune()
     left = {t: a.db.execute(f"select count(*) from {t}").fetchone()[0] for t in STALE}
-    assert left == {"sessions": 1, "links": 0, "email_changes": 0, "challenges": 0, "signins": 1, "events": 0, "bans": 1}  # signins: the latest stays
+    assert left == {"sessions": 1, "links": 0, "known_browsers": 0, "email_changes": 0, "challenges": 0, "signins": 1, "events": 0, "bans": 1}  # signins: the latest stays
 
 
 # Logs that only grow, and why that's fine; the others trim themselves (tests/test_profile.py).
-HISTORY = {"ai-log.jsonl": "a line per AI request, off unless AI is set up",
-           "calendar-log.jsonl": "a line per calendar change",
+HISTORY = {"calendar-log.jsonl": "a line per calendar change",
            "chow-log.jsonl": "a line per chow change", "profile-changes.jsonl": "a line per roster change, the undo history",
            "treasurer-log.jsonl": "the treasurer's audit trail", "preview-outbox.jsonl": "a preview's fake outbox, never a real club"}
-TRIMS = {"email-log.jsonl", "admin-log.jsonl", "api-log.jsonl"}  # the last two: 90 days, in the daily job
+TRIMS = {"email-log.jsonl", "admin-log.jsonl", "api-log.jsonl", "plugin-calls.jsonl"}  # the last three: 90 days, in the daily job
 
 
 def test_every_growing_log_is_trimmed_or_listed():
@@ -207,7 +207,7 @@ RELEASED_FILES = {"admin-log.jsonl", "admins.json", "ai-log.jsonl", "api-log.jso
                   "site-settings.json", "stage-sync-status.json", "treasurer.json", "treasurer.lock", "treasurer-log.jsonl",
                   "update-check.json", "update-request.json", "update-running.json", "update-settings.json",
                   "update-status.json", "upgrade.lock"}
-# 1.0.1's Admin → Site settings (club.SITE_KEYS), all in site-settings.json: a key added since (Site → Video's, say)
+# 1.0.1's Admin → Site settings (club.SITE_KEYS), all in site-settings.json: a key added since (a new Site tab's, say)
 # is in a file 1.0.1 reads, so it too needs the data-version step that makes 1.0.1 refuse the data.
 RELEASED_SITE_KEYS = {("club", k) for k in ("date_formats", "name", "callsign", "meeting_day", "meeting_time", "timezone",
                                              "invite_after_visits", "remind_days_before", "public_calendars")} | {

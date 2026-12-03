@@ -19,7 +19,7 @@ import logging
 import secrets
 import time
 
-from . import auth, branding
+from . import atomic, auth, branding
 from .club import DATA, Club, show_date
 
 log = logging.getLogger(__name__)
@@ -73,10 +73,7 @@ def _save(r: dict | None) -> None:
     if r is None:
         p.unlink(missing_ok=True)
         return
-    tmp = p.with_suffix(".tmp")
-    tmp.write_text(json.dumps(r, indent=1))
-    tmp.chmod(0o600)
-    tmp.replace(p)
+    atomic.write(p, json.dumps(r, indent=1), 0o600)
 
 
 def officers(club: Club) -> list[str]:
@@ -216,7 +213,7 @@ def tick(club: Club, url: str, now: float | None = None) -> bool:
     club.save_app_admins(club.app_admins | {r["nominee"]})
     club.save_suspended(club.suspended | set(r["suspend"]))
     _save(None)
-    with (DATA / "admin-log.jsonl").open("a") as f:  # logged first: a mail error mustn't lose it
+    with auth._log_locked(), (DATA / "admin-log.jsonl").open("a") as f:  # logged first: a mail error mustn't lose it
         f.write(json.dumps({"at": int(time.time()), "member": r["by"], "recovery_done": r["nominee"], "suspended": r["suspend"]}) + "\n")
     _tell(club, "Recovering admin access: done", f"{club.name(r['nominee'])} is now an admin." + (
         f" {', '.join(club.name(a) for a in r['suspend'])} {'is' if len(r['suspend']) == 1 else 'are'} suspended as admin; "
@@ -235,4 +232,4 @@ def _tell(club: Club, subject: str, what: str, r: dict, url: str, first: bool = 
     to = sorted({m.email for m in club.members.values() if m.email and m.status.lower() not in ("inactive", "silent key")
                  and (m.status.lower() == "active" or m.id in r["suspend"])})
     auth.send_email(to, f"{club.label}: {subject}", f"{what}{how}{motion}\n\nWhere it stands, and who has approved: "
-                    f"{url}/recover\n\n{SAFETY_NET if first else ''}73,\n{branding.name(club)}", only_to=club.email_only_to())
+                    f"{url}/recover\n\n{SAFETY_NET if first else ''}{club.sign_off}\n{branding.name(club)}", only_to=club.email_only_to())

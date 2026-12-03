@@ -15,6 +15,8 @@ from pathlib import Path
 
 import yaml
 
+from . import atomic
+
 FENCE = re.compile(r"(?m)^---[ \t]*$")  # the front matter's fence: a line of its own, so "---" inside a value isn't one
 
 
@@ -239,9 +241,7 @@ class Meeting:
         return d / "minutes.md"
 
     def write(self, p: Path) -> None:
-        tmp = p.with_name(p.name + ".tmp")
-        tmp.write_text(self.to_markdown())
-        tmp.replace(p)  # a crash mid-write leaves the old minutes, never half of them
+        atomic.write(p, self.to_markdown())  # a crash mid-write leaves the old minutes, never half of them
 
     @classmethod
     def load(cls, path: Path) -> Meeting:

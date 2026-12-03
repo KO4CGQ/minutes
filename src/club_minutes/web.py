@@ -11,12 +11,12 @@ import os
 import re
 import secrets
 import string
-import threading
 import time
 from importlib.metadata import metadata, requires, version
 from pathlib import Path
 from typing import Annotated
 from urllib.parse import quote, urlsplit
+from zoneinfo import ZoneInfo
 
 from fastapi import (
     BackgroundTasks,
@@ -44,10 +44,11 @@ from starlette.background import BackgroundTask
 from starlette.concurrency import (
     run_in_threadpool,  # async routes hand slow work (the roster sheet, email, S3) to a thread
 )
+from starlette.datastructures import FormData
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from . import (
-    ai,
+    applications,
     avatars,
     backup,
     branding,
@@ -58,20 +59,25 @@ from . import (
     corrections,
     events,
     limits,
-    meet,
+    meetings,
     membership,
     offices,
+    papers,
     pictures,
+    plugins,
     prefs,
     profile,
+    proxies,
     recovery,
     regions,
     richtext,
+    signatures,
     snapshot,
     theme,
     treasurer,
     updates,
     upgrade,
+    webhooks,
 )
 from . import auth as authmod
 from . import callsign as callsign_mod
@@ -82,16 +88,42 @@ from .club import (
     CALLSIGN,
     DATA,
     DATES,
+    DEFAULT_ACCEPT,
+    DEFAULT_CLASSES,
+    DEFAULT_HINTS,
+    DEFAULT_SPONSOR,
+    DETAIL_LABELS,
+    FEE_WORDS,
+    FIELD_DEFAULTS,
+    FIELD_MODES,
+    HINT_FIELDS,
+    INVITE_WORDS,
+    KEEP_MEMBER,
+    KEEP_UNITS,
+    LISTED_BY,
+    MEMBERSHIP_DEFAULTS,
+    PDF_HEADINGS,
+    PDF_ORDERS,
+    PDF_SIZES,
     PERMISSIONS,
     PREVIEW,
+    QUESTION_TYPES,
     ROLES,
     STAGE,
-    WEEKDAYS,
+    STATEMENT_WORDS,
+    VOTE_PASSES,
+    WELCOME_WORDS,
     _agenda,
+    _membership,
     _server_timezone,
+    check_invite,
+    check_words,
+    clean_lines,
+    clean_questions,
     num,
     office_list,
     one_line,
+    question_details,
     show_date,
     valid_email,
 )
@@ -101,7 +133,7 @@ from .roster import COLUMNS, SHAREABLE, SheetError
 KEEPER_FIELDS = tuple(f for f in COLUMNS if f not in ("birthday", "share", "minutes_editor", "calendar_editor"))
 from .meeting import ITEM_MAX, SECTIONS
 from .pdf import linkify
-from .store import SEARCH_WORDS, Archive, spellings
+from .store import SEARCH_WORDS, Archive, _norm, spellings
 
 HERE = Path(__file__).parent
 app = FastAPI(title="Club minutes", docs_url=None, redoc_url=None, openapi_url=None)  # no API map for visitors
@@ -122,10 +154,25 @@ if not _log.handlers:
     _log.setLevel(logging.INFO)
     _log.propagate = False
 
+_SECRET_IN_PATH = re.compile(r"(/calendar/feed/|/apply/)[^/?.]+|((?:[?&]|%3[Ff]|%26)t(?:=|%3[Dd]))[\w-]+")  # also inside a ?next= the sign-in redirect adds
+
+
+def _hide_tokens(record: logging.LogRecord) -> bool:
+    """The access log keeps no secret tokens: a calendar feed's (long-lived), an application link's, and a sign-in or confirm link's `t=`."""
+    a = record.args
+    if isinstance(a, tuple) and len(a) == 5 and isinstance(a[2], str):  # uvicorn's (client, method, path, version, status)
+        record.args = (*a[:2], _SECRET_IN_PATH.sub(lambda m: (m[1] or m[2]) + "…", a[2]), *a[3:])
+    return True
+
+
+logging.getLogger("uvicorn.access").addFilter(_hide_tokens)
+
 COOKIE = "club_minutes_session"
+KNOWN_COOKIE = "club_minutes_known"  # marks a browser a member has signed in with; never signs anyone in, outlives sign-out
 CHALLENGE_COOKIE = "club_minutes_pk"
-PUBLIC_PATHS = ("/login", "/auth/passkey/login/", "/static/", "/brand/", "/favicon.ico", "/email/confirm",
+PUBLIC_PATHS = ("/login", "/apply/", "/auth/passkey/login/", "/static/", "/brand/", "/favicon.ico", "/email/confirm",
                 "/calendar/public", "/calendar/feed/",  # public calendars (if any are made public); private feeds carry their own secret
+                "/privacy",  # the club's privacy page: signed out, the public part only (not linked yet: being built)
                 "/api/roster")  # its own token, and only from the server itself
 
 def by_last_name(ids):
@@ -197,7 +244,6 @@ def _assets_stamp() -> str:
 templates.env.globals.update(club=archive.club, VERSION=version("club-minutes"), PREVIEW=PREVIEW, STAGE=STAGE,
                              ASSETS=_assets_stamp(),
                              module=lambda name: archive.club.has(name),  # an optional part turned on (club.yaml modules:)
-                             video_ready=lambda: bool(meet.settings(archive.club)),  # Jitsi on, set up, and its secret set
                              cite=lambda rule: archive.club.cite(rule),
                              email_ready=authmod.email_ready,  # a new server, before its SMTP settings: links go to its log
                              cert=lambda: archive.club.certificate,
@@ -208,6 +254,7 @@ templates.env.globals.update(club=archive.club, VERSION=version("club-minutes"),
                              brand=lambda kind="logo", pdf=False: branding.path(kind).as_uri() if pdf else
                              f"/brand/{branding.FILES[kind]}?v={branding.stamp()}",
                              logo_class=lambda: f"logo bg-{branding.backing()}",  # what's behind it (Site)
+                             sig_fonts=signatures.FONTS, sig_css=lambda: Markup(signatures.page_css()),  # fixed text, nothing typed
                              picture_src=pictures.src, pictures_per_day=lambda: pictures.per_day(archive.club))
 
 
@@ -277,6 +324,7 @@ async def require_login(request: Request, call_next):
     request.state.viewing_as = va if va in archive.club.members and va != real else None
     request.state.acting_as = bool(request.state.viewing_as and acts and test_server())
     authmod.ACTING.set(request.state.acting_as)
+    plugins.VIEWING_AS.set(bool(request.state.viewing_as))
     request.state.member = request.state.viewing_as or real
     authmod.ACTOR.set(getattr(archive.club.members.get(real or ""), "email", None) or None)  # stage: their email only
     path = request.url.path
@@ -287,6 +335,9 @@ async def require_login(request: Request, call_next):
                             "If that's a mistake, ask a club officer.", status_code=403)
     if not real and PROBE.search(path):  # before the sign-in redirect, which every unknown address gets
         _security_event(request, "probe")
+        return HTMLResponse("Not Found", status_code=404)
+    plugin = plugins.owner(path)
+    if plugin and not archive.club.plugin_on(plugin.name) or plugins.failed(path):  # off or broken: as if not installed, for everyone
         return HTMLResponse("Not Found", status_code=404)
     if request.state.viewing_as:
         request.state.admin_until = None  # their permissions, not the admin's
@@ -299,17 +350,21 @@ async def require_login(request: Request, call_next):
             if not request.state.acting_as:
                 return HTMLResponse("You're viewing the app as another member, which is read-only. "
                                     "Stop viewing as them (banner at the top) to make changes.", status_code=403)
-            _admin_log(request, acted_as=request.state.viewing_as, did=f"{request.method} {path}"[:200])
+            shown = _SECRET_IN_PATH.sub(lambda m: (m[1] or m[2]) + "…", path)  # an application link's token stays out of the logs
+            _admin_log(request, acted_as=request.state.viewing_as, did=f"{request.method} {shown}"[:200])
             _log.info("%s acting as %s: %s %s", one_line(real), one_line(request.state.viewing_as), request.method,
-                      one_line(path))
-    if request.state.member or path.startswith(PUBLIC_PATHS):
+                      one_line(shown))
+    if plugin and real and plugins.is_admin_path(plugin, path):  # a plugin's settings: admin mode only
+        if not request.state.admin_until:
+            if not archive.club.is_admin(real):
+                return HTMLResponse("Not Found", status_code=404)
+            if request.method == "GET":
+                return RedirectResponse("/admin/confirm?next=" + quote(path), status_code=303)
+            return refused_page(request, 403, ADMIN_FIRST)
+        if request.method not in ("GET", "HEAD"):  # every change on a plugin's settings, as for the app's own
+            _admin_log(request, plugin_admin=f"{request.method} {path}"[:200])
+    if request.state.member or path.startswith(PUBLIC_PATHS) or plugins.is_public(path):  # every other plugin path needs sign-in
         return await call_next(request)
-    if request.method == "GET" and path.startswith("/meet/") and meet.members_only(archive.club, path[6:].lower()):
-        refused = page(request, "meet.html", members_only=True, room=path[6:].lower())
-        refused.status_code = 403
-        return refused
-    if request.method == "GET" and path.startswith("/meet/") and (g := meet.guest_room(archive.club, path[6:].lower())):
-        return page(request, "meet.html", guest=g, domain=meet.settings(archive.club)["domain"])  # sign in, or join as a guest
     if request.method == "GET" and not path.startswith("/api/"):
         target = path + (f"?{request.url.query}" if request.url.query else "")
         return RedirectResponse(f"/login?next={quote(target)}", status_code=303)
@@ -350,8 +405,8 @@ async def security_headers(request: Request, call_next):
     h = response.headers
     # scripts only from the app's own files or a <script> block this page was given the nonce for: injected markup
     # (an <img onerror=...>, a <script> in typed text) doesn't run. Inline style= attributes are still allowed.
-    # form-action holds for every redirect after a form, so /meet's "Open it" may end on the club's Jitsi server
-    to = f" https://{j['domain']}" if request.url.path == "/meet" and (j := meet.settings(archive.club)) else ""
+    # form-action holds for every redirect after a form, so a plugin may name the origins its own pages' forms end on
+    to = "".join(f" {o}" for o in plugins.form_action(request.url.path, archive.club))
     h.setdefault("Content-Security-Policy", f"default-src 'self'; script-src 'self' 'nonce-{nonce}'; style-src 'self' 'unsafe-inline'; "
                  f"img-src 'self' data:; object-src 'none'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'{to}")
     h.setdefault("X-Content-Type-Options", "nosniff")
@@ -361,6 +416,9 @@ async def security_headers(request: Request, call_next):
     if is_https(request):  # browsers then refuse a downgraded (http) connection to this hostname for a year
         h.setdefault("Strict-Transport-Security", "max-age=31536000")
     return response
+
+
+app.add_middleware(proxies.Visitor, trusted=lambda: archive.club.trusted_proxies)  # outermost: everything above sees the visitor's address
 
 
 def me(request: Request) -> str:
@@ -383,7 +441,7 @@ def privileged(request: Request) -> bool:
 
 def moderates(request: Request) -> bool:
     """The "moderate" permission (officers, as it ships), and admins in admin mode: any business item, motions and
-    suggestions, comments, pictures, the calendar change log."""
+    comments, pictures, the calendar change log."""
     return archive.club.may(getattr(request.state, "member", None), "moderate") or admin_mode(request)
 
 
@@ -420,16 +478,33 @@ def passkey_here(request: Request, response: Response, member: str) -> Response:
     return response
 
 
+ADMIN_FIRST = "Turn on admin mode first."
+
+
+def refused_page(request: Request, code: int, detail: str) -> Response:
+    """The error page for a browser (any method). For "turn on admin mode first" it carries a link to the admin-mode
+    page that comes back to where the admin was: the page itself, or for a form's POST the page the form was on
+    (the form isn't resent: they press the button again)."""
+    if "text/html" not in request.headers.get("accept", ""):
+        return JSONResponse({"detail": detail}, status_code=code)
+    back = None
+    if detail == ADMIN_FIRST:
+        ref = urlsplit(request.headers.get("referer", ""))
+        back = _safe_next(request.url.path + (f"?{request.url.query}" if request.url.query else "")
+                          if request.method == "GET" else (ref.path + (f"?{ref.query}" if ref.query else "")) or "/admin")
+    r = page(request, "error.html", code=code, detail=detail, admin_back=back)
+    r.status_code = code
+    return r
+
+
 @app.exception_handler(StarletteHTTPException)
 async def http_error(request: Request, exc: StarletteHTTPException):
     """A page, not a line of JSON, when a browser opens an address that isn't there (or isn't allowed); the
     app's own scripts ask for JSON and still get it."""
     if exc.status_code == 403 and request.method not in ("GET", "HEAD") and getattr(request.state, "real_member", None):
         _security_event(request, "refused")  # a member trying something their role doesn't allow
-    if request.method == "GET" and "text/html" in request.headers.get("accept", "") and exc.status_code in (403, 404):
-        r = page(request, "error.html", code=exc.status_code, detail=exc.detail if exc.status_code == 403 else "")
-        r.status_code = exc.status_code
-        return r
+    if exc.status_code in (403, 404) and "text/html" in request.headers.get("accept", ""):
+        return refused_page(request, exc.status_code, exc.detail if exc.status_code == 403 else "")
     return await http_exception_handler(request, exc)
 
 
@@ -453,12 +528,12 @@ def _page(request: Request, name: str, **ctx) -> HTMLResponse:
         "club": archive.club,
         "me": archive.club.members.get(mid) if mid else None,
         "can_lead": (archive.club.can_lead(mid) or admin_mode(request)) if mid else False,
-        # JS weekday (0 = Sunday) and time of the weekly meeting, for the "Start meeting" button
-        "meeting_at": f"{(archive.club.meeting_weekday + 1) % 7} {archive.club.meeting_time}",
+        "meeting_at": _meeting_at() if mid and (archive.club.can_lead(mid) or admin_mode(request)) else "",
         "is_admin": archive.club.is_admin(mid), "admin_until": getattr(request.state, "admin_until", None),
         "viewing_as": getattr(request.state, "viewing_as", None),
         "acting_as": getattr(request.state, "acting_as", False),
         **_money_nav(request, mid),
+        "plugin_nav": plugins.nav(archive.club, mid, admin_mode(request)) if mid else [],
         # tonight's meeting while it's being taken; the top bar links everyone to its live minutes
         "live": next((m for m in archive.meetings if m.status == "draft" and m.date == dt.date.today()), None),
         # an open meeting from another day (say, last week's never submitted): leaders get "Continue minutes"
@@ -468,6 +543,12 @@ def _page(request: Request, name: str, **ctx) -> HTMLResponse:
         "show_support": bool(mid) and not archive.club.info.get("supports_app") and prefs.settings(mid)["support_link"] == "show",
         "pk_offer": bool(mid and request.cookies.get(PK_OFFER) and request.url.hostname == authn.rp_id and not has_passkey_here(request, mid)),
         "rp_id": authn.rp_id, "csp_nonce": getattr(request.state, "nonce", ""), **ctx})
+
+
+def _meeting_at() -> str:
+    """The coming week's meetings as "weekday time" (JS weekday, 0 = Sunday), for the Start meeting button's pulse."""
+    today = dt.date.today()
+    return ",".join(f"{(d.weekday() + 1) % 7} {meetings.time_on(archive.club, d)}" for d in meetings.nights(archive.club, today, today + dt.timedelta(days=7)))
 
 
 def _money_nav(request: Request, mid: str | None) -> dict:
@@ -506,8 +587,8 @@ def base_url(request: Request) -> str:
 
 
 def client_ip(request: Request) -> str | None:
-    """The visitor's address. Through Tailscale Funnel it's their real internet address (X-Forwarded-For,
-    trusted only from 127.0.0.1); on the LAN, their LAN address."""
+    """The visitor's address. Through Tailscale Funnel or another trusted proxy it's their real address (X-Forwarded-For,
+    proxies.py); on the LAN, their LAN address."""
     return request.client.host if request.client else None
 
 
@@ -515,6 +596,8 @@ def start_session(request: Request, response: Response, member: str, method: str
     token = authn.new_session(member, request.headers.get("user-agent", ""), client_ip(request), method)
     response.set_cookie(COOKIE, token, max_age=authn.session_days * 86400, httponly=True, samesite="lax",
                         secure=is_https(request))
+    response.set_cookie(KNOWN_COOKIE, authn.mark_known(member, request.cookies.get(KNOWN_COOKIE)), max_age=authmod.KNOWN_DAYS * 86400,
+                        httponly=True, samesite="lax", secure=is_https(request))
     return response
 
 
@@ -560,7 +643,7 @@ def brand_picture(name: str):
     """The club's logo and icons (uploaded on Site), or the plain ones that come with the app. Public: the sign-in
     page shows the logo."""
     kind = {v: k for k, v in branding.FILES.items()}.get(name)
-    if not kind:
+    if not kind or not branding.path(kind).exists():  # no second picture uploaded
         raise HTTPException(404)
     return FileResponse(branding.path(kind), media_type="image/png", headers={"Cache-Control": "public, max-age=86400"})
 
@@ -579,8 +662,14 @@ LOGIN_NOTES = {"email": "Your email has changed, and you're signed out everywher
 def login_email(request: Request, background: BackgroundTasks, email: str = Form(...), next: str = Form("/")):
     # After the reply: a member's address (an email to send) and anyone else's must answer alike, or the time tells
     background.add_task(authn.send_link, email, next, base_url=base_url(request), ip=client_ip(request),
-                        agent=request.headers.get("user-agent", ""))
+                        agent=request.headers.get("user-agent", ""), browser=request.cookies.get(KNOWN_COOKIE))
     return RedirectResponse(f"/login?sent=1&next={quote(_safe_next(next))}", status_code=303)
+
+
+def _bad_link(request: Request, detail: str = "") -> None:
+    """Log a made-up link toward a ban, unless another site's page made the browser ask (an <img>, a redirect)."""
+    if request.headers.get("sec-fetch-site") != "cross-site":
+        authn.event("bad_link", client_ip(request), detail=detail, agent=request.headers.get("user-agent", ""))
 
 
 @app.get("/login/link")
@@ -588,7 +677,7 @@ def login_link(request: Request, t: str = ""):
     used = authn.use_link(t)
     if not used:
         if not authn.link_issued(t):  # an old link isn't an attack; a made-up one counts toward a ban
-            authn.event("bad_link", client_ip(request), agent=request.headers.get("user-agent", ""))
+            _bad_link(request)
         return RedirectResponse("/login?error=link", status_code=303)
     member, next_url = used
     response = start_session(request, RedirectResponse(next_url, status_code=303), member, "email link")
@@ -681,71 +770,19 @@ def business_page(request: Request, tab: str = "open", error: str = "", note: st
     members = sorted((m for m in archive.club.members.values() if m.status.lower() not in ("inactive", "silent key")),
                      key=lambda m: (m.last, m.first))
     leader_ = manages_business(request)
-    pending = [g for g in s["suggestions"] if g["status"] == "pending"] if leader_ else []
-    submitted = [m for m in archive.meetings if m.status != "draft"][:6]
     my_notes = [n for n in s["notes"] if n["by"] == mid and n["status"] == "pending"]
     all_notes = [n for n in s["notes"] if n["status"] == "pending"] if leader_ else []
     tabs = [("open", f"Open ({len(open_)})"), ("notes", "Notes for the next meeting"), ("done", "Done"), ("motions", "Motions")]
     if leader_:
         tabs.insert(1, ("add", "Add an item"))
-    if leader_ and (pending or ai.configured(archive.club)):
-        tabs.append(("suggestions", f"Suggestions ({len(pending)})"))
     if tab not in dict(tabs):
         tab = "open"
     return page(request, "business.html", tab=tab, tabs=tabs, open_items=open_, done=done, error=error, note=note, leader=leader_,
                 my_notes=my_notes, all_notes=all_notes, next_meetings=upcoming_meetings(),
-                suggestions=pending, ai_on=ai.configured(archive.club) and leader_, submitted=submitted,
                 by_id={x["id"]: x for x in items}, results=business.RESULTS, result=result,
                 motions=[x for x in business.motions(s) if not result or x["motion"]["result"] == result],
                 members=members, today=today, fmt=show_date)
 
-
-def run_followups(slug: str) -> str:
-    """Ask the AI for follow-ups from a meeting's minutes and store them as pending suggestions."""
-    m = archive.by_slug[slug]
-    with business.locked():
-        s = console.business_state(archive)
-        open_items = [x for x in s["items"] if x["status"] == "open"]
-    found = ai.suggest_followups(archive.club, m, open_items)  # outside the lock: it takes a few seconds
-    with business.locked():
-        s = console.business_state(archive)
-        n = business.add_suggestions(s, slug, found, archive.club.ai.get("model", ""))
-        business.save(s)
-    _log.info("AI suggested %d follow-ups for %s", n, one_line(slug))
-    return f"{n} suggestion{'s' if n != 1 else ''} from the {show_date(m.date, 'long')} minutes." if n else \
-        f"No follow-ups found in the {show_date(m.date, 'long')} minutes."
-
-
-def followups_after_submit(slug: str) -> None:
-    """After Submit: AI follow-up suggestions, and fresh "ask about" prompts for next week's reports."""
-    if ai.configured(archive.club):
-        try:
-            run_followups(slug)
-        except Exception:  # noqa: BLE001
-            _log.exception("AI follow-ups for %s failed", slug)
-        try:
-            console.refresh_ask_about(archive)
-        except Exception:  # noqa: BLE001
-            _log.exception("AI ask-about prompts after %s failed", slug)
-
-
-@app.post("/business/suggest")
-def business_suggest(request: Request, meeting: str = Form(...), mid: str = Depends(moderator)):
-    if not ai.configured(archive.club):
-        raise HTTPException(404)
-    get_meeting(meeting)
-    try:
-        msg = run_followups(meeting)
-    except ai.AIError as e:
-        return RedirectResponse("/business?tab=suggestions&error=" + quote(str(e)), status_code=303)
-    return RedirectResponse("/business?tab=suggestions&note=" + quote(msg), status_code=303)
-
-
-@app.post("/business/suggestions/{sid}/accept")
-def suggestion_accept(request: Request, sid: str, text: str = Form(""), owner: str = Form(""), due: str = Form(""),
-                      mid: str = Depends(moderator)):
-    return business_change(request, lambda s: business.accept_suggestion(s, sid, mid, text or None, owner_id(owner) or "", due),
-                           back="/business?tab=suggestions")
 
 
 @app.post("/business/suggestions/{sid}/dismiss")
@@ -1016,7 +1053,7 @@ def business_comment_delete(request: Request, iid: str, cid: str, back: str = Fo
 
 def upcoming_meetings(n: int = 4) -> list[dt.date]:
     today = dt.date.today()
-    return chow.meeting_nights(archive.club, today, today + dt.timedelta(days=7 * n))[:n]
+    return meetings.nights(archive.club, today, today + dt.timedelta(days=7 * n + 56))[:n]  # +8 weeks: cancelled nights don't shorten the list
 
 
 @app.post("/business/notes")
@@ -1079,7 +1116,7 @@ def _module(name: str):
 
 
 CHOW = _module("chow")
-_chow_lock = threading.Lock()
+_chow_lock = chow.lock
 
 
 def can_edit_chow(request: Request) -> bool:
@@ -1191,8 +1228,8 @@ def treasurer_page(request: Request, tab: str = "standing", error: str = "", eve
                 show=show if show in ("waiting", "paid", "dismissed", "all") else "waiting", regular=treasurer.regular_due(s, dt.date.today()),
                 regular_all=s["regular"], every=treasurer.EVERY, cats=treasurer.categories(s), guess=lambda t: treasurer.guess(t, s), modes=treasurer.MODES, rates=rates,
                 labels=treasurer.labels(club), kinds=[k for k in (treasurer.KINDS if edit else treasurer.NO_MEMBER) if (k != "chow" or chow_on) and (k != "certificate" or club.certificate)], accounts=c["accounts"] if edit else kept,
-                rate=treasurer.rate, admins=' or '.join(sorted(club.name(a) for a in club.all_admins)),
-                money=treasurer.money, today=dt.date.today().isoformat(), fmt=lambda d: show_date(d, "day_year"))
+                rate=treasurer.rate, rate_step=treasurer.step, dues_text=treasurer.dues_text, saved_rates=treasurer.saved_rates(s), admins=' or '.join(sorted(club.name(a) for a in club.all_admins)),
+                money=treasurer.money, unused_accounts=treasurer.unused_accounts(s), today=dt.date.today().isoformat(), fmt=lambda d: show_date(d, "day_year"))
 
 
 def money_change(fn, tab: str):
@@ -1277,16 +1314,17 @@ def treasurer_regular_remove(rid: str, mid: str = Depends(treasurer_only)):
 
 
 @app.post("/treasurer/settings")
-def treasurer_settings(mode: str = Form(...), start: str = Form(""), arrears_weeks: int = Form(4), certificate_years: int = Form(2),
+def treasurer_settings(mode: str = Form(...), start: str = Form(""), arrears_periods: int = Form(4), certificate_years: int = Form(2),
                        alerts: int = Form(0), mid: str = Depends(treasurer_only)):
-    return money_change(lambda s: treasurer.set_general(s, mid, mode, start, arrears_weeks, certificate_years, bool(alerts)), "settings")
+    return money_change(lambda s: treasurer.set_general(s, mid, mode, start, arrears_periods, certificate_years, bool(alerts)), "settings")
 
 
 @app.post("/treasurer/settings/rate")
 def treasurer_rate(kind: str = Form(...), start: str = Form(...), amount: str = Form(""), remove: int = Form(0),
-                   mid: str = Depends(treasurer_only)):
-    return money_change(lambda s: treasurer.remove_rate(s, mid, kind, start) if remove else treasurer.add_rate(s, mid, kind, start, amount),
-                        "settings")
+                   period: str = Form("week"), due_month: int = Form(0), due_day: int = Form(0), mid: str = Depends(treasurer_only)):
+    due = f"{due_month:02d}-{due_day:02d}" if due_month and due_day else ""
+    return money_change(lambda s: treasurer.remove_rate(s, mid, kind, start) if remove
+                        else treasurer.add_rate(s, mid, kind, start, amount, period, due), "settings")
 
 
 @app.post("/treasurer/settings/account")
@@ -1314,7 +1352,7 @@ def treasurer_fund(name: str = Form(...), account: str = Form(""), keepers: str 
             return treasurer.remove_fund(s, mid, name)
         ids = [owner_id(k) for k in keepers.split(",") if k.strip()]
         if None in ids or not ids:
-            raise ValueError("List the keepers by name or callsign, separated by commas.")
+            raise ValueError("List the keepers by name" + (" or callsign" if archive.club.ham else "") + ", separated by commas.")
         treasurer.set_fund(s, mid, name, account, ids)
     return money_change(run, "settings")
 
@@ -1412,7 +1450,8 @@ def _admin_log(request: Request, **entry) -> None:
     entry = {"at": int(dt.datetime.now().timestamp()), "member": request.state.real_member,
              "ip": request.client.host if request.client else None, **entry}
     p = DATA / "admin-log.jsonl"
-    with p.open("a") as f:
+    from .auth import _log_locked
+    with _log_locked(), p.open("a") as f:  # the daily trim holds the lock while it rewrites
         f.write(json.dumps(entry) + "\n")
     p.chmod(0o600)
 
@@ -1424,7 +1463,8 @@ def _admin(mid: str) -> str:
 
 
 def _admin_on(request: Request, mid: str, how: str) -> None:
-    until = authn.set_admin(_session_token(request), ADMIN_MINUTES)
+    # a test server (stage, a preview): on until turned off or signed out, so testing isn't cut off every hour
+    until = authn.set_admin(_session_token(request), authn.session_days * 1440 if test_server() else ADMIN_MINUTES)
     _admin_log(request, on=True, until=until, confirmed_by=how)
     _log.info("admin mode on for %s (confirmed by %s)", one_line(mid), one_line(how))
 
@@ -1483,7 +1523,7 @@ def admin_confirm_email(request: Request, next: str = Form("/"), mid: str = Depe
     # Only ever to the admin themself, so test mode (email.only_to) doesn't apply.
     authmod.send_email(m.email, "Turn on admin mode", f"Hi {m.first},\n\nSomeone signed in as you asked to turn on admin mode "
                f"in {branding.name(archive.club)}. If that was you, open this link in the same browser within 5 minutes:\n\n{url}\n\n"
-               f"If it wasn't you, don't open it, and sign out your other sessions on your profile page.\n\n73,\n{branding.name(archive.club)}")
+               f"If it wasn't you, don't open it, and sign out your other sessions on your profile page.\n\n{archive.club.sign_off}\n{branding.name(archive.club)}")
     _admin_log(request, step_up_email=True)
     return RedirectResponse("/admin/confirm?sent=1&next=" + quote(_safe_next(next)), status_code=303)
 
@@ -1496,74 +1536,6 @@ def admin_confirm_link(request: Request, t: str = "", next: str = "/", mid: str 
                                 + "&next=" + quote(_safe_next(next)), status_code=303)
     _admin_on(request, mid, "email")
     return RedirectResponse(_safe_next(next), status_code=303)
-
-
-# ---------------- Jitsi Meet sign-in (an optional module; meet.py) ----------------
-
-def _room_roles(room: dict) -> str:
-    """The names of the roles a room lets straight in: "Board and Officer"."""
-    t = archive.club.role_table()
-    names = [t[k]["name"] for k in room.get("roles") or [] if k in t] or ["nobody"]
-    return ", ".join(names[:-1]) + (" and " if len(names) > 1 else "") + names[-1]
-
-
-@app.get("/meet", response_class=HTMLResponse)
-def meet_home(request: Request, error: str = "", mid: str = Depends(real_me)):
-    """The club's video rooms this member may join (the Jitsi server's bare address comes here, so nobody starts a
-    random room). One room too: its card, so Join always opens a new tab."""
-    s = meet.settings(archive.club)
-    if not s:
-        raise HTTPException(404)
-    rooms = [r | {"for": _room_roles(r) if r["roles"] else "", "inside": admin_mode(request) or meet.lets_in(archive.club, mid, r)}
-             for r in meet.rooms(archive.club)]
-    rooms, adhoc = [r for r in rooms if r["inside"] or r["others"] == "knock"], meet.adhoc(archive.club)
-    return page(request, "meet.html", rooms=rooms, adhoc=adhoc, mine=meet.mine(mid) if adhoc else [], base=base_url(request), error=error)
-
-
-@app.post("/meet")
-async def meet_open(request: Request, mid: str = Depends(real_me)):
-    """Open a room of one's own (while the admin allows them): its opener hosts it for a day."""
-    form = await request.form()
-    name = " ".join((form.get("name") or "").split())
-    room = meet.slug(name)
-    if not meet.settings(archive.club) or not meet.adhoc(archive.club):
-        raise HTTPException(404)
-    if not meet.ROOM.match(room) or room in {r["slug"] for r in meet.rooms(archive.club)}:
-        return RedirectResponse("/meet?error=" + quote("Give the room a name of letters and numbers, not one of the club's rooms."), status_code=303)
-    if not request.state.viewing_as:
-        try:
-            meet.open_room(room, mid, name)
-        except ValueError as e:
-            return RedirectResponse("/meet?error=" + quote(str(e)), status_code=303)
-    return RedirectResponse(f"/meet/{room}", status_code=303)
-
-
-@app.get("/meet/{room}")
-def meet_room(request: Request, room: str, mid: str = Depends(real_me)):
-    """Signed-in members only (others get the sign-in page, then come back): a token for this room, minutes long,
-    hosting if their roles allow it (or they opened this room of their own), with the room's rules for guests, and on
-    to the Jitsi server. A room that's neither the club's nor allowed as one of their own: 404. Never while viewing
-    the app as someone else."""
-    s, room = meet.settings(archive.club), room.lower()  # Jitsi's room names are lower case: NET is net, with net's rules
-    if not s or not meet.ROOM.match(room):
-        raise HTTPException(404)
-    named = next((r for r in meet.rooms(archive.club) if r["slug"] == room), None)
-    room_rules = named or meet.adhoc(archive.club)
-    if room_rules is None:
-        raise HTTPException(404)
-    if request.state.viewing_as:
-        raise HTTPException(403, "Stop viewing the app as another member first: you'd join as them.")
-    inside = admin_mode(request) or meet.lets_in(archive.club, mid, room_rules)
-    if not inside and room_rules.get("others") == "no":
-        raise HTTPException(403, f"{room_rules['name']} is for {_room_roles(room_rules)} only.")
-    # a host must also be let straight in: a meeting leader who isn't on the board knocks at the board's room
-    host = inside and (archive.club.may(mid, "meet_host") or admin_mode(request) or (not named and meet.opener(room) == mid))
-    jwt = meet.token(archive.club, mid, room, host, room_rules=room_rules, straight_in=inside)
-    if not named:
-        meet.touch(room)
-    r = RedirectResponse(f"https://{s['domain']}/{room}?jwt={jwt}{meet.p2p_off(room_rules)}", status_code=303)
-    r.headers["Referrer-Policy"] = "no-referrer"  # the token is in the address: don't hand it on
-    return r
 
 
 # ---------------- recover admin access (officers; recovery.py) ----------------
@@ -1661,7 +1633,7 @@ def recover_confirm_email(request: Request, mid: str = Depends(real_me)):
     authmod.send_email(m.email, "Confirm it's you", f"Hi {m.first},\n\nSomeone signed in as you asked to confirm it's you, to "
                        f"act on a recovery of admin access in {branding.name(archive.club)}. If that was you, open this link in the "
                        f"same browser within 5 minutes:\n\n{url}\n\nIf it wasn't you, don't open it, and sign out your other "
-                       f"sessions on your profile page.\n\n73,\n{branding.name(archive.club)}")
+                       f"sessions on your profile page.\n\n{archive.club.sign_off}\n{branding.name(archive.club)}")
     return RedirectResponse("/recover/confirm?sent=1", status_code=303)
 
 
@@ -1809,7 +1781,7 @@ def clean_address(text: str) -> str:
 def profile_page(request: Request, saved: int = 0, email_sent: str = "", error: str = "", photo: int = 0,
                  mid: str = Depends(me)):
     return page(request, "profile.html", m=archive.club.members[mid], shareable=SHAREABLE,
-                saved=saved, email_sent=email_sent, error=error, photo=photo)
+                saved=saved, email_sent=email_sent, error=error, photo=photo, application=_application_of(mid))
 
 
 @app.get("/profile/email", response_class=HTMLResponse)
@@ -1863,9 +1835,10 @@ def profile_photo_remove(mid: str = Depends(me)):
 @app.post("/members/{who}/photo/remove")
 def member_photo_remove(request: Request, who: str, mid: str = Depends(moderator)):
     """Officers (and admins in admin mode) can take down someone's picture."""
+    who = _member_or_404(who)
     if avatars.remove(who):
         _log.info("%s removed the profile picture of %s", one_line(mid), one_line(who))
-    return RedirectResponse(f"/members/{who}", status_code=303)
+    return RedirectResponse(archive.club.member_url(who), status_code=303)
 
 
 @app.get("/avatars/{name}")
@@ -1945,26 +1918,35 @@ def roster_keeper(request: Request) -> str:
 
 
 @app.get("/roster/add", response_class=HTMLResponse)
-def roster_add_form(request: Request, guest: str = "", error: str = "", mid: str = Depends(roster_keeper)):
+def roster_add_form(request: Request, guest: str = "", application: str = "", error: str = "", mid: str = Depends(roster_keeper)):
     ready = membership.ready_guests(archive.guests(), int(archive.club.info.get("invite_after_visits", 3)))
     g = next((x for x in ready if x["name"] == guest), None)
     first, last = membership.split_name(g["name"]) if g else ("", "")
     f = {"first": first, "last": last, "callsign": (g or {}).get("callsign") or ""}
-    return page(request, "roster_add.html", ready=ready, guest=g, f=f, error=error, classes=membership.CLASSES,
+    if a := next((x for x in applications.load()["items"] if x["id"] == application and x["state"] == "candidate" and x["club"].get("voted")), None):
+        f = applications.prefill(a) | {"application": a["id"], **({"share": a["form"]["share"]} if "share" in a["form"] else {})}  # what they wrote, so nothing is typed twice
+    return page(request, "roster_add.html", ready=ready, guest=g, f=f, error=error, classes=archive.club.license_classes,
                 today=dt.date.today().isoformat(), invite_after=archive.club.info.get("invite_after_visits", 3))
 
 
 @app.post("/roster/add", response_class=HTMLResponse)
 async def roster_add(request: Request, mid: str = Depends(roster_keeper)):
     form = dict(await request.form())
+    a = next((x for x in applications.load()["items"] if x["id"] == form.get("application") and x["state"] == "candidate" and x["club"].get("voted")), None)
+    if not a:
+        form.pop("application", None)  # only a candidate the club voted in is added from an application
+    chose = {"share": a["form"]["share"]} if a and "share" in a["form"] else {}  # their own choices, never what's posted here
+    form.pop("share", None)
     try:
-        new = await run_in_threadpool(membership.add_member, archive.club, form, mid, url=base_url(request))
+        new = await run_in_threadpool(membership.add_member, archive.club, form, mid, url=base_url(request), admin_ok=admin_mode(request), **chose)
     except (ValueError, SheetError) as e:
         ready = membership.ready_guests(archive.guests(), int(archive.club.info.get("invite_after_visits", 3)))
-        return page(request, "roster_add.html", ready=ready, guest=None, f=form, error=str(e),
-                    classes=membership.CLASSES, today=dt.date.today().isoformat(),
+        return page(request, "roster_add.html", ready=ready, guest=None, f=form | chose, error=str(e),
+                    classes=archive.club.license_classes, today=dt.date.today().isoformat(),
                     invite_after=archive.club.info.get("invite_after_visits", 3))
-    return RedirectResponse(f"/members/{new}?added=1", status_code=303)
+    if form.get("application"):
+        applications.became_member(str(form["application"]), new)
+    return RedirectResponse(f"{archive.club.member_url(new)}?added=1", status_code=303)
 
 
 # ---------------- offices: who holds each, who held them when, and changing a holder ----------------
@@ -2126,7 +2108,7 @@ def home(request: Request, error: str = "", mid: str = Depends(me)):
     if request.url.query and set(request.query_params) - {"error"}:  # old bookmarks of the archive (/?period=...)
         return RedirectResponse(f"/minutes?{request.url.query}", status_code=301)
     club, today = archive.club, dt.date.today()
-    nights = chow.meeting_nights(club, today, today + dt.timedelta(days=7))
+    nights = upcoming_meetings(1)
     s = chow.load() if club.has("chow") else {"swaps": []}
     upcoming = chow.upcoming(s, n=60) if club.has("chow") else []
     latest = next((m for m in archive.meetings if m.status != "draft"), None)  # newest first
@@ -2137,11 +2119,12 @@ def home(request: Request, error: str = "", mid: str = Depends(me)):
     coming = [e for e in coming if e.kind != "chow"][:8]
     # Upcoming Events the minutes give without a date (all of them before events had dates) still show, as written
     undated = [richtext.title(i.text) for i in (latest.items("Upcoming Events") if latest else []) if not i.when]
-    return page(request, "home.html", dues=treasurer.standing(club, ts, mid) if treasurer.members_see(ts := treasurer.load()) else None, certificate_note=treasurer.certificate_note(club), money=treasurer.money, next_meeting=nights[0] if nights else None, chow_next=upcoming[0] if upcoming else None,
+    return page(request, "home.html", dues=treasurer.standing(club, ts, mid) if treasurer.members_see(ts := treasurer.load()) else None, certificate_note=treasurer.certificate_note(club), money=treasurer.money, next_meeting=nights[0] if nights else None, chow_next=next((x for d, x in upcoming if nights and d == nights[0].isoformat()), None),  # that night's chow only (Jim, 2026-11-22)
                 my_chow=next(((d, x) for d, x in upcoming if x.get("member") == mid and x.get("status") != "none"), None),
                 swaps=[r for r in s["swaps"] if r["status"] == "pending" and r["with"] == mid],
+                sponsoring=applications.to_answer(applications.load()["items"], mid),
                 items=sorted(items, key=lambda x: x["due"] or "9999"), latest=latest, coming=coming, undated=undated,
-                today=today, teams=next((ln for ln in club.links if (ln.get("icon") or link_icon(ln.get("url", ""))) == "video"), None),  # Teams, Zoom, Meet…
+                today=today, no_nights=can_lead_now(request) and not meetings.has_nights(club), teams=next((ln for ln in club.links if (ln.get("icon") or link_icon(ln.get("url", ""))) == "video"), None),  # Teams, Zoom, Meet…
                 fmt=lambda d: show_date(d, "day"), error=error)
 
 
@@ -2190,14 +2173,16 @@ def _original_hidden(request: Request, m) -> bool:
 
 
 @app.get("/meetings/{slug}", response_class=HTMLResponse)
-def view(request: Request, slug: str, v: str = "", sent: str = ""):
+def view(request: Request, slug: str, v: str = "", sent: str = "", check: str = ""):
     current, m = get_meeting(slug), _version(request, slug, v)
     has_original = (bool(m.source) and (archive.root / slug / "original.pdf").exists()  # only minutes imported from before the app
                     and not _original_hidden(request, current))
-    return page(request, "meeting.html", m=m, current=current, has_original=has_original,
+    can_correct = corrections.may_correct(archive.club, current, request.state.member, admin_mode(request))
+    to_check = business.from_meeting(business.load(), current.slug) if check and can_correct else []
+    return page(request, "meeting.html", m=m, current=current, has_original=has_original, to_check=to_check,
                 emailed=console.email_status(archive, slug), unsent=console.unsent(archive, slug), sent_note=SENT_NOTES.get(sent),
                 notice=console.email_status(archive, slug, f"emailed.v{current.version}.json") if current.version > 1 else None,
-                can_correct=corrections.may_correct(archive.club, current, request.state.member, admin_mode(request)),
+                can_correct=can_correct,
                 prev_hidden=m.version > 1 and corrections.hidden_version(current, m.version - 1) and not _may_see_hidden(request, current))
 
 
@@ -2271,7 +2256,7 @@ async def correct_save(request: Request, background: BackgroundTasks, slug: str)
     if notice:
         background.add_task(corrections.email_notice, archive, slug, what, lambda: render_pdf(archive.by_slug[slug]),
                             f"{base_url(request)}/meetings/{slug}")
-    return RedirectResponse(f"/meetings/{m.slug}", status_code=303)
+    return RedirectResponse(f"/meetings/{m.slug}" + ("?check=business" if private else ""), status_code=303)
 
 
 @app.post("/meetings/{slug}/reviewed")
@@ -2308,8 +2293,9 @@ def pdf(request: Request, slug: str, v: str = ""):
     if m.status == "draft":
         raise HTTPException(409, "This meeting is still in progress; the PDF is available once the minutes are submitted.")
     fname, data = render_pdf(m)
-    return Response(data, media_type="application/pdf",
-                    headers={"Content-Disposition": f'inline; filename="{fname}"'})
+    # octet-stream, not application/pdf: iPhone Safari opened a PDF in the tab even as an attachment (#157)
+    return Response(data, media_type="application/octet-stream",
+                    headers={"Content-Disposition": f'attachment; filename="{fname}"'})
 
 
 @app.get("/meetings/{slug}/original.pdf")
@@ -2319,7 +2305,7 @@ def original(request: Request, slug: str):
     if not p.exists() or _original_hidden(request, m):
         raise HTTPException(404)
     name = f"{m.date.day}-{m.date:%b}-{m.date:%y}-minutes-original.pdf".lower()  # beside corrections.pdf_name's 12-mar-26-minutes.pdf
-    return FileResponse(p, media_type="application/pdf", filename=name, content_disposition_type="inline")
+    return FileResponse(p, media_type="application/octet-stream", filename=name)  # a download, as minutes.pdf: the button says Download
 
 
 @app.get("/search", response_class=HTMLResponse)
@@ -2353,9 +2339,9 @@ def _search_lists(q: str) -> dict:
         return {"members": [], "guests": [], "items": [], "nights": []}
     club = archive.club
     gone = ("inactive", "silent key")
-    members = sorted((m for m in club.members.values() if _has(q, m.name, m.short, m.callsign, *m.aliases)),
+    members = sorted((m for m in club.members.values() if _has(q, m.name, m.short, m.callsign if club.ham else "", *m.aliases)),
                      key=lambda m: (m.status.lower() in gone, m.last, m.first))
-    guests = [g for g in archive.guests() if not g["member"] and _has(q, g["name"], g["callsign"])]
+    guests = [g for g in archive.guests() if not g["member"] and _has(q, g["name"], g["callsign"] if club.ham else "")]
     items = [business.view(club, x, dt.date.today().isoformat()) for x in console.business_state(archive)["items"]]
     items = sorted((x for x in items if _has(q, x["text"], x["owner_name"])), key=lambda x: (x["status"] != "open", x["opened"]))
     nights = [(dt.date.fromisoformat(d), club.name(x["member"])) for d, x in chow.upcoming(chow.load(), n=60)
@@ -2376,20 +2362,29 @@ def _search_calendar(q: str) -> list[dict]:
     return sorted(out, key=lambda r: (r["date"] < today, abs((r["date"] - today).days)))
 
 
-@app.get("/members/{mid}", response_class=HTMLResponse)
-def member(request: Request, mid: str):
-    if mid not in archive.club.members:
+def _member_or_404(who: str) -> str:
+    """The member id for what a /members/ address names: a callsign (current or former) or an id."""
+    if (mid := archive.club.resolve(who)) is None:
         raise HTTPException(404)
+    return mid
+
+
+@app.get("/members/{who}", response_class=HTMLResponse)
+def member(request: Request, who: str, note: str = "", error: str = ""):
+    mid = _member_or_404(who)
+    a = _application_of(mid) if _sees_applications(request) or mid == request.state.member else None
     m, viewer, club = archive.club.members[mid], request.state.member, archive.club
     values = {"email": (m.email, f"mailto:{m.email}"), "phone": (m.phone, f"tel:{m.phone}"),
               "address": (m.address, None), "birthday": (monthday(m.birthday), None)}
     # (field, value, link), with the value blank unless this viewer may see it (club.can_see)
     elevated = admin_mode(request)
     contact = [(f, v if v and club.can_see(viewer, mid, f, elevated) else None, href) for f, (v, href) in values.items()]
-    return page(request, "member.html", member=m, h=archive.member_history(mid), total=len(archive.meetings),
+    return page(request, "member.html", note=note, error=error, application=a, lines=applications.signable(a) if a and mid != viewer and _sees_applications(request) else [], member=m, h=archive.member_history(mid), total=len(archive.meetings),
                 contact=contact, is_me=viewer == mid, is_officer=privileged(request), can_moderate=moderates(request),
                 can_view_as=elevated and mid != request.state.real_member, can_act_as=test_server(),
-                can_edit_roster=archive.club.keeps_roster(viewer) or elevated, member_roles=archive.club.role_names(mid))
+                can_edit_roster=archive.club.keeps_roster(viewer) or elevated, member_roles=archive.club.role_names(mid),
+                purge_note=prefs.purge_note(mid) if (archive.club.keeps_roster(viewer) or elevated)
+                and m.status.lower() in ("inactive", "silent key") else None)  # made Active again: the note goes at once
 
 
 STATUSES = ("Active", "Suspended", "Inactive", "Silent Key", "Prospect")
@@ -2399,25 +2394,24 @@ STATUSES = ("Active", "Suspended", "Inactive", "Silent Key", "Prospect")
 def member_edit_page(request: Request, who: str, error: str = "", saved: int = 0, tab: str = "details", email_sent: str = "",
                      mid: str = Depends(roster_keeper)):
     """Roster keepers (and admins in admin mode) edit what the roster sheet holds about a member."""
-    if who not in archive.club.members:
-        raise HTTPException(404)
+    who = _member_or_404(who)
     m = archive.club.members[who]
     club = archive.club
     office_titles = {o["title"] for o in offices.offices(club)}
     held = [t for t in offices.titles(m.role) if t in office_titles]  # shown, changed only on the Offices page
     in_use = {t for x in club.members.values() for t in offices.titles(x.role)} - office_titles
-    return page(request, "member_edit.html", member=m, error=error, saved=saved, email_sent=email_sent[:200], classes=membership.CLASSES,
-                tab=tab if tab in EDIT_TABS else "details", tabs=EDIT_TABS, held=held, mine=[t for t in offices.titles(m.role) if t not in office_titles], choices=sorted(in_use, key=str.lower),
+    return page(request, "member_edit.html", member=m, error=error, saved=saved, email_sent=email_sent[:200], classes=archive.club.license_classes,
+                tab=tab if tab in EDIT_TABS and (club.ham or tab != "callsign") else "details",
+                tabs={t: n for t, n in EDIT_TABS.items() if club.ham or t != "callsign"}, held=held, mine=[t for t in offices.titles(m.role) if t not in office_titles], choices=sorted(in_use, key=str.lower),
                 statuses=list(STATUSES) + ([m.status] if m.status not in STATUSES else []),
                 no_email=may_change(request, who, "emails", "email"), no_status=may_change(request, who, "status", "status"),
                 no_callsign=may_change(request, who, "members", "callsign"),
-                events=membership.EVENTS, today=dt.date.today().isoformat(), member_roles=club.role_names(who))
+                events=[e for e in membership.EVENTS if club.ham or e != "Callsign Change"], today=dt.date.today().isoformat(), member_roles=club.role_names(who))
 
 
 @app.post("/members/{who}/edit")
 async def member_edit(request: Request, background: BackgroundTasks, who: str, mid: str = Depends(roster_keeper)):
-    if who not in archive.club.members:
-        raise HTTPException(404)
+    who = _member_or_404(who)
     m, f = archive.club.members[who], await request.form()
     tab = "titles" if f.get("tab") == "titles" else "details"  # each tab saves its own fields, leaving the others as they are
     back = _edit_url(who, tab)
@@ -2435,22 +2429,23 @@ async def member_edit(request: Request, background: BackgroundTasks, who: str, m
         if not first or not last or " " in first:
             raise ValueError("First and last name are both needed; put a middle name with the last name.")
         # a class typed some other way in the roster ("Extra") may stay as it is
-        if f.get("license_class") not in ("", *membership.CLASSES, m.license_class) or status not in (*STATUSES, m.status):
-            raise ValueError("Pick a license class and status from the lists.")
+        if archive.club.ham and f.get("license_class") not in ("", *archive.club.license_classes, m.license_class) or status not in (*STATUSES, m.status):
+            raise ValueError("Pick a license class and status from the lists." if archive.club.ham else "Pick a status from the list.")
         if new_email and not valid_email(email):
             raise ValueError(f"{email} doesn't look like an email address.")
         for a in (x.strip() for x in f.get("aliases", "").split(",")):
-            other = archive.club.former_ids.get(a.lower()) if CALLSIGN.match(a) else None
-            if CALLSIGN.match(a) and (a.lower() in archive.club.members and a.lower() != who or other not in (None, who)):
+            if CALLSIGN.match(a) and archive.club.resolve(a) not in (None, who):
                 raise ValueError(f"{a.upper()} is another member's callsign: it can't be one of {m.first}'s other spellings.")
         for changed, perm, what in ((new_email, "emails", "email"), (status != m.status, "status", "status")):
             if changed and (err := may_change(request, who, perm, what)):
                 raise ValueError(err)
         if status.lower() != "active" and not archive.club.active_admins - {who} and who in archive.club.active_admins:
             raise ValueError(f"{m.first} is the last active admin: add another admin first, so the club isn't locked out.")
-        new = {"name": f"{first} {last}", "license_class": f.get("license_class", ""), "status": status,
+        new = {"name": f"{first} {last}", "status": status,
                "aliases": ", ".join(a.strip() for a in f.get("aliases", "").split(",") if a.strip()),
                "phone": f.get("phone", "").strip()[:40], "address": clean_address(f.get("address", ""))}
+        if archive.club.ham:  # not on the form otherwise: the roster keeps what it has
+            new["license_class"] = f.get("license_class", "")
         if new["address"] == clean_address(m.address or ""):  # untouched: keep the sheet's own spacing
             new["address"] = m.address or ""
         await run_in_threadpool(profile.change, archive.club, who, new, by=mid, url=base_url(request), allowed=KEEPER_FIELDS)
@@ -2483,10 +2478,9 @@ def why_not_change(club, mid: str, who: str, perm: str, what: str) -> str | None
 
 
 def _edit_url(who: str, tab: str) -> str:
-    """A member's Edit page on a tab, ready for "error=..." or "saved=1": built from the member's id as the roster has
+    """A member's Edit page on a tab, ready for "error=..." or "saved=1": built from the member's callsign or id as the roster has
     it, never the address typed, so a redirect only ever leads to a member's own page (and code scanning sees that)."""
-    m = archive.club.members.get(archive.club.canonical(who))
-    return f"/members/{quote(m.id if m else '', safe='')}/edit?tab={tab if tab in EDIT_TABS else 'details'}&"
+    return f"{archive.club.member_url(who)}/edit?tab={tab if tab in EDIT_TABS else 'details'}&"
 
 
 EDIT_TABS = {"details": "Details", "titles": "Titles", "callsign": "New callsign", "log": "Membership log"}
@@ -2508,28 +2502,27 @@ def member_titles(m, f) -> str:
 @app.post("/members/{who}/callsign")
 def member_callsign(request: Request, who: str, callsign: str = Form(""), date: str = Form(""),
                     mid: str = Depends(roster_keeper)):
-    """A new callsign: the roster sheet, and the member's id in every record (callsign.py). Backed up first. Like email
+    """A new callsign: the roster sheet only; the member's id stays (callsign.py). Like email
     and status, never for someone who holds an office or can do more than you (an admin in admin mode may)."""
-    if who not in archive.club.members:
+    who = _member_or_404(who)
+    if not archive.club.ham:
         raise HTTPException(404)
     try:
         if err := may_change(request, who, "members", "callsign"):
             raise ValueError(err)
-        with business.locked(), events.locked(), treasurer.locked(), _chow_lock, recovery.locked(), prefs.locked():  # nothing else writes those files meanwhile
-            new = callsign_mod.change(archive.club, who, callsign, date, mid)
+        callsign_mod.change(archive.club, who, callsign, date, mid, admin_ok=admin_mode(request))
         archive.reload()
-    except (ValueError, SheetError, backup.BackupError) as e:
+    except (ValueError, SheetError) as e:
         return RedirectResponse(_safe_next(_edit_url(who, "callsign") + "error=" + quote(str(e))), status_code=303)
     if admin_mode(request):
-        _admin_log(request, callsign_change=f"{who} to {new}")
-    return RedirectResponse(_safe_next(_edit_url(new, "callsign") + "saved=1"), status_code=303)
+        _admin_log(request, callsign_change=f"{who} to {callsign.strip().upper()}")
+    return RedirectResponse(_safe_next(_edit_url(who, "callsign") + "saved=1"), status_code=303)
 
 
 @app.post("/members/{who}/log")
 def member_log_event(request: Request, who: str, event: str = Form(""), date: str = Form(""), note: str = Form(""),
                      mid: str = Depends(roster_keeper)):
-    if who not in archive.club.members:
-        raise HTTPException(404)
+    who = _member_or_404(who)
     try:
         membership.add_event(archive.club, who, event, date, note, mid)
     except (ValueError, SheetError) as e:
@@ -2564,10 +2557,15 @@ def roster(request: Request, status: str = "Active", p: str = Query("1", alias="
 @app.get("/bylaws", response_class=HTMLResponse)
 def bylaws(request: Request):
     """The club's constitution and bylaws, from bylaws.md in the data directory (not in this public repo)."""
+    return _bylaws_page(request)
+
+
+def _bylaws_page(request: Request, public: bool = False) -> HTMLResponse:
+    """`public`: shown to an applicant (their link), who isn't told where an admin puts the file."""
     import markdown
     p = DATA / "bylaws.md"
     html = Markup(markdown.markdown(p.read_text())) if p.exists() else None
-    return page(request, "bylaws.html", html=html)
+    return page(request, "bylaws.html", html=html, public=public)
 
 
 LINK_ICONS = (("teams.", "video"), ("zoom.", "video"), ("meet.", "video"), ("discord.", "chat"), ("mailto:", "mail"),
@@ -2626,7 +2624,7 @@ def dependencies() -> list[dict]:
     return sorted(out, key=lambda d: d["name"].lower())
 
 
-GUIDES = {"members": "Members", "officers": "Officers", "server-admin": "Server admin", "jitsi": "Video meetings"}  # docs/<name>.md; not developers.md
+GUIDES = {"members": "Members", "officers": "Officers", "server-admin": "Server admin"}  # docs/<name>.md; not developers.md
 DOCS = Path(__file__).resolve().parents[2] / "docs"
 # GitHub's alert syntax ("> [!TIP]" on a blockquote's first line), so a box looks the same here and on GitHub
 CALLOUTS = {"NOTE": "ℹ️ Note", "TIP": "💡 Tip", "IMPORTANT": "❗ Important", "WARNING": "⚠️ Warning", "CAUTION": "🛑 Caution"}
@@ -2634,14 +2632,14 @@ CALLOUTS = {"NOTE": "ℹ️ Note", "TIP": "💡 Tip", "IMPORTANT": "❗ Importan
 
 def guides_for(request: Request) -> dict:
     """The guides offered to this member: everyone gets the members guide, leaders, officers and admins the
-    officers guide (it has admins' setup steps too), admins the server admin and video meetings guides."""
+    officers guide (it has admins' setup steps too), admins the server admin guide."""
     mid, admin = request.state.member, archive.club.is_admin(real_me(request))
-    show = {"members": True, "officers": admin or archive.club.can_lead(mid) or privileged(request) or moderates(request), "server-admin": admin, "jitsi": admin}
-    return {g: t for g, t in GUIDES.items() if show[g]}
+    show = {"members": True, "officers": admin or archive.club.can_lead(mid) or privileged(request) or moderates(request), "server-admin": admin}
+    return {g: t for g, t in GUIDES.items() if show[g]} | plugins.guides(archive.club)
 
 
 def _guide_text(guide: str) -> str:
-    text = (DOCS / f"{guide}.md").read_text()
+    text = (plugins.LOADED[guide[7:]].guide if guide.startswith("plugin-") else DOCS / f"{guide}.md").read_text()
     text = re.sub(r"\]\(([\w-]+)\.md(#[\w-]+)?\)", r"](/help/\1\2)", text)  # links between guides stay in the app
     text = text.replace("](screenshots/", "](/help/screenshots/")
     return text.replace("](../", "](https://github.com/KO4CGQ/minutes/blob/main/")  # anything else in the repo
@@ -2663,7 +2661,7 @@ def help_page(request: Request, guide: str = "members"):
     """A guide from docs/, as of the running version, with its contents at the top. Open to every member (they're
     public on GitHub anyway); the tabs offer each one to whoever it's for."""
     import markdown
-    if guide not in GUIDES:
+    if guide not in GUIDES and guide not in plugins.guides(archive.club):
         raise HTTPException(404)
     md = markdown.Markdown(extensions=["fenced_code", "tables", "toc"], extension_configs={"toc": {"toc_depth": "2-2"}})
     html = re.sub(r"<blockquote>\s*<p>\[!(\w+)\]\s*",
@@ -2681,8 +2679,15 @@ def help_page(request: Request, guide: str = "members"):
     if toc:  # after the title and the line under it
         html = html.replace("</p>", f'</p><nav class="toc" aria-label="On this page">{toc}</nav>', 1)
     guides = guides_for(request)
-    return page(request, "help.html", guide=guide, guides=guides | ({guide: GUIDES[guide]} if guide not in guides else {}),
+    return page(request, "help.html", guide=guide, guides=guides | ({guide: GUIDES[guide]} if guide in GUIDES and guide not in guides else {}),
                 html=Markup(html))
+
+
+@app.get("/privacy", response_class=HTMLResponse)
+def privacy(request: Request):
+    """The privacy page; so far only its Plugins part: what the plugins that are on say they use and share, by whom it's about. Signed out: only
+    what's about visitors. A plugin can't be named "plugins": this address is the app's."""
+    return page(request, "privacy.html", groups=plugins.disclosure(archive.club, bool(request.state.member)), about=plugins.ABOUT)
 
 
 @app.get("/help/screenshots/{name}")
@@ -2737,6 +2742,16 @@ def device(agent: str | None) -> str:
     return " on ".join(x for x in (br, os_) if x) or (a[:40] or "unknown")
 
 
+def lan(ip: str | None) -> bool:
+    """A LAN (or this machine's) address: someone in the room. The tailnet and the internet count as away."""
+    import ipaddress
+    try:
+        a = ipaddress.ip_address(ip or "")
+    except ValueError:
+        return False
+    return a.is_private and a not in ipaddress.ip_network("fd7a:115c:a1e0::/48")  # Tailscale's IPv6 range is private too
+
+
 def where(ip: str | None) -> str:
     """LAN, tailnet or internet, so an admin can tell at a glance."""
     import ipaddress
@@ -2789,9 +2804,12 @@ def admin_action(e: dict) -> str:
              "site_picture": lambda v: f"Site picture, {v}", "site_backing": lambda v: f"Behind the logo: {v.lower()}",
              "site_club": lambda v: "Club settings back to club.yaml's" if v == "club.yaml" else f"Club settings: {v.replace('_', ' ')}",
              "site_agenda": lambda v: "Agenda back to club.yaml's" if v == "club.yaml" else f"Agenda: {v.replace('_', ' ')}",
+             "site_membership": lambda v: "Membership back to club.yaml's" if v == "club.yaml" else f"Membership: {v.replace('_', ' ')}",
              "site_features": lambda v: "Features back to club.yaml's" if v == "club.yaml" else f"Features: {v.replace('_', ' ')}",
+             "site_calendar": lambda v: "Calendar settings back to club.yaml's" if v == "club.yaml" else f"Calendar: {v.replace('_', ' ')}",
              "site_offices": lambda v: "Offices back to club.yaml's" if v == "club.yaml" else f"Offices: {v.replace('_', ' ')}",
              "site_roles": lambda v: f"Roles: {v}",
+             "treasurer_log_years": lambda v: f"Treasurer's log kept {'forever' if v == 'forever' else f'{v} years'}",
              "site_privacy": lambda v: "Never-recorded names back to club.yaml's" if v == "club.yaml" else "Changed the never-recorded names",
              "site_bylaws": lambda v: "Bylaws settings back to club.yaml's" if v == "club.yaml" else f"Bylaws: {v.replace('_', ' ')}",
              "site_dates": lambda v: "Dates back to club.yaml's" if v == "yaml" else f"Dates: {DATE_PRESETS[v][0] if v in DATE_PRESETS else 'own formats'}",
@@ -2807,7 +2825,7 @@ templates.env.filters["admin_action"] = admin_action
 
 @app.get("/admin", response_class=HTMLResponse)
 @app.get("/admin/", response_class=HTMLResponse)
-def admin_home(request: Request, mid: str = Depends(real_me)):
+def admin_home(request: Request, note: str = "", mid: str = Depends(real_me)):
     """The admin tools in one place, each with a line of how things stand (not found for anyone else, like every
     admin page). The name menu links here instead of listing every tool."""
     if not archive.club.is_admin(mid):
@@ -2825,9 +2843,18 @@ def admin_home(request: Request, mid: str = Depends(real_me)):
         upd = None if PREVIEW else updates.available()
     except Exception:  # GitHub not reachable: just don't say  # noqa: BLE001
         upd = None
-    return page(request, "admin.html", only_admin=len(archive.club.active_admins) == 1, failed=failed, bans=len(authn.bans()), held=held, backup_st=backup.status(),
+    return page(request, "admin.html", only_admin=len(archive.club.active_admins) == 1, purge_held=len(prefs.purge_hold()), note=note, failed=failed, bans=len(authn.bans()), held=held, backup_st=backup.status(),
                 passphrase_set=len(os.environ.get("CLUB_MINUTES_BACKUP_PASSPHRASE", "")) >= 12, upd=upd,
                 stage_last=json.loads(sp.read_text()) if STAGE and sp.exists() else None)
+
+
+@app.post("/admin/purge-hold/confirm")
+def purge_hold_confirm(request: Request):
+    """Admin mode: these leavers really left, so their 90-day clocks start now."""
+    _security_admin(request)
+    n = prefs.confirm_hold()
+    _admin_log(request, purge_hold_confirmed=n)
+    return RedirectResponse("/admin?note=" + quote(f"Started the 90-day clock for {n} member{'s' if n != 1 else ''}."), status_code=303)
 
 
 @app.get("/admin/backups", response_class=HTMLResponse)
@@ -2866,7 +2893,8 @@ def security_page(request: Request, tab: str = "signins", member: str = "", erro
                 sessions=authn.all_sessions(), who=member, admin_log=admin_log,
                 add=request.query_params.get("add", ""), event_names=authmod.EVENT_NAMES,
                 my_ip=client_ip(request), session_days=authn.session_days, ban_after=authmod.BAN_AFTER, ban_hours=authmod.BAN_HOURS,
-                upload_mb=limits.upload_mb(), upload_range=(limits.MIN_MB, limits.MAX_MB))
+                upload_mb=limits.upload_mb(), upload_range=(limits.MIN_MB, limits.MAX_MB),
+                pic_space=pictures.space() if tab == "uploads" else (0, 0))
 
 
 @app.post("/admin/security/limits")
@@ -2882,6 +2910,15 @@ def security_limits(request: Request, upload_mb: int = Form(...), _mid: str = De
 FRESH_SECONDS = 300  # making someone an admin needs a passkey or emailed link this recent
 
 
+def fresh_confirm(request: Request, next: str) -> RedirectResponse | None:
+    """None if they confirmed it's them (passkey or emailed link) in the last FRESH_SECONDS; otherwise the redirect
+    to confirm, which comes back to `next`."""
+    confirmed = (request.state.admin_until or 0) - ADMIN_MINUTES * 60  # when they last confirmed it's them
+    if confirmed < time.time() - FRESH_SECONDS:
+        return RedirectResponse("/admin/confirm?next=" + quote(_safe_next(next)), status_code=303)
+    return None
+
+
 def _tell_admins(request: Request, before: set[str], subject: str, what: str) -> None:
     """Every admin before or after the change (so the one added or removed too), except whoever made it."""
     club = archive.club
@@ -2889,7 +2926,7 @@ def _tell_admins(request: Request, before: set[str], subject: str, what: str) ->
           if a != request.state.real_member and a in club.members and club.members[a].email]
     if to:
         authmod.send_email(to, subject, f"{what}\n\nEvery admin change is in the admin log: {base_url(request)}/admin/security/admin"
-                           f"\n\n73,\n{branding.name(club)}", only_to=club.email_only_to())
+                           f"\n\n{club.sign_off}\n{branding.name(club)}", only_to=club.email_only_to())
 
 
 @app.post("/admin/security/admins/add")
@@ -2899,9 +2936,8 @@ def admins_add(request: Request, member: str = Form("")):
         raise HTTPException(400, "Pick a member from the roster.")
     if member in club.all_admins:
         return RedirectResponse("/admin/security/admins", status_code=303)
-    confirmed = (request.state.admin_until or 0) - ADMIN_MINUTES * 60  # when they last confirmed it's them
-    if confirmed < time.time() - FRESH_SECONDS:
-        return RedirectResponse("/admin/confirm?next=" + quote(f"/admin/security/admins?add={member}"), status_code=303)
+    if again := fresh_confirm(request, f"/admin/security/admins?add={member}"):
+        return again
     before = club.all_admins
     with recovery.locked():
         club.save_app_admins(club.app_admins | {member})
@@ -3015,16 +3051,17 @@ def security_signout(request: Request, session: list[int] = Form(...), member: s
 
 # ---------------- Site (admins, in admin mode): the app's name and the club's logo ----------------
 
-SITE_TABS = (("look", "Look"), ("club", "Club"), ("agenda", "Agenda"), ("roles", "Roles"), ("features", "Features"), ("bylaws", "Bylaws"),
-             ("dates", "Dates"), ("privacy", "Privacy"), ("video", "Video"))
+templates.env.globals["site_tabs"] = lambda: [(f"/admin/site/{t}", label) for t, label in SITE_TABS] + plugins.site_tabs(archive.club)
+SITE_TABS = (("look", "Look"), ("club", "Club"), ("agenda", "Agenda"), ("roles", "Roles"), ("membership", "Membership"), ("features", "Features"), ("calendar", "Calendar"), ("connections", "Connections"), ("bylaws", "Bylaws"),
+             ("dates", "Dates"), ("privacy", "Privacy"))
 PUBLIC_CALS = {**events.CALS, "holiday": "Holidays"}  # never chow or birthdays
 REFS = {"dues": "Dues, fees and their amounts (Treasurer pages)", "bills": "Regular bills", "arrears": "The arrears email",
         "certificate": "The certificate (bond)", "missed_chow": "The fee for a missed chow night"}
-FEATURE_KEYS = (("modules", "chow"), ("club", "public_calendars"), ("calendar", "holidays"), ("calendar", "extra_holidays"), ("calendar", "elections"),
-                ("modules", "jitsi"), ("jitsi", "domain"), ("jitsi", "app_id"), ("club", "supports_app"),
+FEATURE_KEYS = (("modules", "chow"), ("club", "supports_app"),
                 ("club", "pictures_per_day"))
+CALENDAR_KEYS = (("club", "public_calendars"), ("calendar", "holidays"), ("calendar", "extra_holidays"), ("calendar", "elections"))
 BYLAWS_KEYS = (("bylaws", "refs"), ("bylaws", "arrears_note"), ("treasurer", "certificate"))
-CLUB_KEYS = ("name", "callsign", "meeting_day", "meeting_time", "timezone", "names")
+CLUB_KEYS = ("name", "callsign", "timezone", "names", "ham", "license_classes", "address", "phone", "website")
 DATE_PRESETS = {"us": ("US: month first", {"list": "%b %-d, %Y", "document": "%B %-d, %Y", "short": "%b %-d", "long": "%B %-d"}),
                 "dayfirst": ("Day first", {"list": "%-d %b %Y", "document": "%-d %B %Y", "short": "%-d %b", "long": "%-d %B"})}
 
@@ -3032,27 +3069,28 @@ DATE_PRESETS = {"us": ("US: month first", {"list": "%b %-d, %Y", "document": "%B
 @app.get("/admin/site", response_class=HTMLResponse)
 @app.get("/admin/site/{tab}", response_class=HTMLResponse)
 def site_page(request: Request, tab: str = "look", error: str = "", note: str = "", mid: str = Depends(real_me)):
-    if not archive.club.is_admin(mid) or tab not in dict(_site_tabs()):
+    if not archive.club.is_admin(mid) or tab not in dict(SITE_TABS):
         raise HTTPException(404)
     if not admin_mode(request):
         return RedirectResponse(f"/admin/confirm?next=/admin/site/{tab}", status_code=303)
     club = archive.club
     fmts = {k: v for k, v in DATES.items() if k in ("list", "document", "short", "long")}
     sample = dt.date.today()  # the examples and the live preview show today
-    return page(request, "site.html", tab=tab, tabs=_site_tabs(), error=error, note=note,
-                video_rooms=meet.rooms(club), video_adhoc=meet.adhoc(club), video_leaves=meet.LEAVES, video_others=meet.OTHERS,
-                video_roles={k: r["name"] for k, r in club.role_table().items()},
-                jitsi_secret=len(meet.secret()) >= 32, jitsi_source=(src := meet.secret_source()) and src[0],
-                jitsi_made=dt.date.fromtimestamp(src[1]) if src and src[0] == "app" else None, jitsi_domain=meet._setting(club, "domain") or "", jitsi_app_id=meet._setting(club, "app_id") or "",
+    return page(request, "site.html", tab=tab, error=error, note=note,
+                question_types=QUESTION_TYPES, vote_passes=VOTE_PASSES, listed_by=LISTED_BY, field_modes=FIELD_MODES, keep_member=KEEP_MEMBER, keep_units=KEEP_UNITS, pdf_orders=PDF_ORDERS, pdf_sizes=PDF_SIZES, pdf_headings=PDF_HEADINGS, default_accept=DEFAULT_ACCEPT, default_sponsor=DEFAULT_SPONSOR, detail_labels=DETAIL_LABELS,
+                q_details=question_details(club.membership["fields"], club.license_classes if club.ham else None), invite_words=INVITE_WORDS, statement_words=STATEMENT_WORDS, welcome_words=WELCOME_WORDS, may_money=is_treasurer(request), word_builtin=treasurer.fee_words(sample.isoformat(), builtin=True), word_values=dict.fromkeys(FEE_WORDS) | applications.club_words(club) | treasurer.fee_words(sample.isoformat()), membership_here=any(k == "club.invite_after_visits" or k.startswith("membership.") for k in [f"{sec}.{k}" for sec, keys in club.site_settings.items() for k in keys]),
                 presets=DATE_PRESETS, fmts=fmts, preset=next((k for k, (_, v) in DATE_PRESETS.items() if v == fmts), "custom"),
                 dates_here="date_formats" in club.site_settings.get("club", {}), sample=sample,
                 # every code's text for the sample date, made by Python itself, for the page's live preview of own formats
                 codes={c: sample.strftime(c) for c in ["%%"] + [f"%{d}{x}" for d in ("", "-") for x in string.ascii_letters]},
+                ham_count=sum(1 for m in club.members.values() if m.callsign),
                 set_here=[k for k in club.site_settings.get("club", {}) if k in CLUB_KEYS] + list(club.site_settings.get("meeting", {})),
                 agenda=_agenda_rows(club), builtins=SECTIONS, office_rows=_office_rows(club), role_rows=_role_rows(club), permissions=_shown_perms(club), roles_stamp=_roles_stamp(), regions=regions.choices(), public_cals=PUBLIC_CALS, refs=REFS,
                 here_keys=[f"{sec}.{k}" for sec, keys in club.site_settings.items() for k in keys], zones=events.ZONES,
-                meeting_where=_meeting_where(sample), weekdays=[d.title() for d in WEEKDAYS],
-                pictures=SITE_PICTURES, source=branding.source,
+                pictures=SITE_PICTURES, source=branding.source, plugin_rows=plugins.rows(club),
+                trusted=[proxies.shown(n) for n in club.trusted_proxies], seen_ip=client_ip(request), seen_where=where(client_ip(request)), peer=request.scope.get(proxies.PEER), forwarded="x-forwarded-for" in request.headers,
+                wh_url=webhooks._settings().get("url", ""), wh_kinds=webhooks._settings().get("kinds") or [], wh_kind_names=webhooks.KINDS,
+                wh_made=webhooks.secret_made(), wh_made_by=_secret_maker(club) if tab == "connections" else None, wh_sent=webhooks.last_sent(), wh_failure=webhooks.failure(),
                 backings=branding.BACKINGS, backing_choice=branding._settings().get("backing", "auto"), backing_auto=branding.auto_backing(),
                 default_name=f"{archive.club.label} Minutes", upload_mb=limits.upload_mb(),
                 colours=(c := branding.colours()), colours_own=bool(branding._settings().get("theme")),
@@ -3084,7 +3122,7 @@ async def site_dates(request: Request):
     return RedirectResponse("/admin/site/dates?note=" + quote(f"Saved: dates now read like {show_date(dt.date.today(), 'weekday')}."), status_code=303)
 
 
-OFF = {("modules", "jitsi"): False, ("jitsi", "domain"): "", ("jitsi", "app_id"): "", ("modules", "chow"): False, ("club", "public_calendars"): [], ("club", "supports_app"): False, ("calendar", "holidays"): "",
+OFF = {("modules", "chow"): False, ("club", "public_calendars"): [], ("club", "supports_app"): False, ("calendar", "holidays"): "",
        ("calendar", "extra_holidays"): [], ("calendar", "elections"): "", ("bylaws", "refs"): {}, ("bylaws", "arrears_note"): "", ("treasurer", "certificate"): {},
        ("club", "pictures_per_day"): pictures.PER_DAY}
 
@@ -3110,7 +3148,7 @@ def _keep_changes(club, values: dict) -> dict:
 
 
 def _own_holidays(form) -> list[dict]:
-    """The Features tab's rows of the club's own holidays (one ticked Remove, or with no name, is left out).
+    """The Calendar tab's rows of the club's own holidays (one ticked Remove, or with no name, is left out).
     Day is "d24" (a date) or "w3:4" (weekday, Monday 0, and which one; -1 the last)."""
     out = []
     for i in range(min(num(form.get("hol_rows")) or 0, 60)):
@@ -3128,107 +3166,117 @@ def _own_holidays(form) -> list[dict]:
 
 @app.post("/admin/site/features")
 async def site_features(request: Request):
-    """Features tab: chow on or off, the public calendars, holiday and election regions."""
+    """Features tab: chow, plugins, pictures a day, supporting the app."""
+    _mid, form, club = _site_admin(request), await request.form(), archive.club
+    try:
+        if form.get("back"):
+            values = dict.fromkeys(FEATURE_KEYS)
+        else:
+            per_day = num(form.get("pictures_per_day")) if form.get("pictures_per_day") else pictures.per_day(club)
+            if per_day is None or not 1 <= per_day <= pictures.MAX_PER_DAY:
+                raise ValueError(f"Pictures: a member can add 1 to {pictures.MAX_PER_DAY} a day.")
+            values = _keep_changes(club, {("club", "pictures_per_day"): per_day,
+                                          ("modules", "chow"): bool(form.get("chow")), ("club", "supports_app"): bool(form.get("supports_app"))})
+            names = [n for n in (r["name"] for r in plugins.rows(club)) if re.fullmatch(r"[a-z0-9]+", n)]  # a misnamed one can't be ticked
+            values |= {("plugins", n): bool(form.get(f"plugin_{n}")) for n in names}
+            values |= {("plugin_hold", n): True if form.get(f"plugin_hold_{n}") else None for n in names}  # unticked: the default
+        club.save_site_settings(values)
+    except ValueError as e:
+        return RedirectResponse("/admin/site/features?error=" + quote(str(e)), status_code=303)
+    plugins.turn_on(club)
+    _admin_log(request, site_features="club.yaml" if form.get("back") else ", ".join(k for (_, k), v in values.items() if v is not None) or "club.yaml")
+    return RedirectResponse("/admin/site/features?note=" + quote("Saved."), status_code=303)
+
+
+@app.post("/admin/site/calendar")
+async def site_calendar(request: Request):
+    """Calendar tab: the public calendars, holiday and election regions, the club's own holidays."""
     _mid, form, club = _site_admin(request), await request.form(), archive.club
     regs = regions.choices()
     try:
         if form.get("back"):
-            values = dict.fromkeys(FEATURE_KEYS)
+            values = dict.fromkeys(CALENDAR_KEYS)
         else:
             typed, ele = " ".join((form.get("holidays") or "").split()), form.get("elections") or ""
             hol = next((code for code, name in regs["holidays"].items() if typed.lower() in (code, name.lower())), typed.lower())  # a name or a code
             if hol and hol not in regs["holidays"] or ele and ele not in regs["elections"]:
                 raise ValueError("Pick a region from the list.")
-            domain, app_id = (" ".join((form.get(k) or "").split()).strip("/") for k in ("jitsi_domain", "jitsi_app_id"))
-            if domain.startswith(("https://", "http://")):
-                domain = domain.split("://", 1)[1].strip("/")
-            if form.get("jitsi") and not (domain and app_id):
-                raise ValueError("Video meetings: give the Jitsi server's address and the app ID, or untick it.")
-            if domain and not meet.DOMAIN.match(domain) or app_id and not meet.APP_ID.match(app_id):
-                raise ValueError("Video meetings: the address is the Jitsi server's name (meet.example.org), the app ID letters, numbers, dots, - and _.")
-            per_day = num(form.get("pictures_per_day")) if form.get("pictures_per_day") else pictures.per_day(club)
-            if per_day is None or not 1 <= per_day <= pictures.MAX_PER_DAY:
-                raise ValueError(f"Pictures: a member can add 1 to {pictures.MAX_PER_DAY} a day.")
-            values = _keep_changes(club, {("club", "pictures_per_day"): per_day, ("modules", "jitsi"): bool(form.get("jitsi")), ("jitsi", "domain"): domain, ("jitsi", "app_id"): app_id,
-                                          ("modules", "chow"): bool(form.get("chow")), ("club", "supports_app"): bool(form.get("supports_app")),
-                                          ("club", "public_calendars"): [k for k in PUBLIC_CALS if form.get(f"public_{k}")],
+            values = _keep_changes(club, {("club", "public_calendars"): [k for k in PUBLIC_CALS if form.get(f"public_{k}")],
                                           ("calendar", "holidays"): hol, ("calendar", "elections"): ele,
                                           ("calendar", "extra_holidays"): regions.parse_extra(_own_holidays(form))})
         club.save_site_settings(values)
     except ValueError as e:
-        return RedirectResponse("/admin/site/features?error=" + quote("The club's own holidays: each needs a name, a month and a day." if "extra_holidays" in str(e) else str(e)), status_code=303)
-    _admin_log(request, site_features="club.yaml" if form.get("back") else ", ".join(k for (_, k), v in values.items() if v is not None) or "club.yaml")
-    return RedirectResponse("/admin/site/features?note=" + quote("Saved."), status_code=303)
+        return RedirectResponse("/admin/site/calendar?error=" + quote("The club's own holidays: each needs a name, a month and a day." if "extra_holidays" in str(e) else str(e)), status_code=303)
+    _admin_log(request, site_calendar="club.yaml" if form.get("back") else ", ".join(k for (_, k), v in values.items() if v is not None) or "club.yaml")
+    return RedirectResponse("/admin/site/calendar?note=" + quote("Saved."), status_code=303)
 
 
-def _site_tabs():
-    return [t for t in SITE_TABS if t[0] != "video" or archive.club.has("jitsi")]
+@app.post("/admin/site/webhooks")
+async def site_webhooks(request: Request):
+    """Connections tab: where event webhooks go and which kinds are sent."""
+    _mid, form = _site_admin(request), await request.form()
+    url, kinds = (form.get("webhook_url") or "").strip(), [k for k in webhooks.KINDS if form.get(f"kind_{k}")]
+    if url and not webhooks.valid_url(url):
+        return RedirectResponse("/admin/site/connections?error=" + quote("Event webhooks: the address must start with https:// (http:// only for localhost)."), status_code=303)
+    if url != webhooks._settings().get("url", "") and (again := fresh_confirm(request, "/admin/site/connections")):
+        return again  # a new address gets every event: confirm it's really them first, then they save again
+    archive.club.save_site_settings({("webhooks", "url"): url, ("webhooks", "kinds"): kinds})
+    _admin_log(request, site_webhooks=f"{urlsplit(url).hostname or 'no address'}: {', '.join(kinds) or 'none'}")
+    return RedirectResponse("/admin/site/connections?note=" + quote("Saved."), status_code=303)
 
 
-def _video_rules(form, k: str) -> dict:
-    """One room's (or the ad-hoc rooms') rules for guests, from the Video tab's ticks: k is the row's suffix."""
-    return {"guests": bool(form.get(f"guests{k}"))} | {f"guest_{g}": bool(form.get(f"{g}{k}")) for g in meet.GUEST} | {
-        "last_host_leaves": form.get(f"leaves{k}") if form.get(f"leaves{k}") in meet.LEAVES else "stay", "p2p": form.get(f"p2p{k}") == "direct"}
-
-
-@app.post("/admin/site/video")
-async def site_video(request: Request):
-    """Video tab: the named rooms and their rules for guests, and whether members may open rooms of their own."""
-    _mid, form, club = _site_admin(request), await request.form(), archive.club
-    if not club.has("jitsi"):
-        raise HTTPException(404)
+@app.post("/admin/site/proxies")
+async def site_proxies(request: Request):
+    """Connections tab: the proxies whose word on a visitor's address is believed. Whoever is trusted can claim any address."""
+    _mid, form = _site_admin(request), await request.form()
     try:
-        if form.get("back"):
-            values = {("jitsi", "rooms"): None, ("jitsi", "adhoc"): None}
-        elif gone := form.get("delete"):  # one room's Delete: that room alone, the rest as saved
-            rooms = [r for r in meet.rooms(club) if r["slug"] != gone]
-            if len(rooms) == len(meet.rooms(club)):
-                raise ValueError("That room was already gone.")
-            if not rooms:
-                raise ValueError("Keep at least one room: it's where Video meeting in the menu goes.")
-            values = {("jitsi", "rooms"): rooms}
-        else:
-            rooms = []
-            for i in range(min(num(form.get("rows")) or 0, 30)):
-                name = " ".join((form.get(f"name{i}") or "").split())[:60]
-                if not name:  # a new row left empty
-                    continue
-                slug = (form.get(f"slug{i}") or "").strip().lower() or meet.slug(name)
-                if not meet.ROOM.match(slug):
-                    raise ValueError(f"{name}: its address is letters, numbers, - and _ only.")
-                if slug in {r["slug"] for r in rooms}:
-                    raise ValueError(f"Two rooms have the address {slug}: change one.")
-                known = club.role_table()
-                # a role removed since keeps meaning "nobody" (the form can't show it): never everyone after a save
-                gone = [k for r in meet.rooms(club) if r["slug"] == slug for k in r["roles"] if k not in known]
-                rooms.append({"slug": slug, "name": name, "about": " ".join((form.get(f"about{i}") or "").split())[:300], "roles": [k for k in form.getlist(f"roles{i}") if k in known] + gone,
-                              "others": form.get(f"others{i}") if form.get(f"others{i}") in meet.OTHERS else "knock"} | _video_rules(form, i))
-            if not rooms:
-                raise ValueError("Keep at least one room: it's where Video meeting in the menu goes.")
-            values = {("jitsi", "rooms"): rooms, ("jitsi", "adhoc"): {"on": bool(form.get("adhoc"))} | _video_rules(form, "_a")}
-        club.save_site_settings(values)
+        nets = [str(n) for n in proxies.parse(str(form.get("proxies") or "")[:5000].replace(",", " ").split())]
     except ValueError as e:
-        return RedirectResponse("/admin/site/video?error=" + quote(str(e)), status_code=303)
-    short = lambda r: (f"straight in: {', '.join(r['roles'])}, others {r['others']}; " if r.get("roles") else "") + ("guests" if r["guests"] else "members only") + "".join(f" {g}" for g in meet.GUEST if r[f"guest_{g}"]) + f", last host: {r['last_host_leaves']}" + (", peer-to-peer" if r["p2p"] else "")
-    if form.get("delete"):
-        _admin_log(request, site_video=f"deleted {form.get('delete')}")
-        return RedirectResponse("/admin/site/video?note=" + quote("Room deleted."), status_code=303)
-    _admin_log(request, site_video="club.yaml" if form.get("back") else "; ".join(f"{r['slug']} ({short(r)})" for r in rooms)
-               + (f"; own rooms ({short(values[('jitsi', 'adhoc')])})" if not form.get("back") and form.get("adhoc") else ""))
-    return RedirectResponse("/admin/site/video?note=" + quote("Saved. Meetings already going on keep the rules they started with."), status_code=303)
+        return RedirectResponse("/admin/site/connections?error=" + quote(str(e)), status_code=303)
+    if nets != [str(n) for n in archive.club.trusted_proxies]:
+        if again := fresh_confirm(request, "/admin/site/connections"):
+            return again
+        archive.club.save_site_settings({("auth", "trusted_proxies"): nets})
+        _admin_log(request, trusted_proxies=", ".join(nets) or "none")
+    return RedirectResponse("/admin/site/connections?note=" + quote("Saved."), status_code=303)
 
 
-@app.post("/admin/site/jitsi-secret", response_class=HTMLResponse)
-def site_jitsi_secret(request: Request):
-    """Make a new secret for the Jitsi server and show it once (never again: the card then only says it's set)."""
+@app.post("/admin/site/webhook-secret", response_class=HTMLResponse)
+def site_webhook_secret(request: Request):
+    """Make a new signing secret for event webhooks and show it once. Needs a fresh confirmation, like a changed address:
+    whoever holds the secret can sign events the service will believe."""
     _site_admin(request)
-    if meet.secret_source() and meet.secret_source()[0] == "env":
-        return RedirectResponse("/admin/site/features?error=" + quote("The server's env file sets the secret: change it there."), status_code=303)
-    value = meet.new_secret()
-    _admin_log(request, jitsi_secret="made a new one")
-    r = page(request, "jitsi_secret.html", value=value, domain=meet._setting(archive.club, "domain") or "", app_id=meet._setting(archive.club, "app_id") or "club-minutes")
+    if again := fresh_confirm(request, "/admin/site/connections"):
+        return again
+    value = webhooks.new_secret()
+    _admin_log(request, webhook_secret="made a new one")
+    r = page(request, "webhook_secret.html", value=value)
     r.headers["Cache-Control"] = "no-store"  # shown once: never kept by the browser
     return r
+
+
+@app.post("/admin/site/webhook-secret/remove")
+def site_webhook_secret_remove(request: Request):
+    _site_admin(request)
+    webhooks.remove_secret()
+    _admin_log(request, webhook_secret="removed")
+    return RedirectResponse("/admin/site/connections?note=" + quote("Webhook secret removed: no events are sent."), status_code=303)
+
+
+def _secret_maker(club) -> str | None:
+    """Who made the webhook secret, from the admin log (shortcut: gone once the log drops it after 90 days; then not shown)."""
+    p = DATA / "admin-log.jsonl"
+    lines = p.read_text().splitlines() if p.exists() else []
+    e = next((json.loads(x) for x in reversed(lines) if '"webhook_secret": "made a new one"' in x), None)
+    return club.name(e["member"]) if e and e.get("member") in club.members else None
+
+
+@app.post("/admin/site/webhook-test")
+def site_webhook_test(request: Request):
+    _site_admin(request)
+    err = webhooks.send_test()
+    _admin_log(request, webhook_test=err or "sent")
+    return RedirectResponse("/admin/site/connections?" + ("error=" + quote(f"The test event failed: {err}") if err else "note=" + quote("Test event sent.")), status_code=303)
 
 
 @app.post("/admin/site/bylaws")
@@ -3276,10 +3324,10 @@ def _agenda_rows(club) -> list[dict]:
 
 @app.post("/admin/site/agenda")
 async def site_agenda(request: Request):
-    """Agenda tab: the sections in order (tick to use, a number for the place) with their console hints, and the two
-    reminders. Only what differs from club.yaml is kept."""
+    """Agenda tab: the sections in order (tick to use, a number for the place) with their console hints, the reminder
+    and the quorum. Only what differs from club.yaml is kept."""
     _mid, form, club = _site_admin(request), await request.form(), archive.club
-    keys = (("meeting", "sections"), ("club", "invite_after_visits"), ("club", "remind_days_before"), ("meeting", "quorum"))
+    keys = (("meeting", "sections"), ("club", "remind_days_before"), ("meeting", "quorum"))
     try:
         if form.get("back"):
             values = dict.fromkeys(keys)
@@ -3297,10 +3345,10 @@ async def site_agenda(request: Request):
                 raise ValueError("Keep at least one section.")
             sections = [x for *_, x in sorted(rows)]
             numbers = {}
-            for k, lo, hi in (("invite_after_visits", 1, 50), ("remind_days_before", 0, 60)):
+            for k, lo, hi in (("remind_days_before", 0, 60),):
                 v = num(form.get(k))
                 if v is None or not lo <= v <= hi:
-                    raise ValueError(f"{'Invite a guest after' if k == 'invite_after_visits' else 'Remind owners'}: a whole number from {lo} to {hi}.")
+                    raise ValueError(f"Remind owners: a whole number from {lo} to {hi}.")
                 numbers[k] = v
             quorum = {}
             for k, hi in (("percent", 100), ("officers", 50)):
@@ -3312,7 +3360,7 @@ async def site_agenda(request: Request):
             yc, ym = club.yaml.get("club") or {}, club.yaml.get("meeting") or {}
             yaml_sections = _agenda(ym.get("sections")) or _default_agenda()
             values = {("meeting", "sections"): None if sections == yaml_sections else sections,
-                      **{("club", k): None if v == int(yc.get(k) or {"invite_after_visits": 3, "remind_days_before": 3}[k]) else v
+                      **{("club", k): None if v == int(yc.get(k) or 3) else v
                          for k, v in numbers.items()},
                       ("meeting", "quorum"): None if quorum == {k: v for k, v in (ym.get("quorum") or {}).items() if v} else quorum}
         club.save_site_settings(values)
@@ -3323,6 +3371,168 @@ async def site_agenda(request: Request):
     return RedirectResponse("/admin/site/agenda?note=" + quote("Saved."), status_code=303)
 
 
+def _lines(form, key: str) -> list[str]:
+    """A list editor's items (one box each; a box may hold pasted lines), cleaned, the empty ones dropped."""
+    return [" ".join(x.split()) for x in "\n".join(str(v) for v in form.getlist(key)).splitlines() if x.strip()]
+
+
+def _membership_form(form, club) -> dict:
+    """The Membership tab's settings as typed (ValueError says what's wrong): for Save, and for Preview the form."""
+    v = {}
+    for k, label, lo, hi in (("invite_after_visits", "Visits before a guest may apply", 1, 50), ("link_days", "Days the application link works", 1, 365),
+                             ("listed_days", "How long a candidate is listed", 0, 365), ("reapply_months", "Months before applying again", 0, 120),
+                             ("keep_days", "Days an unfinished application is kept", 1, 3650), ("keep_member_n", "How long a new member's application is kept", 1, 1200),
+                             ("keep_turned_n", "How long one turned down is kept", 1, 1200), ("keep_withdrawn_n", "How long a withdrawn one is kept", 1, 1200)):
+        n = num(form.get(k, str(MEMBERSHIP_DEFAULTS[k]) if k.startswith("keep_") and k.endswith("_n") else None))
+        if n is None or not lo <= n <= hi:
+            raise ValueError(f"{label}: a whole number from {lo} to {hi}.")
+        v[k] = n
+    v["keep_member"] = form.get("keep_member") or "member"
+    for w in ("member", "turned", "withdrawn"):
+        v[f"keep_{w}_unit"] = form.get(f"keep_{w}_unit") or MEMBERSHIP_DEFAULTS[f"keep_{w}_unit"]
+    if v["keep_member"] not in KEEP_MEMBER or any(v[f"keep_{w}_unit"] not in KEEP_UNITS for w in ("member", "turned", "withdrawn")):
+        raise ValueError("How long applications are kept: pick from the lists.")
+    v["listed_by"] = form.get("listed_by") or ""
+    if v["listed_by"] not in LISTED_BY:
+        raise ValueError("How long a candidate is listed: days or meetings.")
+    v["vote"] = bool(form.get("vote"))
+    v["vote_passes"] = form.get("vote_passes") or ""
+    if v["vote_passes"] not in VOTE_PASSES:
+        raise ValueError("What passes: pick one from the list.")
+    v["statement"] = "\n".join(x.rstrip() for x in str(form.get("statement") or "").splitlines()).strip()
+    if len(v["statement"]) > 5000:
+        raise ValueError("The statement is too long (5000 characters at most).")
+    v["welcome"] = "\n".join(x.rstrip() for x in str(form.get("welcome") or "").splitlines()).strip()
+    if len(v["welcome"]) > 5000:
+        raise ValueError("The welcome text is too long (5000 characters at most).")
+    v["invite"] = "\n".join(x.rstrip() for x in str(form.get("invite") or "").splitlines()).strip()
+    check_invite(v["invite"])
+    check_words(v["statement"], STATEMENT_WORDS, "The statement")
+    check_words(v["welcome"], WELCOME_WORDS, "The welcome text")
+    if missing := [w for w in FEE_WORDS if "{" + w + "}" in v["statement"] + v["invite"] + v["welcome"] and w not in treasurer.fee_words(dt.date.today().isoformat())]:
+        raise ValueError(f"{{{missing[0]}}} needs its amount: save it on the Treasurer pages (Settings) first.")
+    v["fields"] = {k: form.get("field_" + k) or club.membership["fields"][k] for k in FIELD_DEFAULTS}  # a non-ham club's page has no ham selects
+    if set(v["fields"].values()) - set(FIELD_MODES):
+        raise ValueError("Application fields: pick one from each list.")
+    v["hints"] = {k: " ".join(str(form.get("hint_" + k, club.membership["hints"][k])).split()) for k in HINT_FIELDS}
+    if any(len(x) > 300 for x in v["hints"].values()):
+        raise ValueError("A hint is too long (300 characters at most).")
+    v["accept"] = " ".join(str(form.get("accept") or "").split()) or DEFAULT_ACCEPT
+    if len(v["accept"]) > 300:
+        raise ValueError("The accept box's words are too long (300 characters at most).")
+    qs = []
+    for i in range(min(num(form.get("rows")) or 0, 60)):
+        label = " ".join((form.get(f"label{i}") or "").split())
+        if label and not form.get(f"remove{i}"):  # a question with no words is removed
+            try:
+                place = float(form.get(f"place{i}") or 999)
+            except ValueError:
+                raise ValueError(f"The place for {label} isn't a number.") from None
+            ifs = [dict(zip(("q", "is"), x.partition(":")[::2], strict=True)) for x in form.getlist(f"if{i}") if ":" in x]  # "Show only when": each "id:answer" ticked
+            qs.append((place, i, {"id": form.get(f"qid{i}"), "show_if": ifs,
+                                  "label": label, "type": form.get(f"type{i}"), "options": _lines(form, f"options{i}"),
+                                  "rows": _lines(form, f"qrows{i}"), "cols": _lines(form, f"qcols{i}"),
+                                  "required": bool(form.get(f"required{i}")), "half": bool(form.get(f"half{i}"))}))
+    v["questions"] = clean_questions([q for *_, q in sorted(qs, key=lambda t: t[:2])], question_details(v["fields"], club.license_classes if club.ham else None))
+    v["club_lines"] = clean_lines(_lines(form, "club_lines"), "Lines for the club", 10, 80)
+    v["sponsor_confirms"] = "\n".join(x.rstrip() for x in str(form.get("sponsor_confirms") or "").splitlines()).strip() or DEFAULT_SPONSOR
+    if len(v["sponsor_confirms"]) > 3000:
+        raise ValueError("What the sponsor confirms is too long (3000 characters at most).")
+    check_words(v["sponsor_confirms"], STATEMENT_WORDS, "What the sponsor confirms")
+    v["requirements"] = "\n".join(x.rstrip() for x in str(form.get("requirements") or "").splitlines()).strip()
+    if len(v["requirements"]) > 1000:
+        raise ValueError("Who may apply is too long (1000 characters at most).")
+    check_words(v["requirements"], STATEMENT_WORDS, "Who may apply")
+    v["directory"] = bool(form.get("directory"))
+    v["requirements_pdf"] = bool(form.get("requirements_pdf"))
+    v["pdf_order"], v["pdf_size"] = form.get("pdf_order") or "before", form.get("pdf_size") or "normal"
+    if v["pdf_order"] not in PDF_ORDERS or v["pdf_size"] not in PDF_SIZES:
+        raise ValueError("The PDF: pick the questions' place and the text size from the lists.")
+    v["pdf_headings"] = {k: " ".join(str(form.get("heading_" + k) or "").split()) for k in PDF_HEADINGS}
+    if any(len(x) > 60 for x in v["pdf_headings"].values()):
+        raise ValueError("A heading is too long (60 characters at most).")
+    if missing := [w for w in FEE_WORDS if "{" + w + "}" in v["sponsor_confirms"] + v["requirements"] and w not in treasurer.fee_words(dt.date.today().isoformat())]:
+        raise ValueError(f"{{{missing[0]}}} needs its amount: save it on the Treasurer pages (Settings) first.")
+    return v
+
+
+@app.post("/admin/site/membership")
+async def site_membership(request: Request):
+    """Membership tab: when a guest may apply, how an application is handled and kept, the club's statement and its own
+    questions (a number for the place, like the Agenda's sections). Only what differs from club.yaml's is kept."""
+    _mid, form, club = _site_admin(request), await request.form(), archive.club
+    keys = [("club", "invite_after_visits"), *(("membership", k) for k in MEMBERSHIP_DEFAULTS)]
+    pic = form.get("second")  # the PDF's second picture, if one was chosen
+    data = await pic.read(limits.max_upload() + 1) if hasattr(pic, "read") else b""
+    try:
+        if data:
+            await run_in_threadpool(branding.check, data)  # before anything is saved
+        if form.get("back"):
+            values = dict.fromkeys(keys)
+        else:
+            v = _membership_form(form, club)
+            base, yc = _membership(club.yaml.get("membership"), club.license_classes if club.ham else None), club.yaml.get("club") or {}
+            inv = v.pop("invite_after_visits")
+            values = {("club", "invite_after_visits"): None if inv == int(yc.get("invite_after_visits") or 3) else inv,
+                      **{("membership", k): None if x == base[k] else x for k, x in v.items()}}
+        club.save_site_settings(values)
+        if data:
+            await run_in_threadpool(branding.save, "second", data)
+        elif form.get("second_remove"):
+            branding.reset("second")
+        if data or form.get("second_remove"):
+            _admin_log(request, site_picture="Second picture on the membership application: " + ("uploaded" if data else "removed"))
+    except ValueError as e:
+        return RedirectResponse("/admin/site/membership?error=" + quote(str(e).removeprefix("club.yaml membership: ")), status_code=303)
+    _admin_log(request, site_membership="club.yaml" if form.get("back") else ", ".join(k for (_, k), x in values.items() if x is not None) or "club.yaml")
+    return RedirectResponse("/admin/site/membership?note=" + quote("Saved."), status_code=303)
+
+
+@app.api_route("/admin/site/membership/pdf", methods=["GET", "POST"])
+async def site_membership_pdf(request: Request):
+    """Preview the PDF: a made-up applicant's filled application with the settings as typed on the tab; nothing saved.
+    Opened as an address (a reload, a bookmark): the saved settings."""
+    _site_admin(request)
+    try:
+        v = _membership_form(await request.form(), archive.club) if request.method == "POST" else archive.club.membership
+    except ValueError as e:
+        return page(request, "apply.html", a=None, preview=True, error=str(e).removeprefix("club.yaml membership: "), form={})
+    pdf = await run_in_threadpool(pdfmod.application, archive.club, applications.sample(archive.club, v), authn.rp_id, True)
+    return Response(pdf, media_type="application/pdf", headers={"Cache-Control": "no-store", "Content-Disposition": 'inline; filename="application-preview.pdf"'})
+
+
+@app.post("/admin/site/membership/preview/pdf")
+async def site_membership_preview_pdf(request: Request):
+    """Preview the form's Preview the PDF: the application as typed on the preview, checked as a guest's is, with the
+    tab's settings as typed (carried as s.<name>; none: the saved ones). Nothing saved or sent."""
+    _site_admin(request)
+    form = await request.form()
+    kept = FormData([(k[2:], x) for k, x in form.multi_items() if k.startswith("s.")])
+    try:
+        v = _membership_form(kept, archive.club) if kept else archive.club.membership
+        rec = applications.from_preview(archive.club, form, v)
+    except ValueError as e:
+        return page(request, "apply.html", a=None, preview=True, error=str(e).removeprefix("club.yaml membership: "), form={})
+    pdf = await run_in_threadpool(pdfmod.application, archive.club, rec, authn.rp_id, True)
+    return Response(pdf, media_type="application/pdf", headers={"Cache-Control": "no-store", "Content-Disposition": 'inline; filename="application-preview.pdf"'})
+
+
+@app.api_route("/admin/site/membership/preview", methods=["GET", "POST"], response_class=HTMLResponse)
+async def site_membership_preview(request: Request):
+    """Preview the form: the application form as a guest sees it, with the settings as typed on the tab; nothing saved or sendable.
+    Opened as an address (a reload, a bookmark): the saved settings."""
+    _site_admin(request)
+    sent = await request.form() if request.method == "POST" else FormData()
+    try:
+        v = _membership_form(sent, archive.club) if request.method == "POST" else archive.club.membership
+    except ValueError as e:
+        return page(request, "apply.html", a=None, preview=True, error=str(e).removeprefix("club.yaml membership: "), form={})
+    # filled in with Preview the PDF's made-up applicant; the settings as typed go along to its own Preview the PDF
+    return page(request, "apply.html", a={"guest": ""}, preview=True, form=FormData(applications.sample_form(archive.club, v)), settings=[(k, x) for k, x in sent.multi_items() if isinstance(x, str)], error="", token="", classes=[*archive.club.license_classes, applications.NO_LICENSE],
+                qh="", statement=richtext.render(applications.statement(archive.club, v["statement"])), welcome=richtext.render(applications.statement(archive.club, v["welcome"], guest="Jane Doe")), requirements=richtext.render(applications.statement(archive.club, v["requirements"])), has_bylaws=(DATA / "bylaws.md").exists(),
+                fields=v["fields"], share=applications.shareable(v["fields"]) if v["directory"] else [], hints=_form_hints(v), accept=v["accept"], questions=v["questions"], conds=applications.conditions(v["questions"], question_details(v["fields"], archive.club.license_classes if archive.club.ham else None)), today=dt.date.today())
+
+
 def _roles_stamp() -> str:
     """roles.json as the page saw it, so a save from an out-of-date page can't drop what another admin added."""
     p = DATA / "roles.json"
@@ -3330,8 +3540,8 @@ def _roles_stamp() -> str:
 
 
 def _shown_perms(club) -> dict[str, str]:
-    """The permissions Site → Roles shows: a module's only while it's on (Jitsi's meet_host)."""
-    return {p: label for p, label in PERMISSIONS.items() if p != "meet_host" or club.has("jitsi")}
+    """The permissions Site → Roles shows: a plugin's (name.key) only while it's on."""
+    return {p: label for p, label in PERMISSIONS.items() if "." not in p or club.plugin_on(p.split(".")[0])}
 
 
 def _role_rows(club) -> list[dict]:
@@ -3435,69 +3645,64 @@ async def site_roles(request: Request):
 
 @app.post("/admin/site/privacy")
 async def site_privacy(request: Request):
-    """Privacy tab: names never shown in the minutes or the archive, one a line."""
+    """Privacy tab: names never shown in the minutes or the archive, a list editor."""
     _mid, form, club = _site_admin(request), await request.form(), archive.club
     if form.get("back"):
         values = {("privacy", "never_record"): None}
     else:
-        names = list(dict.fromkeys(" ".join(x.split())[:80] for x in (form.get("names") or "").splitlines() if x.strip()))[:200]
+        names = list(dict.fromkeys(x[:80] for x in _lines(form, "names")))[:200]
         yaml_names = [" ".join(str(x).split()) for x in (club.yaml.get("privacy") or {}).get("never_record") or [] if str(x).strip()]
         values = {("privacy", "never_record"): None if names == yaml_names else names}
-    club.save_site_settings(values)
-    _admin_log(request, site_privacy="club.yaml" if form.get("back") else "names")
+        if "treasurer_log_years" in form:  # the page's field; a request without it leaves the setting be
+            values[("privacy", "treasurer_log_years")] = "forever" if form.get("forever") else num(form["treasurer_log_years"])
+    try:
+        if values.get(("privacy", "treasurer_log_years"), 7) is None:  # blank or not a number (None would mean "back to club.yaml's")
+            raise ValueError("Give the years to keep the Treasurer's log, or tick Keep it forever.")
+        club.save_site_settings(values)
+    except ValueError as e:
+        return RedirectResponse("/admin/site/privacy?error=" + quote(str(e)), status_code=303)
+    _admin_log(request, site_privacy="club.yaml" if form.get("back") else "names",
+               **({"treasurer_log_years": values[("privacy", "treasurer_log_years")]} if ("privacy", "treasurer_log_years") in values else {}))
     return RedirectResponse("/admin/site/privacy?note=" + quote("Saved."), status_code=303)
-
-
-def _meeting_where(since: dt.date) -> tuple[str, str]:
-    """Where the weekly meeting is, and its online link, on its first date from `since` on (from the calendar)."""
-    found = events.next_meeting(events.load(), since)
-    o = events.occurrence(*found) if found else {}
-    return o.get("where", ""), o.get("online", "")
-
 
 
 @app.post("/admin/site/club")
 async def site_club(request: Request):
-    """Club tab: name, callsign, meeting day and time, time zone, short or full names; all saved together, or back to club.yaml's.
+    """Club tab: name, callsign, time zone, short or full names; all saved together, or back to club.yaml's.
     Only what differs from club.yaml is kept, so later changes there still count for the rest."""
     mid, form, club = _site_admin(request), await request.form(), archive.club
-    old_day, old_time = club.meeting_weekday, club.meeting_time
-    today = dt.date.today()
-    try:
-        since = dt.date.fromisoformat(form.get("since") or today.isoformat())
-    except ValueError:
-        since = None
-    if since is None or since < today:
-        return RedirectResponse("/admin/site/club?error=" + quote("Starting: today or a later date."), status_code=303)
-    online = (form.get("online") or "").strip()[:500]
-    if online and not events.ONLINE_RE.fullmatch(online):
-        return RedirectResponse("/admin/site/club?error=" + quote("The online link starts with https:// (copy it from the meeting app's invite)."), status_code=303)
     if form.get("back"):
         values = dict.fromkeys(CLUB_KEYS)
     else:
-        name, call = " ".join((form.get("name") or "").split())[:80], (form.get("callsign") or "").strip().upper()
+        name, call = " ".join((form.get("name") or "").split())[:80], (form.get("callsign", club.info.get("callsign")) or "").strip().upper()  # no field (the box was off): the saved one is kept
         try:
             if not name:
                 raise ValueError("Give the club's name.")
-            if not re.fullmatch(r"[A-Z0-9/]{3,12}", call):
+            if call and not re.fullmatch(r"[A-Z0-9/]{3,12}", call):
                 raise ValueError("The callsign is letters and digits, like N0CALL.")
         except ValueError as e:
             return RedirectResponse("/admin/site/club?error=" + quote(str(e)), status_code=303)
         names = form.get("names") or "short"
         if names not in ("short", "full"):
             return RedirectResponse("/admin/site/club?error=" + quote("Names: short or full."), status_code=303)
-        typed = {"name": name, "callsign": call, "names": names, "meeting_day": (form.get("meeting_day") or "").strip().title(),
-                 "meeting_time": (form.get("meeting_time") or "").strip()[:5], "timezone": (form.get("timezone") or "").strip()}
+        try:
+            classes = clean_lines(_lines(form, "license_classes"), "License classes", 20, 30, 1) if "license_classes" in form else club.license_classes  # no boxes: not a ham club
+        except ValueError as e:
+            return RedirectResponse("/admin/site/club?error=" + quote(str(e)), status_code=303)
+        typed = {"name": name, "callsign": call, "names": names, "timezone": (form.get("timezone") or "").strip(),
+                 **{k: " ".join((form.get(k) or "").split())[:n] for k, n in (("address", 150), ("phone", 40), ("website", 100))}}  # shown on papers such as the application
         yc = club.yaml.get("club") or {}
         base = {k: str(yc.get(k) or "").strip() for k in CLUB_KEYS} | {"timezone": str(yc.get("timezone") or "").strip() or _server_timezone(),
                                                                     "names": str(yc.get("names") or "short")}
         values = {k: None if v.lower() == base[k].lower() else v for k, v in typed.items()}  # only what differs is kept
+        ham, yaml_ham = form.get("ham") == "1", yc.get("ham")
+        values["ham"] = None if ham == (bool(yaml_ham) if yaml_ham is not None else bool(call)) else ham  # the default follows the callsign saved now
+        values["license_classes"] = None if classes == clean_lines(yc.get("license_classes", DEFAULT_CLASSES), "License classes", 20, 30, 1) else classes
     try:
         club.save_site_settings({("club", k): v for k, v in values.items()})
     except ValueError as e:  # the start-up checks' words, for this page
         msg = str(e).replace("club.yaml club: ", "").replace(" (24-hour, in quotes)", "")
-        for k, label in (("meeting_day: ", "Meeting day: "), ("meeting_time: ", "Start time: "), ("timezone: ", "Time zone: ")):
-            msg = msg.replace(k, label)
+        msg = msg.replace("timezone: ", "Time zone: ")
         return RedirectResponse("/admin/site/club?error=" + quote(msg), status_code=303)
     _admin_log(request, site_club="club.yaml" if form.get("back") else ", ".join(k for k, v in values.items() if v is not None) or "club.yaml")
     app_name = " ".join((form.get("app_name") or "").split())[:60]
@@ -3505,17 +3710,6 @@ async def site_club(request: Request):
         branding.set_name(app_name, mid)
         _admin_log(request, site_name=branding.name(club))
     note = "Saved."
-    # only what was changed on the page: each later date keeps its own place and link otherwise (a change planned for later)
-    where = " ".join((form.get("where") or "").split())[:200]
-    where = where if "where" in form and where != form.get("shown_where", "") else None
-    online = online if "where" in form and online != form.get("shown_online", "") else None
-    if (club.meeting_weekday, club.meeting_time) != (old_day, old_time) or (where, online) != (None, None):
-        first = events.move_meeting(club, since, where, online, mid)
-        note = f"Saved. The weekly meeting on the calendar changes from {show_date(first, 'day_year')}; earlier dates stay as they were."
-    late = sum(1 for d in chow.load()["nights"] if d >= today.isoformat()
-               and dt.date.fromisoformat(d).weekday() != club.meeting_weekday) if club.has("chow") else 0
-    if late:
-        note += f" {late} chow night{'s are' if late != 1 else ' is'} still on the old day: move {'them' if late != 1 else 'it'} on the Chow page."
     return RedirectResponse("/admin/site/club?note=" + quote(note), status_code=303)
 
 
@@ -3657,9 +3851,10 @@ SHOW = {"both": (True, True), "page": (True, False), "minutes": (False, True), "
 # ---------------- calendar ----------------
 
 @app.get("/calendar", response_class=HTMLResponse)
-def calendar_page(request: Request, view: str = "agenda", start: str = "", month: str = "", weeks: str = "8", mid: str = Depends(me)):
+def calendar_page(request: Request, view: str = "agenda", start: str = "", month: str = "", weeks: str = "8", error: str = "",
+                  mid: str = Depends(me)):
     """Agenda (from a day, 8 weeks or more) or month grid: club calendars, chow nights and birthdays."""
-    return _calendar(request, view, start, month, mid, weeks)
+    return _calendar(request, view, start, month, mid, weeks, error)
 
 
 @app.get("/calendar/public", response_class=HTMLResponse)
@@ -3670,10 +3865,11 @@ def calendar_public(request: Request, view: str = "agenda", start: str = "", mon
     return _calendar(request, view, start, month, None, weeks)
 
 
+CALENDAR_NOTES = {"chow-busy": "Chow was already set for the new date, so the old date's chow stays where it was. Fix it on the Chow page."}  # codes, never text from the link
 AGENDA_WEEKS = {8: "8 weeks", 13: "3 months", 26: "6 months", 52: "a year"}
 
 
-def _calendar(request: Request, view: str, start: str, month: str, mid: str | None, weeks: str = "8") -> HTMLResponse:
+def _calendar(request: Request, view: str, start: str, month: str, mid: str | None, weeks: str = "8", error: str = "") -> HTMLResponse:
     weeks = num(weeks) if num(weeks) in AGENDA_WEEKS else 8
     today = dt.date.today()
     try:
@@ -3691,19 +3887,19 @@ def _calendar(request: Request, view: str, start: str, month: str, mid: str | No
     else:
         view, lo, hi = "agenda", start_day, start_day + dt.timedelta(days=7 * weeks - 1)
     public = mid is None
-    items, note = calview.entries(archive.club, archive, mid, lo, hi, public=public)
+    items, _ = calview.entries(archive.club, archive, mid, lo, hi, public=public)
     by_day: dict[dt.date, list] = {}
     for e in items:
         for d in e.days(lo, hi):
             by_day.setdefault(d, []).append(e)
     kinds = {k: v for k, v in calview.kinds(archive.club).items() if not public or k in calview.public_kinds(archive.club)}
     repeats = {e["id"]: events.repeat_label(e["start"], e["repeat"]) for e in events.load() if e.get("repeat")}
-    return page(request, "calendar.html", view=view, lo=lo, hi=hi, first=first, today=today, by_day=by_day, note=note, public=public,
-                items=items, repeats=repeats, weekdays=[dt.date(2024, 1, 1 + (ws + i) % 7).strftime("%a") for i in range(7)],
+    return page(request, "calendar.html", view=view, lo=lo, hi=hi, first=first, today=today, by_day=by_day, note=CALENDAR_NOTES.get(request.query_params.get("note", ""), ""), public=public,
+                items=items, chat_cancel=webhooks.active("meeting_cancelled"), chat_move=webhooks.active("meeting_moved"), repeats=repeats, weekdays=[dt.date(2024, 1, 1 + (ws + i) % 7).strftime("%a") for i in range(7)],
                 kinds=kinds, base="/calendar/public" if public else "/calendar",
                 can_edit=not public and can_edit_calendar_now(request), can_moderate=not public and moderates(request),
                 prev_month=(first - dt.timedelta(days=1)).strftime("%Y-%m"), next_month=(first + dt.timedelta(days=32)).strftime("%Y-%m"),
-                timedelta=dt.timedelta, weeks=weeks, agenda_weeks=AGENDA_WEEKS)
+                timedelta=dt.timedelta, weeks=weeks, agenda_weeks=AGENDA_WEEKS, error=error)
 
 
 def _feed_url(request: Request, path: str) -> str:
@@ -3776,7 +3972,7 @@ def _calendar_editor(request: Request) -> None:
 def _event_form(request: Request, f: dict, id: str = "", d: str = "", error: str = "", repeats: bool = False, status: int = 200):
     r = page(request, "calendar_edit.html", f=f, id=id, d=d, cals=events.CALS, error=error, repeats=repeats, scopes=events.SCOPES,
              repeat_choices=_repeat_choices(f.get("date") or dt.date.today().isoformat()), zones=events.ZONES, club_tz=_club_tz(),
-             video_rooms=[(f"{base_url(request)}/meet/{x['slug']}", x["name"], x["slug"]) for x in meet.rooms(archive.club)] if meet.settings(archive.club) else [])
+             plugin_links=[(label, base_url(request) + url if url.startswith("/") else url) for label, url in plugins.calendar_links(archive.club)])
     r.status_code = status
     return r
 
@@ -3811,6 +4007,9 @@ def calendar_edit(request: Request, id: str = "", d: str = "", date: str = "", c
         raise HTTPException(404)
 
 
+MEETING_LEADERS = "Meeting nights are cancelled or moved with Cancel or Move, by a meeting leader; only a leader can change a meeting series."
+
+
 @app.post("/calendar/save")
 async def calendar_save(request: Request, mid: str = Depends(me)):
     _calendar_editor(request)
@@ -3820,8 +4019,15 @@ async def calendar_save(request: Request, mid: str = Depends(me)):
         raise HTTPException(404)
     try:
         v = events.from_form(f, _club_tz())
+        meeting = bool(f.get("meeting")) and cal == "events" and bool(v["repeat"])  # a repeating Club events entry
+        if meeting or eid:
+            v["meeting"] = meeting
+        if meeting and archive.club.has("chow"):
+            v["chow"] = bool(f.get("chow"))
         with events.locked():
             evs = events.load()
+            if not can_lead_now(request) and (f.get("meeting") or (eid and events.get(evs, eid).get("meeting"))):
+                raise ValueError(MEETING_LEADERS)
             if eid:
                 events.change(evs, eid, d or None, cal, v, scope)
                 action = "changed" if not d else {"this": "changed one date of", "following": "changed this and following dates of",
@@ -3843,6 +4049,19 @@ def calendar_delete(request: Request, id: str = Form(...), d: str = Form(""), sc
     _calendar_editor(request)
     if scope not in events.SCOPES:
         raise HTTPException(404)
+    try:
+        series = events.get(events.load(), id)
+    except KeyError:
+        raise HTTPException(404, "That event isn't on the calendar any more.")
+    if series.get("meeting"):
+        if not can_lead_now(request):
+            return RedirectResponse(f"/calendar?error={quote(MEETING_LEADERS)}", status_code=303)
+        if d and scope == "this":  # one night of a meeting series is a Cancel: members, hooks and chow hear of it
+            try:
+                meetings.cancel(archive.club, id, d, "", mid, base_url(request))
+            except ValueError as x:
+                return RedirectResponse(f"/calendar?error={quote(str(x))}", status_code=303)
+            return RedirectResponse(f"/calendar?start={dt.date.fromisoformat(d)}", status_code=303)  # d is a real date: cancel checked it
     with events.locked():
         evs = events.load()
         try:
@@ -3853,6 +4072,31 @@ def calendar_delete(request: Request, id: str = Form(...), d: str = Form(""), sc
     events.log(mid, "deleted" if not d else {"this": "deleted one date of", "following": "deleted this and following dates of",
                                              "all": "deleted every date of"}[scope], e)
     return RedirectResponse("/calendar", status_code=303)
+
+
+@app.post("/calendar/meeting/{what}")
+def calendar_meeting(request: Request, what: str, id: str = Form(...), d: str = Form(...), reason: str = Form(""),
+                     date: str = Form(""), time: str = Form(""), mid: str = Depends(me)):
+    """Cancel a meeting date, move it to another day and time, or put it back (what: cancel, move, restore)."""
+    _calendar_editor(request)
+    if not can_lead_now(request):  # calendar editors edit events; calling off a meeting night is the leaders' call
+        raise HTTPException(403, "Only officers and meeting leaders can cancel or move a meeting.")
+    if what not in ("cancel", "move", "restore"):
+        raise HTTPException(404)
+    club, url, notes = archive.club, base_url(request), []
+    try:
+        if what == "cancel":
+            meetings.cancel(club, id, d, reason, mid, url)
+        elif what == "move":
+            meetings.move(club, id, d, date, time, reason, mid, url, notes)
+        else:
+            meetings.restore(club, id, d, mid, url, notes)
+    except KeyError:
+        raise HTTPException(404, "That event isn't on the calendar any more.")
+    except ValueError as x:
+        return RedirectResponse(f"/calendar?error={quote(str(x))}", status_code=303)
+    note = f"&note={notes[0]}" if notes else ""  # a code from CALENDAR_NOTES
+    return RedirectResponse(f"/calendar?start={dt.date.fromisoformat(d)}{note}", status_code=303)  # d is a real date: checked above
 
 
 @app.get("/calendar/import", response_class=HTMLResponse)
@@ -3930,15 +4174,267 @@ def stats(request: Request, period: str = "", p: str = Query("1", alias="page"),
                 period=period, label=label, years=years())
 
 
+def _application_of(mid: str) -> dict | None:
+    """A member's own application, while it's kept."""
+    return next((a for a in applications.load()["items"] if a["state"] == "member" and a.get("member") == mid and a.get("form")), None)
+
+
+def _sees_applications(request: Request) -> bool:
+    return archive.club.may(request.state.member, "applications") or admin_mode(request)
+
+
+def _sends_applications(request: Request) -> bool:
+    return _sees_applications(request) or archive.club.keeps_roster(request.state.member)
+
+
 @app.get("/guests", response_class=HTMLResponse)
-def guests(request: Request):
-    return page(request, "guests.html", guests=archive.guests())
+def guests(request: Request, note: str = "", error: str = ""):
+    gs, sends = archive.guests(), _sends_applications(request)
+    ready = {g["name"] for g in membership.ready_guests(gs, int(archive.club.info.get("invite_after_visits", 3)))} if sends else set()
+    items = applications.load()["items"] if sends else []
+    return page(request, "guests.html", today=dt.datetime.now(ZoneInfo(archive.club.timezone)).date().isoformat(), guests=gs, note=note, error=error, sends=sends, sees=_sees_applications(request), prints=_prints_applications(request), ready=ready,
+                adds=archive.club.keeps_roster(request.state.member) or admin_mode(request),
+                apps=(apps := {g["name"]: a for g in gs if (a := applications.for_guest(items, g["name"]))}), app_step=applications.state_label,
+                earlier={g["name"]: [(x["id"], applications.state_label(x), dt.datetime.fromtimestamp(x.get("ended") or x.get("updated") or x["sent"], ZoneInfo(archive.club.timezone)).date().isoformat())
+                                     for x in sorted(items, key=lambda x: x["sent"], reverse=True) if x is not apps.get(g["name"]) and x.get("form") and applications._same(x["guest"], g["name"])]
+                         for g in gs},  # a guest's earlier rounds, newest first, while they're kept
+                signable=applications.signable, invited=applications.invited, now=time.time(),
+                likely={a["id"]: applications.likely_sponsors(archive.club, a["sponsor"]["typed"], a["sponsor"].get("not_me", ""))
+                        for a in apps.values() if a["state"] == "submitted" and not a["sponsor"]["id"] and a["sponsor"]["typed"]},
+                actives=sorted(((m.id, m.name) for m in archive.club.members.values() if m.status.lower() == "active"), key=lambda c: c[1].lower()))
+
+
+@app.post("/applications/{aid}/ask")
+async def application_ask(request: Request, aid: str):
+    """Pick the member to ask when the sponsor the applicant typed matched no one (or none was named)."""
+    if not _sends_applications(request):
+        raise HTTPException(403)
+    try:
+        await run_in_threadpool(applications.ask_sponsor, archive.club, aid, str((await request.form()).get("member") or ""), base_url(request))
+    except ValueError as e:
+        return RedirectResponse("/guests?error=" + quote(str(e)), status_code=303)
+    return RedirectResponse("/guests?note=" + quote("They have been asked."), status_code=303)
+
+
+@app.post("/applications/{aid}/paper-sponsor")
+async def application_paper_sponsor(request: Request, aid: str):
+    """A paper application's sponsor, once they have signed the paper form: a candidate at once."""
+    if not _sees_applications(request):
+        raise HTTPException(403)
+    form = await request.form()
+    try:
+        await run_in_threadpool(applications.sponsor_at_meeting, archive.club, aid, str(form.get("member") or ""), False,
+                                str(form.get("signed_on") or ""), request.state.member, handles=True)
+    except ValueError as e:
+        return RedirectResponse("/guests?error=" + quote(str(e)), status_code=303)
+    return RedirectResponse("/guests?note=" + quote("The sponsor is recorded: a candidate."), status_code=303)
+
+
+@app.post("/applications/paper")
+async def application_paper(request: Request):
+    """Paper application received: a regular guest's paper form, recorded so it follows the online path."""
+    if not _sees_applications(request):
+        raise HTTPException(403, "Only those who receive applications can record one.")
+    form = await request.form()
+    guest = str(form.get("guest") or "")
+    try:
+        if guest not in {g["name"] for g in membership.ready_guests(archive.guests(), int(archive.club.info.get("invite_after_visits", 3)))}:
+            raise ValueError("That guest hasn't visited enough yet.")
+        a = await run_in_threadpool(applications.record_paper, archive.club, guest, str(form.get("sponsor") or ""), str(form.get("signed_on") or ""),
+                                     base_url(request), request.state.member, received=str(form.get("received") or ""))
+        await run_in_threadpool(_make_paper, a["id"])
+    except ValueError as e:
+        return RedirectResponse("/guests?error=" + quote(str(e)), status_code=303)
+    return RedirectResponse("/guests?note=" + quote(f"{guest}'s paper application is recorded: "
+                            + ("a candidate." if a["state"] == "candidate" else f"{archive.club.name(a['sponsor']['id'])} has been asked to confirm."
+                               if a["sponsor"]["id"] else "no sponsor yet. When they have one, pick them under Their sponsor.")), status_code=303)
+
+
+@app.post("/applications/{aid}/withdraw")
+def application_withdraw(request: Request, aid: str):
+    if not _sees_applications(request):
+        raise HTTPException(403)
+    a = next((x for x in applications.load()["items"] if x["id"] == aid), None)
+    if not a or a["state"] not in ("sent", "submitted", "declined", "candidate"):
+        return RedirectResponse("/guests?error=" + quote("That application can't be withdrawn."), status_code=303)
+    applications.withdraw(aid, club=archive.club, by=request.state.member)
+    return RedirectResponse("/guests?note=" + quote("Withdrawn."), status_code=303)
+
+
+@app.post("/guests/apply")
+async def guests_apply(request: Request):
+    """Send a guest who has visited enough their application link, to the address typed."""
+    if not _sends_applications(request):
+        raise HTTPException(403, "Only those who keep the roster or receive applications can send one.")
+    form, club = await request.form(), archive.club
+    guest = str(form.get("guest") or "")
+    gs = archive.guests()
+    ready = {g["name"] for g in membership.ready_guests(gs, int(club.info.get("invite_after_visits", 3)))}
+    try:
+        if guest not in ready:
+            raise ValueError("That guest hasn't visited enough yet.")
+        visits = next(len(g["visits"]) for g in gs if g["name"] == guest)
+        await run_in_threadpool(applications.send, club, guest, str(form.get("email") or ""), base_url(request), visits=visits)
+    except ValueError as e:
+        return RedirectResponse("/guests?error=" + quote(str(e)), status_code=303)
+    except Exception:  # noqa: BLE001
+        _log.exception("couldn't email an application link")
+        return RedirectResponse("/guests?error=" + quote("The email couldn't be sent. Try again."), status_code=303)
+    return RedirectResponse("/guests?note=" + quote("Sent. The link works for "
+                            f"{club.membership['link_days']} days and replaces any earlier one."), status_code=303)
+
+
+def _prints_applications(request: Request) -> bool:
+    return _sends_applications(request) or archive.club.can_lead(request.state.member)
+
+
+@app.get("/applications/blank")
+def application_blank(request: Request):
+    """The blank application to print, for a guest who'd rather fill in paper: it holds nobody's details."""
+    if not _prints_applications(request):
+        raise HTTPException(403, "Only those who lead meetings, keep the roster or receive applications can print one.")
+    return Response(pdfmod.application_blank(archive.club, authn.rp_id), media_type="application/pdf",
+                    headers={"Cache-Control": "no-store", "Content-Disposition": 'inline; filename="membership-application.pdf"'})
+
+
+@app.get("/applications/{aid}/pdf")
+def application_pdf(request: Request, aid: str):
+    """The kept application: for those who receive them, and the member it's about."""
+    a = next((x for x in applications.load()["items"] if x["id"] == aid and x.get("form")), None)
+    if not a or not (_sees_applications(request) or a["state"] == "member" and a.get("member") == request.state.member):
+        raise HTTPException(404)
+    return Response(papers.read(archive.club, a["id"], authn.rp_id), media_type="application/pdf",
+                    headers={"Cache-Control": "no-store", "Content-Disposition": f'attachment; filename="membership-application-{a["id"]}.pdf"'})
+
+
+@app.post("/applications/{aid}/sign")
+async def application_sign(request: Request, aid: str):
+    """An officer signs one of the club's own lines on an application (or prints it and signs in pen instead)."""
+    if not _sees_applications(request):
+        raise HTTPException(403)
+    line = num((await request.form()).get("line"))
+    try:
+        a = await run_in_threadpool(applications.sign_line, archive.club, aid, request.state.member, -1 if line is None else line)
+    except ValueError as e:
+        a = next((x for x in applications.load()["items"] if x["id"] == aid), None)
+        back = "/guests" if not a or a["state"] != "member" or a["member"] not in archive.club.members else archive.club.member_url(a["member"])
+        return RedirectResponse(f"{back}?error=" + quote(str(e)), status_code=303)
+    back = archive.club.member_url(a["member"]) if a["state"] == "member" and a["member"] in archive.club.members else "/guests"
+    return RedirectResponse(f"{back}?note=" + quote("Signed."), status_code=303)
+
+
+def _mine_to_sponsor(request: Request, aid: str) -> dict:
+    a = next((x for x in applications.load()["items"] if x["id"] == aid), None)
+    me = request.state.member
+    if not a or not a.get("sponsor") or me not in (a["sponsor"]["id"], a["sponsor"].get("likely"), a["sponsor"].get("not_me"), *a["sponsor"].get("declined", [])):
+        raise HTTPException(404)  # only the sponsor named sees it (or the one member it may be, asked to claim it)
+    return a
+
+
+@app.get("/applications/{aid}/sponsor", response_class=HTMLResponse)
+def sponsor_page(request: Request, aid: str):
+    a = _mine_to_sponsor(request, aid)  # the words on the form as it was signed
+    r = page(request, "sponsor.html", a=a, sigfont=prefs.settings(request.state.member)["signature"], confirms=richtext.render((a.get("doc") or {}).get("confirms") or ""))
+    r.headers["Cache-Control"] = "no-store"
+    return r
+
+
+@app.post("/applications/{aid}/sponsor")
+async def sponsor_answer(request: Request, aid: str, background: BackgroundTasks):
+    back = f"/applications/{_mine_to_sponsor(request, aid)['id']}/sponsor"  # the stored id, not the one in the address
+    yes = (await request.form()).get("answer") == "yes"
+    try:
+        a = applications.sponsor_answer(archive.club, aid, request.state.member, yes)
+    except ValueError:
+        return RedirectResponse(back, status_code=303)
+    background.add_task(applications.notify_sponsor_answered, archive.club, a, base_url(request))
+    return RedirectResponse(back, status_code=303)
+
+
+def _form_hints(m: dict) -> dict:
+    """The hints the form shows: a built-in "leave it empty" one under a callsign or sponsor the club requires would contradict it."""
+    return {**m["hints"], **{k: "" for k in ("callsign", "sponsor") if m["fields"][k] == "required" and m["hints"][k] == DEFAULT_HINTS[k]}}
+
+
+def _apply_page(request: Request, token: str, a: dict | None, form=None, error: str = "", status: int = 200) -> HTMLResponse:
+    r = page(request, "apply.html", a=a, form=form or {}, error=error, token=token, code=applications.code_wanted(a, str((form or {}).get("email") or "")), classes=[*archive.club.license_classes, applications.NO_LICENSE],
+             qh=applications.qhash(archive.club), sigfont=signatures.pick(), statement=richtext.render(applications.statement(archive.club, archive.club.membership["statement"])),  # no names: a public page
+             welcome=richtext.render(applications.statement(archive.club, archive.club.membership["welcome"], guest=(a or {}).get("guest", ""))), requirements=richtext.render(applications.statement(archive.club, archive.club.membership["requirements"])), has_bylaws=(DATA / "bylaws.md").exists(), fields=archive.club.membership["fields"],
+             share=applications.shareable(archive.club.membership["fields"]) if archive.club.membership["directory"] else [], hints=_form_hints(archive.club.membership), accept=archive.club.membership["accept"], questions=archive.club.membership["questions"], conds=applications.conditions(archive.club.membership["questions"], question_details(archive.club.membership["fields"], archive.club.license_classes if archive.club.ham else None)), today=dt.date.today())
+    r.status_code = status
+    r.headers["Cache-Control"] = "no-store"
+    return r
+
+
+@app.get("/apply/{token}", response_class=HTMLResponse)
+def apply_form(request: Request, token: str):
+    a = applications.find(token)
+    if not a:  # a link the app never sent
+        _bad_link(request, "application link")
+    ok = a if applications.usable(a) else None
+    return _apply_page(request, token, ok, {"name": ok["guest"], "email": ok["email"]} if ok else None, status=200 if ok else 404)
+
+
+@app.get("/apply/{token}/bylaws", response_class=HTMLResponse)
+def apply_bylaws(request: Request, token: str):
+    """The bylaws for an applicant, while their link works (members-only otherwise); a bad link is a bad link."""
+    a = applications.find(token)
+    if not a:
+        _bad_link(request, "application link")
+    if not applications.usable(a):
+        return _apply_page(request, token, None, status=404)
+    r = _bylaws_page(request, public=True)
+    r.headers["Cache-Control"] = "no-store"
+    return r
+
+
+@app.get("/apply/{token}/pdf")
+def apply_pdf(request: Request, token: str):
+    """The applicant's own copy, from the thank-you page: for an hour after they sent it (the link is theirs alone)."""
+    a = applications.find(token)
+    if not a:
+        _bad_link(request, "application link")
+    if not a or not a.get("form") or time.time() - (a.get("signed") or {}).get("at", 0) > applications.OWN_COPY_SECONDS:
+        return _apply_page(request, token, None, status=404)
+    return Response(papers.read(archive.club, a["id"], authn.rp_id), media_type="application/pdf",
+                    headers={"Cache-Control": "no-store", "Content-Disposition": 'attachment; filename="membership-application.pdf"'})
+
+
+def _make_paper(aid: str) -> None:
+    """The application's PDF made as it's signed; if that fails, the daily job makes it (the application itself is saved)."""
+    try:
+        papers.read(archive.club, aid, authn.rp_id)
+    except Exception:  # noqa: BLE001
+        _log.exception("couldn't make the PDF of application %s", one_line(aid))
+
+
+@app.post("/apply/{token}", response_class=HTMLResponse)
+async def apply_submit(request: Request, token: str, background: BackgroundTasks):
+    a = applications.find(token)
+    if not applications.usable(a):  # checked before anything is read from the request
+        if not a:
+            _bad_link(request, "application link")
+        return _apply_page(request, token, None, status=404)
+    if not request.headers.get("content-length", "").isdigit() or int(request.headers["content-length"]) > 65536:
+        raise HTTPException(413, "That's too big for an application.")
+    form = await request.form()
+    try:
+        a = await run_in_threadpool(applications.submit, archive.club, token, form)
+    except ValueError as e:
+        ok = applications.find(token)
+        ok = ok if applications.usable(ok) else None
+        return _apply_page(request, token, ok, form, str(e), 400 if ok else 404)
+    await run_in_threadpool(_make_paper, a["id"])
+    background.add_task(applications.notify_submitted, archive.club, a, base_url(request))
+    r = page(request, "apply_done.html", a=a, token=token)
+    r.headers["Cache-Control"] = "no-store"
+    return r
 
 
 @app.get("/api/roster")
 def roster_api(request: Request):
-    """Active members' callsign, name, email, officer tick and former callsigns, for the club's other tools (the Discord bot, in its
-    own container on the same Proxmox host). Only from this server itself or the addresses in
+    """Active members' callsign, name, email, officer tick and former callsigns, for the club's other tools (a chat bot, say, on
+    another machine or container nearby). Only from this server itself or the addresses in
     CLUB_MINUTES_ROSTER_API_ALLOW (comma-separated), never through the web proxy, with the token in CLUB_MINUTES_ROSTER_API_TOKEN
     (both in /etc/club-minutes/env). Off (404) without that token. Calls from an allowed address are logged in api-log.jsonl (kept 90 days)."""
     import hmac
@@ -3956,7 +4452,8 @@ def roster_api(request: Request):
             for m in sorted(archive.club.members.values(), key=lambda m: (m.last, m.first)) if m.status.lower() == "active"] if ok else []
     if want and local:  # only the bot's own calls, right or wrong token: anyone on the internet can reach this path
         p = DATA / "api-log.jsonl"
-        with p.open("a") as f:
+        from .auth import _log_locked
+        with _log_locked(), p.open("a") as f:
             f.write(json.dumps({"at": int(time.time()), "path": "/api/roster", "ip": host, "local": local, "ok": ok,
                                 "agent": request.headers.get("user-agent", "")[:120], "members": len(rows)}) + "\n")
         p.chmod(0o600)
@@ -3983,13 +4480,17 @@ def console_home(request: Request, error: str = "", mid: str = Depends(leader)):
 
 
 @app.post("/console/start")
-def console_start(date: str = Form(...), leader_id: str = Form("", alias="leader"), mid: str = Depends(leader)):
+def console_start(request: Request, date: str = Form(...), leader_id: str = Form("", alias="leader"), mid: str = Depends(leader)):
     try:
         day = dt.date.fromisoformat(date)
     except ValueError:
         return RedirectResponse("/console?error=" + quote("Pick the meeting's date."), status_code=303)
     try:
-        m = console.start(archive, day, leader_id or mid, recorder=mid)
+        with console._starting:  # two clicks: only the one that makes the minutes fires the webhook
+            new = day.isoformat() not in archive.by_slug  # not reopening a draft
+            m = console.start(archive, day, leader_id or mid, recorder=mid, online=not lan(client_ip(request)))
+        if new:
+            webhooks.meeting_started(archive.club, day, base_url(request))
     except ValueError as e:  # another meeting is still open (only one at a time)
         return RedirectResponse("/console?error=" + quote(str(e)), status_code=303)
     return RedirectResponse(f"/console/{m.slug}", status_code=303)
@@ -4016,7 +4517,8 @@ def _held_by_other(slug: str, tab: str | None, mid: str) -> None:
 @app.post("/api/meetings/{slug}/hold")
 async def console_hold(request: Request, slug: str, mid: str = Depends(leader)):
     """The console checks in every 5 s: keeps this tab's hold on the minutes, or says who has them.
-    {"take": true} takes over; {"peek": true} only asks (a read-only console waiting for them to be free)."""
+    {"take": true} takes over; {"peek": true} only asks (a read-only console waiting for them to be free); {"attendance": true}
+    also returns the attendance as it is now (plugins may have marked someone online since the console last saved)."""
     d = await _json(request)
     if not isinstance(d, dict):
         raise HTTPException(400, "That request wasn't readable.")
@@ -4031,7 +4533,69 @@ async def console_hold(request: Request, slug: str, mid: str = Depends(leader)):
     h = console.holder(slug, tab) if d.get("peek") else console.hold(archive, slug, mid, tab, bool(d.get("take")), prev)
     if h:
         return JSONResponse({"holder": archive.club.name(h["member"]), "you": h["member"] == mid, "since": int(h["since"])}, 409)
-    return {"held": not d.get("peek")}
+    return {"held": not d.get("peek")} | ({"attendance": await run_in_threadpool(console.attendance, archive, slug)} if d.get("attendance") and not d.get("peek") else {})
+
+
+@app.post("/api/meetings/{slug}/vote")
+async def console_vote(request: Request, slug: str, mid: str = Depends(leader)):
+    """A candidate's vote from the paper ballot ({id, yes, no}), or {id} alone when officers accept instead; replaces
+    one recorded earlier at this meeting. Answers with what the console shows."""
+    get_meeting(slug)
+    _held_by_other(slug, None, mid)
+    d = await _json(request)
+    if not isinstance(d, dict):
+        raise HTTPException(400, "That request wasn't readable.")
+    try:
+        console.vote(archive, slug, str(d.get("id")), d.get("yes"), d.get("no"))
+    except ValueError as e:
+        return JSONResponse({"error": str(e)}, 422)
+    return console.applicants(archive, slug)
+
+
+@app.post("/api/meetings/{slug}/sponsor")
+async def console_sponsor(request: Request, slug: str, mid: str = Depends(leader)):
+    """The sponsor of a waiting application, recorded at the meeting ({id, member, how: "meeting" or "paper"}): it's a
+    candidate at once. Answers with what the console shows."""
+    get_meeting(slug)
+    _held_by_other(slug, None, mid)
+    d = await _json(request)
+    if not isinstance(d, dict):
+        raise HTTPException(400, "That request wasn't readable.")
+    try:
+        console.sponsor(archive, slug, str(d.get("id")), str(d.get("member")), d.get("at_meeting") is True, str(d.get("signed_on") or ""), mid,
+                        _sees_applications(request))
+    except ValueError as e:
+        return JSONResponse({"error": str(e)}, 422)
+    return console.applicants(archive, slug)
+
+
+@app.post("/api/meetings/{slug}/invite")
+async def console_invite(request: Request, slug: str, mid: str = Depends(leader)):
+    """Review's "Send the application": {guest, email} for a guest at this meeting whose visits, tonight's
+    included, reach invite_after_visits. Any leader may send it (the Guests page's rule is for past guests)."""
+    m = get_meeting(slug)
+    d = await _json(request)
+    if m.status != "draft" or not isinstance(d, dict):
+        raise HTTPException(400, "That request wasn't readable.")
+    club, name = archive.club, str(d.get("guest") or "")
+    here = next((g for g in m.guests if g["name"] == name), None)
+    if not here:
+        return JSONResponse({"error": "That guest isn't in tonight's attendance."}, 422)
+    call, key = here.get("callsign") or "", _norm(name)
+    grp = next((g for g in archive.guests() if (call and g["callsign"] == call) or key in map(_norm, g["names"])), None)
+    if grp and grp.get("member"):
+        return JSONResponse({"error": f"{name} is a member already."}, 422)
+    visits = len({v[0] for v in (grp or {"visits": []})["visits"] if v[0] != m.date}) + 1  # tonight counts once, saved or not
+    if visits < int(club.info.get("invite_after_visits", 3)):
+        return JSONResponse({"error": "That guest hasn't visited enough yet."}, 422)
+    try:
+        await run_in_threadpool(applications.send, club, grp["name"] if grp else name, str(d.get("email") or ""), base_url(request), visits=visits)
+    except ValueError as e:
+        return JSONResponse({"error": str(e)}, 422)
+    except Exception:  # noqa: BLE001
+        _log.exception("couldn't email an application link")
+        return JSONResponse({"error": "The email couldn't be sent. Try again."}, 502)
+    return {"note": f"Sent. The link works for {club.membership['link_days']} days."}
 
 
 @app.post("/api/meetings/{slug}/release")
@@ -4099,9 +4663,10 @@ def console_submit(request: Request, background: BackgroundTasks, slug: str, mid
         if isinstance(e, ValueError):  # already in the archive: never rebuilt or emailed again
             raise HTTPException(409, str(e))
         raise
+    if fresh:
+        webhooks.minutes_published(archive.club, dt.date.fromisoformat(slug), base_url(request))
     background.add_task(keep_pdf, slug)
     background.add_task(email_minutes, slug, f"{base_url(request)}/meetings/{slug}")
-    background.add_task(followups_after_submit, slug)
     return RedirectResponse(f"/meetings/{slug}", status_code=303)
 
 
@@ -4117,3 +4682,7 @@ def console_discard(slug: str, mid: str = Depends(leader)):
     except ValueError as e:
         raise HTTPException(409, str(e))
     return RedirectResponse("/console", status_code=303)
+
+
+# Last, so each plugin's address is checked against every route above (plugins.py)
+plugins.load(app, templates.env, lambda: archive.club, lambda request: getattr(request.state, "member", None), admin_mode, page)

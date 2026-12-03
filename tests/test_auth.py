@@ -1,3 +1,4 @@
+import dataclasses
 from pathlib import Path
 
 import pytest
@@ -50,18 +51,18 @@ def test_link_limits_per_address_and_overall(a, monkeypatch):
             clock[0] += gap
             a.send_link("jane@example.org", ip=ip)
 
-    ask("9.9.9.9", 8)                                     # someone else asks again and again
+    ask("198.51.100.9", 8)                                     # someone else asks again and again
     assert len(a.sent) == auth_mod.EMAILS_PER_HOUR
-    ask("8.8.8.8")                                        # the member's own request still gets through
+    ask("198.51.100.8")                                        # the member's own request still gets through
     assert len(a.sent) == auth_mod.EMAILS_PER_HOUR + 1
-    ask("8.8.8.8", 3, gap=5)                              # quick repeats: nothing sent, nothing counted
+    ask("198.51.100.8", 3, gap=5)                              # quick repeats: nothing sent, nothing counted
     assert len(a.sent) == auth_mod.EMAILS_PER_HOUR + 1
-    assert [e["ip"] for e in a.events() if e["kind"] == "link_limit"] == ["9.9.9.9"] * 3
-    for ip in ("1.1.1.1", "1.0.0.1", "4.4.4.4", "4.2.2.2"):  # many addresses: 15 an hour in all
+    assert [e["ip"] for e in a.events() if e["kind"] == "link_limit"] == ["198.51.100.9"] * 3
+    for ip in ("198.51.100.11", "198.51.100.10", "4.4.4.4", "4.2.2.2"):  # many addresses: 15 an hour in all
         ask(ip, 5)
     assert len(a.sent) == auth_mod.LINKS_PER_HOUR_ALL
     clock[0] += 3600                                      # an hour later, links again
-    ask("8.8.8.8")
+    ask("198.51.100.8")
     assert len(a.sent) == auth_mod.LINKS_PER_HOUR_ALL + 1
 
 
@@ -167,7 +168,25 @@ def test_email_links_ignore_forged_host(monkeypatch):
         assert h in r.headers
 
 
+def test_a_ban_cant_tell_a_members_address_from_an_unknown_one(a, monkeypatch):
+    monkeypatch.setattr(auth_mod, "REPEAT_SECONDS", 0)  # a script waits out the double-click guard
+    for _ in range(auth_mod.BAN_AFTER * 3):  # well past the member's link cap: the extra asks hit link_limit
+        a.send_link("jane@example.org", ip="9.9.9.8")
+        a.send_link("stranger@example.org", ip="198.51.100.9")
+    assert a.db.execute("select count(*) from events where kind='link_limit'").fetchone()[0]  # the cap was reached
+    assert not a.banned("9.9.9.8") and not a.banned("198.51.100.9")
+
+
+def test_one_address_cant_mail_the_whole_roster(a, monkeypatch):
+    monkeypatch.setattr(auth_mod, "REPEAT_SECONDS", 0)
+    for i in range(auth_mod.IP_LINKS_PER_HOUR + 5):  # a fresh member each time: no per-member cap applies
+        a.club.members[f"member-{i}"] = dataclasses.replace(a.club.members["n0aaaa"], id=f"member-{i}", email=f"x{i}@example.org")
+        a.send_link(f"x{i}@example.org", ip="9.9.9.7")
+    assert len(a.sent) == auth_mod.IP_LINKS_PER_HOUR and not a.banned("9.9.9.7")
+
+
 def test_failed_attempts_ban_internet_addresses_only(a):
+    # public resolvers' addresses here: this checks internet-only behaviour, and every address reserved for examples counts as not on the internet
     for _ in range(auth_mod.BAN_AFTER * 2):  # links asked for unknown addresses: logged, never counted (a member's
         a.send_link("stranger@example.org", ip="9.9.9.9")  # address isn't, so a ban would tell them apart)
     assert not a.banned("9.9.9.9")
@@ -194,6 +213,7 @@ def test_failed_attempts_ban_internet_addresses_only(a):
 
 
 def test_banned_address_is_blocked_and_security_page_is_admins_only(tmp_path, monkeypatch):
+    # public resolvers' addresses here: this checks internet-only behaviour, and every address reserved for examples counts as not on the internet
     from fastapi.testclient import TestClient
 
     from club_minutes import web
@@ -238,16 +258,16 @@ def test_security_page_tabs(tmp_path, monkeypatch):
     monkeypatch.setattr(web.archive, "club", club)
     tok = a.new_session("n0admn", "Mozilla/5.0 (Windows NT 10.0) Chrome/130.0", "192.168.1.10", "passkey")
     a.set_admin(tok, 60)
-    a.ban("9.9.9.9", 24, "test", "automatic")
+    a.ban("198.51.100.9", 24, "test", "automatic")
     c = TestClient(web.app)
     c.cookies.set(web.COOKIE, tok)
     assert "Chrome on Windows" in c.get("/admin/security").text
     for t in ("devices", "failed", "bans", "admin", "uploads"):
         assert c.get(f"/admin/security/{t}").status_code == 200
-    assert "9.9.9.9" in c.get("/admin/security/bans").text and "9.9.9.9" not in c.get("/admin/security/uploads").text
+    assert "198.51.100.9" in c.get("/admin/security/bans").text and "198.51.100.9" not in c.get("/admin/security/uploads").text
     assert c.get("/admin/security/nope").status_code == 404
-    r = c.post("/admin/security/unban", data={"ip": "9.9.9.9"}, follow_redirects=False)
-    assert r.headers["location"] == "/admin/security/bans" and not a.banned("9.9.9.9")
+    r = c.post("/admin/security/unban", data={"ip": "198.51.100.9"}, follow_redirects=False)
+    assert r.headers["location"] == "/admin/security/bans" and not a.banned("198.51.100.9")
     # failed attempts: the browser is recorded, Details shows it (escaped) and the attempt's note; a banned address
     # says so and links to the bans; this admin's own address says "You" (it can't be banned from here)
     c.get("/login/link?t=nope", headers={"user-agent": "Mozilla/5.0 (X11; Linux) Firefox/150 <script>x</script>"}, follow_redirects=False)
@@ -397,7 +417,7 @@ def test_ipv6_bans_cover_the_64_and_old_bans_still_hold(a):
     assert not a.banned("2001:4860:9:9::77")
     a.db.execute("insert into bans values ('2001:4860:7:7::1', 0, null, 'from 1.0', 'automatic')")  # 1.0 kept the address
     assert a.banned("2001:4860:7:7::1")
-    assert auth_mod.ban_key("9.9.9.9") == "9.9.9.9"
+    assert auth_mod.ban_key("198.51.100.9") == "198.51.100.9"
 
 
 def test_old_links_dont_count_toward_a_ban_made_up_ones_do(a, tmp_path, monkeypatch):
@@ -417,6 +437,7 @@ def test_old_links_dont_count_toward_a_ban_made_up_ones_do(a, tmp_path, monkeypa
 
 
 def test_hostile_requests_are_logged_and_only_probes_count_toward_a_ban(a, tmp_path, monkeypatch):
+    # public resolvers' addresses here: this checks internet-only behaviour, and every address reserved for examples counts as not on the internet
     from fastapi.testclient import TestClient
 
     from club_minutes import web
@@ -466,3 +487,85 @@ def test_a_member_refused_an_action_is_logged(a, monkeypatch):
         web.app.router.routes.pop()
     (e,) = a.events()
     assert (e["kind"], e["member"], e["detail"]) == ("refused", "n0aaaa", "POST /test-refused")
+
+
+def test_known_browser_links_have_their_own_cap(a, monkeypatch):
+    clock = [1_000_000_000.0]
+    monkeypatch.setattr(auth_mod.time, "time", lambda: clock[0])
+    mine = a.mark_known("n0aaaa", None)
+
+    def ask(ip, email="jane@example.org", browser=None):
+        clock[0] += auth_mod.REPEAT_SECONDS + 1
+        n = len(a.sent)
+        a.send_link(email, ip=ip, browser=browser)
+        return len(a.sent) > n
+
+    for i in range(auth_mod.LINKS_PER_HOUR_ALL):          # strangers use up the all-addresses cap
+        assert ask(f"7.7.{i}.1")
+    assert not ask("7.7.99.1")
+    assert not ask("198.51.100.8", browser="forged")           # a made-up cookie is a stranger
+    assert not ask("198.51.100.8", browser=a.mark_known("n0bbbb", None))  # another member's cookie doesn't help
+    for i in range(auth_mod.KNOWN_PER_HOUR):              # the known browser still gets links, up to its own cap
+        assert ask(f"8.8.{i}.1", browser=mine)
+    assert not ask("8.8.99.1", browser=mine)
+    assert a.is_known("n0aaaa", mine) and not a.is_known("n0bbbb", mine) and mine not in str(a.db.execute("select * from known_browsers").fetchall())
+    clock[0] += 3600
+    for _ in range(auth_mod.EMAILS_PER_HOUR):              # a stranger on the member's own network uses up its 5...
+        ask("6.6.6.6")
+    assert ask("6.6.6.6", browser=mine)                    # ...and the known browser still gets one
+    a.end_all_sessions("n0aaaa")                           # signing out everywhere forgets it
+    assert not a.is_known("n0aaaa", mine)
+
+
+def test_cli_links_count_toward_no_cap(a):
+    for _ in range(20):
+        a.create_link("n0aaaa")
+    a.send_link("jane@example.org", ip="198.51.100.9")
+    assert len(a.sent) == 1
+
+
+def test_known_cookie_survives_sign_out_and_never_signs_in(a, monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from club_minutes import web
+    monkeypatch.setattr(web, "authn", a)
+    t = TestClient(web.app, base_url="https://testserver")
+    t.get("/login/link?t=" + a.create_link("n0aaaa").split("t=")[1], follow_redirects=False)
+    known = t.cookies.get(web.KNOWN_COOKIE)
+    assert known and a.is_known("n0aaaa", known)
+    t.post("/logout")
+    assert t.cookies.get(web.KNOWN_COOKIE) == known and t.get("/login", follow_redirects=False).status_code == 200
+    a.forget_removed(set())
+    assert not a.is_known("n0aaaa", known)
+
+
+def test_roster_skips_duplicate_malformed_and_callsign_ids(caplog):
+    rows = [{"id": "jane", "first": "Jane", "last": "Doe", "callsign": "N0CALL"},
+            {"id": "jane", "first": "Evil", "last": "Twin", "email": "evil@example.org"},  # repeats an id
+            {"id": "Bad Id!", "first": "Bob", "last": "Roe"},  # malformed
+            {"id": "n0call", "first": "John", "last": "Doe"}]  # an earlier member's callsign
+    club = Club(FIX / "test-club.yaml", roster=rows)
+    assert list(club.members) == ["jane"] and club.members["jane"].last == "Doe"
+    assert "Roster row 2 skipped" in caplog.text and "Evil" not in caplog.text
+
+
+def test_changing_the_session_cookie_or_its_lookup_needs_a_whats_new_line():
+    """Members stay signed in because the browser's cookie still finds its row. Rename the cookie, or change how a
+    token finds its session (the table's key, the lookup, the hash), and every member is signed out."""
+    import inspect
+
+    from club_minutes import auth as authmod
+    from club_minutes import web
+    now = {"cookie": web.COOKIE, "key": "token_hash text primary key" in authmod.SCHEMA.split("create table if not exists sessions")[1].split(";")[0],
+           "lookup": "select member, expires from sessions where token_hash=?" in inspect.getsource(authmod.Auth.member_for),
+           "hash": authmod._hash("abc")}
+    assert now == {"cookie": "club_minutes_session", "key": True, "lookup": True,
+                   "hash": "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"}, (
+        "This signs every member out once: add a What's new line under Unreleased in CHANGELOG.md "
+        "('you'll be asked to sign in again once'), then update this test.")
+
+
+def test_adding_a_column_another_process_just_added_is_fine(a):
+    auth_mod._add_column(a.db, "passkeys", "aaguid text")  # already there: "duplicate column name", treated as done
+    with pytest.raises(auth_mod.sqlite3.OperationalError):
+        auth_mod._add_column(a.db, "no_such_table", "x text")

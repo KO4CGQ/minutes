@@ -15,7 +15,7 @@ import logging
 import secrets
 import time
 
-from . import auth, branding, profile
+from . import atomic, auth, branding, profile
 from .club import ROSTER_CACHE, Club, office_list, roster_locked, show_date
 from .membership import LOG_TAB
 from .roster import Sheet
@@ -99,7 +99,7 @@ def change(club: Club, title: str, out_mid: str | None, in_mid: str | None, date
         m = club.members[mid]
         ts = [t for t in titles(m.role) if t != title] + ([title] if took else [])
         officer, board = _flags(club, ts)
-        old = sheet.update_member(m.callsign, m.name, {"title(s)": ", ".join(ts), "is_officer": officer, "is_board": board})
+        old = sheet.update_member(m.id, {"title(s)": ", ".join(ts), "is_officer": officer, "is_board": board})
         sheet.add_row({"callsign": m.callsign or "", "full_name": m.name, "date": date, "event": TOOK if took else LEFT,
                        "note": title}, tab=LOG_TAB, optional=("callsign",))
         changed[mid] = (old.get("title(s)", m.role or ""), ", ".join(ts) or None, officer, board, TOOK if took else LEFT)
@@ -111,10 +111,7 @@ def change(club: Club, title: str, out_mid: str | None, in_mid: str | None, date
             r.update(role=role, officer=officer, board=board)
             r.setdefault("events", []).append({"date": date, "event": event, "note": title})
     if rows:
-        tmp = ROSTER_CACHE.with_suffix(".tmp")
-        tmp.write_text(json.dumps(rows, indent=1))
-        tmp.chmod(0o600)
-        tmp.replace(ROSTER_CACHE)
+        atomic.write(ROSTER_CACHE, json.dumps(rows, indent=1), 0o600)
     for mid, (old_role, role, officer, board, event) in changed.items():  # the running app, cache or not
         m = club.members[mid]
         m.role, m.officer, m.board = role, officer, board
@@ -147,10 +144,7 @@ def record_term(club: Club, title: str, mid: str, start: str, end: str, by: str,
         for r in rows:
             if r["id"] == mid:
                 r["events"] = m.events
-        tmp = ROSTER_CACHE.with_suffix(".tmp")
-        tmp.write_text(json.dumps(rows, indent=1))
-        tmp.chmod(0o600)
-        tmp.replace(ROSTER_CACHE)
+        atomic.write(ROSTER_CACHE, json.dumps(rows, indent=1), 0o600)
     log.info("past term recorded: %s %s %s..%s, by %s", mid, title, start, end, by)
 
 
@@ -166,7 +160,7 @@ def _tell(club: Club, title: str, out_mid: str | None, in_mid: str | None, date:
     try:
         auth.send_email(to, f"{club.label} offices: {what}",
                         f"{what}, as of {day}. {club.name(by)} recorded it in the app; the roster sheet and its "
-                        f"Membership Log are updated.\n\nThe offices: {url}/offices\n\n73,\n{branding.name(club)}",
+                        f"Membership Log are updated.\n\nThe offices: {url}/offices\n\n{club.sign_off}\n{branding.name(club)}",
                         only_to=club.email_only_to())
     except Exception:
         log.exception("couldn't email the officers about %s", title)

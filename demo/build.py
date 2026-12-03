@@ -42,12 +42,14 @@ PEOPLE = [  # callsign, first, last, license class; office (or None)
 ]
 today = dt.date.today()
 club = Club()
-sheet = roster.LocalSheet(roster._local())
-sheet.save({"Member Roster": [roster.PreviewSheet.HEADER], "Membership Log": [roster.PreviewSheet.LOG_HEADER]})
+sheet = roster.Sheet(roster._local())
+sheet.save({"Member Roster": [roster.HEADER], "Membership Log": [roster.LOG_HEADER]})
+readable = iter(c.lower() for c, *_ in PEOPLE)
+membership.new_id = lambda club: next(readable)  # the demo keeps readable ids (n0jane...), which its checks and screenshots name
 for i, (call, first, last, cls, _) in enumerate(PEOPLE):
     joined = today - dt.timedelta(weeks=8 if call == "K0MAXX" else 400 // 7 + i)  # Max is new: he owes the initiation fee
     membership.add_member(club, {"callsign": call, "first": first, "last": last, "email": f"{first.lower()}.{last.lower()}@example.org",
-                                 "phone": f"555-01{i:02d}", "license_class": cls, "joined": joined.isoformat()}, by="demo")
+                                 "phone": f"555-01{i:02d}", "license_class": cls, "joined": joined.isoformat()}, by="demo", admin_ok=True)
 ids = {call: club.canonical(call.lower()) for call, *_ in PEOPLE}
 start = (today - dt.timedelta(days=400)).isoformat()
 for call, *_, office in PEOPLE:

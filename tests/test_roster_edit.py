@@ -217,6 +217,21 @@ def test_another_members_callsign_is_never_an_other_spelling(env):
     assert Club(FIX / "test-club.yaml", roster=rows[1:]).canonical("n0oldx") == "n0bbbb"
 
 
+def test_a_former_callsign_never_makes_an_admin(caplog):
+    """A stale callsign under admins: (a lapsed call, a typo) never resolves through a former callsign someone lists:
+    only a member id or a current callsign counts. Suspensions match the same way."""
+    rows = json.loads(json.dumps(PEOPLE))
+    rows[0]["aliases"] = ["N0GONE"]  # Amy's "former callsign"
+    rows[1]["callsign"] = "N0BOBB"  # Bob's new call; his id stays n0bbbb
+    c = Club(FIX / "test-club.yaml", roster=rows)
+    c.admins = {"n0gone", "n0bobb"}
+    assert c.canonical("n0gone") == "n0aaaa"  # mentions and links still follow the alias
+    assert not c.is_admin("n0aaaa") and c.is_admin("n0bbbb") and c.all_admins == {"n0gone", "n0bbbb"}
+    with caplog.at_level("WARNING"):
+        c._load(rows)
+    assert "names no current member: n0gone" in caplog.text
+
+
 def test_a_members_own_email_change_completes(env):
     """In 1.0 the confirmation link went to /profile/email?t=…, which is the Email settings page, so a member's own
     email change never happened. Now it's /email/confirm, and it signs them out everywhere."""
@@ -325,6 +340,8 @@ def test_no_role_can_change_a_higher_roles_email_status_callsign_or_titles(one_o
     club, _tmp, sent, who, c = env
     monkeypatch.setattr(clubmod, "DATA", tmp_path)
     club.save_roles({k: {**r, "members": [ROLE_CALLS[k].lower()] if k in ROLE_CALLS else r["members"]} for k, r in club.role_table().items()})
+    prefix = "N0"
+    spare = iter("ABCDEFGHJKLMNPQRSTUVWXYZ" * 3)  # a new callsign for each try, as a change that goes through keeps it
     for actor, actor_call in ROLE_CALLS.items():
         who["id"] = actor_call.lower()
         for target, call in ROLE_CALLS.items():
@@ -339,8 +356,9 @@ def test_no_role_can_change_a_higher_roles_email_status_callsign_or_titles(one_o
             c.post(f"/members/{tid}/edit", data={**base, "status": "Inactive"}, follow_redirects=False)
             assert (m.status != "Active") == allowed, (actor, target, "status")
             m.status = "Active"
-            c.post(f"/members/{tid}/callsign", data={"callsign": "N0NEWC", "date": "2026-11-15"}, follow_redirects=False)
-            assert m.callsign == call and tid in club.members and "n0newc" not in club.members, (actor, target, "callsign")
+            new_call = f"{prefix}NEW{next(spare)}"
+            c.post(f"/members/{tid}/callsign", data={"callsign": new_call, "date": "2026-11-15"}, follow_redirects=False)
+            assert (club.members[tid].callsign == new_call) == allowed and club.resolve(tid) == tid, (actor, target, "callsign")
             if actor != "roster_keeper":  # the edit page is closed to them altogether: titles and other spellings too
                 c.post(f"/members/{tid}/edit", data={"tab": "titles", "title_new": "Chief"}, follow_redirects=False)
                 c.post(f"/members/{tid}/edit", data={**base, "aliases": "Zed"}, follow_redirects=False)

@@ -1,17 +1,22 @@
 {% extends "base.html" %}{% from "_icons.html" import icon, emoji %}{% from "_business_item.html" import open_item, item_script with context %}{% block title %}Home · {{ app_name() }}{% endblock %}{% block body %}
 <h1>Hi {{ me.first }}</h1>
 {% if error %}<p class="msg err">{{ error }}</p>{% endif %}
+{% if no_nights %}<p class="msg warn"><b>No meeting nights.</b> No Club meeting has a date ahead. <a href="/calendar/edit">Add one on the calendar</a>: a repeating Club events entry ticked <b>Club meeting</b>.</p>{% endif %}
 {% for r in swaps %}
 <div class="msg ok swapreq"><b>{{ club.name(r.requester) }}</b> asks to swap chow: you'd bring it on <b>{{ fmt(r.mine) }}</b> instead of {{ fmt(r.theirs) }}.
   <form method="post" action="/chow/requests/{{ r.id }}/answer"><input type="hidden" name="approve" value="1"><button class="btn small">Approve</button></form>
   <form method="post" action="/chow/requests/{{ r.id }}/answer"><input type="hidden" name="approve" value="0"><button class="btn small ghost">Decline</button></form></div>
+{% endfor %}
+{% for a in sponsoring %}
+<div class="msg ok swapreq"><b>{{ a.form.name }}</b> {% if a.sponsor.id %}has asked you to sponsor their membership application{% else %}typed “{{ a.sponsor.typed }}” as their sponsor, which may be you{% endif %}.
+  <a class="btn small" href="/applications/{{ a.id }}/sponsor">Answer</a></div>
 {% endfor %}
 <div class="homegrid">
 <section class="card">
   <h2>{% if live %}Meeting in progress{% else %}Next meeting{% endif %}</h2>
   {% if live %}<p class="big"><a href="/meetings/{{ live.slug }}?from=home">{{ emoji('🔴', 'live') }} Follow tonight's minutes live</a></p>
   {% elif next_meeting %}<p class="big">{{ next_meeting|date('weekday') }}{% if next_meeting == today %} · tonight{% endif %}</p>{% endif %}
-  {% if chow_next %}<p>Chow{% if not next_meeting or chow_next[0] != next_meeting.isoformat() %} {{ fmt(chow_next[0]) }}{% endif %}: {% if chow_next[1].status == 'none' %}none{% if chow_next[1].note %} ({{ chow_next[1].note }}){% endif %}{% elif chow_next[1].member %}{{ club.name(chow_next[1].member) }}{% else %}not set{% endif %}</p>{% endif %}
+  {% if chow_next %}<p>Chow: {% if chow_next.status == 'none' %}none{% if chow_next.note %} ({{ chow_next.note }}){% endif %}{% elif chow_next.member %}{{ club.name(chow_next.member) }}{% else %}not set{% endif %}</p>{% endif %}
   {% if teams %}<p><a href="{{ teams.url }}" target="_blank" rel="noopener">Join online ({{ teams.label }})</a></p>{% endif %}
 </section>
 {% if module('chow') %}<section class="card">
@@ -22,7 +27,7 @@
 {% if dues %}<section class="card">
   <h2>Your dues</h2>
   {% if dues.owed > 0 %}<p class="big{{ ' late' if dues.behind }}">You owe {{ money(dues.owed) }}</p>
-  <p class="muted">That's about {{ dues.weeks_behind }} week{{ 's' if dues.weeks_behind != 1 }} of dues{% if dues.missed_chow %}, including {{ dues.missed_chow|length }} missed chow night{{ 's' if dues.missed_chow|length != 1 }}{% endif %}. Pay the Treasurer at a meeting.</p>
+  <p class="muted">That's {% if dues.periods_behind %}about {{ dues.periods_behind }} {{ dues.period }}{{ 's' if dues.periods_behind != 1 }} of dues{% else %}less than a {{ dues.period }}'s dues{% endif %}{% if dues.missed_chow %}, including {{ dues.missed_chow|length }} missed chow night{{ 's' if dues.missed_chow|length != 1 }}{% endif %}. Pay the Treasurer at a meeting.</p>
   {% else %}<p class="big">Paid up</p>{% if dues.paid_through %}<p class="muted">Paid through {{ fmt(dues.paid_through) }} ({{ money(-dues.owed) }} ahead).</p>{% endif %}{% endif %}
   {% if not dues.certificate %}<p{% if dues.certificate_late %} class="late"{% endif %}>{{ cert().name }}: not bought yet{% if dues.certificate_due %}, due by {{ fmt(dues.certificate_due) }}{% endif %}.</p>
   {% if certificate_note %}<p class="muted small">{{ certificate_note }}</p>{% endif %}{% endif %}

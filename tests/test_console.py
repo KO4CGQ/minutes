@@ -1,4 +1,5 @@
 import datetime as dt
+import shutil
 from pathlib import Path
 
 import pytest
@@ -46,7 +47,7 @@ def test_past_guests_exclude_members_and_sort_recent_first(tmp_path):
     m = console.start(a, dt.date(2026, 11, 12), "doe")
     past = console.context(a, m)["past_guests"]
     assert [g["name"] for g in past] == ["Lee Visitor", "Pat Guest"]  # Rick Roe became a member
-    assert past[1] == {"name": "Pat Guest", "callsign": "N0YABC", "visits": 1, "last": "2026-10-01"}
+    assert past[1] == {"name": "Pat Guest", "callsign": "N0YABC", "visits": 1, "last": "2026-10-01", "app": ""}
 
 
 def test_apply_saves_and_drops_never_record_guests(tmp_path):
@@ -80,6 +81,15 @@ def test_discard_only_drafts(tmp_path):
         raise AssertionError("published minutes must not be discarded")
     except ValueError:
         pass
+
+
+def test_discard_a_draft_whose_folder_is_already_gone(tmp_path):
+    """Deleted on the server without a restart: Discard forgets it instead of an Internal Server Error."""
+    a = archive_with_prev(tmp_path)
+    console.start(a, dt.date(2026, 11, 12), "doe")
+    shutil.rmtree(a.root / "2026-11-12")
+    console.discard(a, "2026-11-12")
+    assert "2026-11-12" not in a.by_slug
 
 
 class FakeSMTP:
@@ -193,6 +203,20 @@ def test_recorded_by_shows_only_when_someone_else_led(tmp_path, monkeypatch):
     console.email_minutes(a, "2026-11-12", lambda: ("m.pdf", b"%PDF"), "u")
     msg = FakeSMTP.outbox[0]
     assert msg["Reply-To"] == "sam@example.org" and "led by Jane Doe, recorded by Sam Kim" in msg.get_body(("plain",)).get_content()
+
+
+def test_the_recorder_starts_present_in_person_or_online(tmp_path):
+    # public resolvers' addresses here: this checks internet-only behaviour, and every address reserved for examples counts as not on the internet
+    from club_minutes.web import lan
+    a = archive_with_prev(tmp_path)
+    m = console.start(a, dt.date(2026, 11, 12), "doe", recorder="kim")
+    assert (m.in_person, m.remote) == (["kim"], [])
+    m = console.start(a, dt.date(2026, 11, 12), "doe", recorder="kim", online=True)  # reopened: left as it is
+    assert (m.in_person, m.remote) == (["kim"], [])
+    a = archive_with_prev(tmp_path / "b")
+    assert console.start(a, dt.date(2026, 11, 12), "doe", recorder="kim", online=True).remote == ["kim"]
+    assert [lan(ip) for ip in ("192.168.1.5", "127.0.0.1", "100.101.1.2", "fd7a:115c:a1e0::1", "8.8.8.8", None)] == \
+        [True, True, False, False, False, False]  # the room's LAN, this machine; the tailnet and the internet are away
 
 
 def test_one_meeting_open_at_a_time(tmp_path):
@@ -385,3 +409,11 @@ def test_replies_to_the_minutes_go_to_the_recorder_and_the_leader(tmp_path, monk
     assert msg["Reply-To"] == "sam@example.org" and "Replies go to Sam." in msg.get_body(("plain",)).get_content()
     a.club.members["doe"].share = ["email"]  # the recorder shares too: both, recorder first
     assert console.reply_addresses(a.club.members["doe"], a.club.members["kim"], a.club.members["kim"]) == "jane@example.org, sam@example.org"
+
+
+def test_console_comment_html_is_formatted_and_safe():
+    from club_minutes import business
+    x = business.add({"items": [], "next_id": 1}, "Fix the tower light", "doe")
+    x["comments"] = [{"id": 1, "by": "doe", "at": 1, "text": "- one\n- two <script>x</script>"}]
+    h = business.view(club, x, "2026-11-22")["new_comments"][0]["html"]
+    assert "<li>one</li>" in h and "<script>" not in h

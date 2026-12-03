@@ -18,13 +18,15 @@ import json
 import logging
 import os
 import secrets
+import threading
 import time
 from pathlib import Path
 
-from . import auth, branding, regions
+from . import atomic, auth, branding, meetings, regions
 from .club import DATA, WEEKDAYS, Club, show_date  # noqa: F401  (WEEKDAYS: others import it from here)
 
 log = logging.getLogger("club_minutes.chow")
+lock = threading.Lock()  # one change to chow.json at a time (the web app has several threads)
 STATUSES = ("scheduled", "provided", "missed", "covered", "none")
 
 
@@ -43,10 +45,7 @@ def load() -> dict:
 def save(s: dict) -> None:
     p = _path()
     p.parent.mkdir(parents=True, exist_ok=True)
-    tmp = p.with_suffix(".tmp")
-    tmp.write_text(json.dumps(s, indent=1, sort_keys=True))
-    os.chmod(tmp, 0o600)
-    tmp.replace(p)
+    atomic.write(p, json.dumps(s, indent=1, sort_keys=True), 0o600)
 
 
 def history(limit: int = 500) -> list[dict]:
@@ -59,9 +58,10 @@ def history(limit: int = 500) -> list[dict]:
 def _log(action: str, by: str, **details) -> dict:
     e = {"id": secrets.token_hex(5), "at": int(time.time()), "action": action, "by": by, **details}
     p = DATA / "chow-log.jsonl"
-    with p.open("a") as f:
-        f.write(json.dumps(e) + "\n")
-    os.chmod(p, 0o600)
+    with auth._log_locked():  # the daily trim holds it while it rewrites the file
+        with p.open("a") as f:
+            f.write(json.dumps(e) + "\n")
+        os.chmod(p, 0o600)
     return e
 
 
@@ -97,16 +97,6 @@ def eligible(club: Club, s: dict, mid: str, date: dt.date) -> bool:
     if (date.day - 1) // 7 + 1 in (c.get("not_weeks") or []):
         return False
     return not any(a <= date.isoformat() <= b for a, b in c.get("away") or [])
-
-
-def meeting_nights(club: Club, start: dt.date, until: dt.date) -> list[dt.date]:
-    wd = club.meeting_weekday
-    d = start + dt.timedelta(days=(wd - start.weekday()) % 7)
-    out = []
-    while d <= until:
-        out.append(d)
-        d += dt.timedelta(days=7)
-    return out
 
 
 def next_up(club: Club, s: dict) -> str | None:
@@ -152,7 +142,7 @@ def generate(club: Club, s: dict, until: dt.date, by: str, today: dt.date | None
     waiting: list[str] = []  # skipped by a constraint, first in line for the next night they can do
     skipped: list[str] = []  # turns passed over on purpose ("skip their next turn")
     filled = []
-    for d in meeting_nights(club, start, until):
+    for d in meetings.nights(club, start, until, chow=True):
         x = s["nights"].get(d.isoformat())
         if x and (x.get("member") or x.get("status") == "none"):
             continue
@@ -338,8 +328,8 @@ def import_xlsx(club: Club, path: Path, order: list[str], by: str, year: int) ->
         if date is None:
             continue
         day = date.date() if isinstance(date, dt.datetime) else date
-        wd = club.meeting_weekday
-        if day.weekday() != wd:  # a typo'd date: use the nearest meeting night
+        wd = (meetings.first(club) or (None,))[0]
+        if wd is not None and day.weekday() != wd:  # a typo'd date: use the nearest meeting night
             fixed = day + dt.timedelta(days=(wd - day.weekday() + 3) % 7 - 3)
             problems.append(f"Row {row[0].row}: {show_date(day, 'day')} isn't a meeting night; used {show_date(fixed, 'day')}")
             day = fixed
@@ -445,7 +435,7 @@ def email_list(club: Club, s: dict, pdf: tuple[str, bytes], to: list[str], by: s
     sent, so the Chow page can tell when it has changed."""
     callsign = club.label
     rest = (f"Can't make your night? Ask someone to swap on the chow page: {url}/chow\n\nTo change or stop getting the "
-            f"chow list: {url}/profile/email\n\n73,\n{branding.name(club)}")
+            f"chow list: {url}/profile/email\n\n{club.sign_off}\n{branding.name(club)}")
     sent = auth.send_email(to, f"{callsign} chow list", f"The chow list as of {show_date(dt.date.today(), 'document')} is attached: "
                            f"who brings chow on each meeting night still to come.\n\n{rest}",
                            attachments=[(pdf[0], pdf[1], "application/pdf")], only_to=club.email_only_to()) if to else 0
@@ -471,7 +461,71 @@ def _tell(club: Club, members: list[str | None], subject: str, text: str, url: s
     if not to:
         return
     try:
-        auth.send_email(to, subject, f"{text}\n\nThe chow schedule: {url}/chow\n\n73,\n{branding.name(club)}",
+        auth.send_email(to, subject, f"{text}\n\nThe chow schedule: {url}/chow\n\n{club.sign_off}\n{branding.name(club)}",
                         only_to=club.email_only_to())
     except Exception:
         log.exception("couldn't send %r (chow change %s)", subject, e["id"])
+
+
+# ---------------- when the calendar cancels or moves a meeting (meetings.py) ----------------
+
+def _on_cancelled(club: Club, date: dt.date, reason: str, by: str, url: str, chow: bool, was: dt.datetime | None = None, **_) -> None:
+    """The night has no chow; whoever had it is told and is first in line for the next night (Fill, then, gives it)."""
+    d = date.isoformat()
+    with lock:
+        s = load()
+        w = was.date().isoformat() if was else d
+        if (s["nights"].get(d) or {}).get("status") != "scheduled" and (s["nights"].get(w) or {}).get("status") == "scheduled":
+            s["nights"][d] = s["nights"].pop(w)  # the night went with the move (_carry): bring it back, then cancel as usual
+        x = s["nights"].get(d) or {}
+        if not (club.has("chow") and chow and x.get("status") == "scheduled"):
+            return
+        old = x.get("member")
+        set_none(s, d, "No meeting" + (f" ({reason})" if reason else ""), by)
+        nxt = next_up(club, s)
+        if old in s["order"] and old != nxt:  # back in line just before whoever is next, so nobody else's turn comes twice
+            order = [m for m in s["order"] if m != old]
+            order.insert(order.index(nxt) if nxt in order else len(order), old)
+            set_order(s, order, by)
+            s["next"] = old
+        save(s)
+    if old:
+        e = {"id": d}
+        _tell(club, [old], f"No meeting on {_day(d)}: your chow night is off",
+              f"There's no club meeting on {_day(d)}, so no chow that night. You're first in line for the next one.", url, e,
+              secretary=False)
+
+
+def _carry(club: Club, src: dt.date, dst: dt.date, by: str, url: str, notes: list, what: str) -> None:
+    """Move the scheduled chow night of date src to dst with its member, who is told. Not onto a night that has someone
+    already: both stay as they were and `notes` says to fix it on the Chow page."""
+    a, b = src.isoformat(), dst.isoformat()
+    with lock:
+        s = load()
+        x = s["nights"].get(a) or {}
+        if not (club.has("chow") and x.get("status") == "scheduled" and a != b):
+            return
+        if (s["nights"].get(b) or {}).get("member"):
+            notes.append("chow-busy")  # web.CALENDAR_NOTES has the words
+            return
+        del s["nights"][a]
+        s["nights"][b] = x
+        e = _log("assign", by, date=b, old=None, new=x.get("member"))
+        save(s)
+    _tell(club, [x.get("member")], f"Meeting {what}: your chow night is now {_day(b)}",
+          f"The club meeting on {_day(a)} {what}, and so has your chow night: it's now {_day(b)}.", url, e, secretary=False)
+
+
+def _on_moved(club: Club, date: dt.date, to: dt.datetime, by: str, url: str, chow: bool, notes: list, **_) -> None:
+    if chow:
+        _carry(club, date, to.date(), by, url, notes, "has moved")
+
+
+def _on_restored(club: Club, date: dt.date, was: dt.datetime | None, by: str, url: str, chow: bool, notes: list, **_) -> None:
+    if chow and was:
+        _carry(club, was.date(), date, by, url, notes, "has moved back")
+
+
+meetings.on("meeting_cancelled", _on_cancelled)
+meetings.on("meeting_moved", _on_moved)
+meetings.on("meeting_restored", _on_restored)

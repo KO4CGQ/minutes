@@ -9,16 +9,20 @@
   const HINTS = {
     "Old Business": "Every business item still open, carried from meeting to meeting until it's marked done. Update the text, give it an owner or a due date, or mark it done; done items show as done in tonight's minutes, then drop off.",
     "New Business": "Each item you add here is tracked: next week it's in Old Business, and it stays there until it's marked done.",
-    "Upcoming Events": "Carried forward from last meeting; past dates drop off by themselves. Give each event a date (and a time, if it has one) so it goes on the calendar picked beside it. Add an end for a time range or an event over several days.",
+    "Upcoming Events": "Past dates drop off by themselves; a dated event goes on the calendar beside it (add an end for a range).",
     "Upcoming Chow": "This section comes from the chow schedule and is updated when you submit. To change who brings chow, use the Chow page.",
   };
   Object.assign(HINTS, D.hints);  // the club's own sections' hints
   const shint = (...t) => (t[0] ? h("p", { class: "hint shint" }, ...t) : null);  // a section's hint, in its box under the heading
-  if (D.events_public) HINTS["Upcoming Events"] += " Dated events also go on the public calendar, which anyone can see, signed in or not: keep anything members-only out of them.";
+  if (D.events_public) HINTS["Upcoming Events"] += " Dated events also go on the public calendar, so keep anything members-only out.";
   const RECENT_GUESTS = 8; // quick-pick buttons; older guests are in the name field's autocomplete
   // A guest on their Nth visit or later gets a reminder to invite them to apply for membership.
-  const visitNo = (g) => { const p = D.guest_history[key(g.callsign)] || D.guest_history[key(g.name)]; return p && !p.member ? p.visits + 1 : 1; };
-  const inviteDue = (g) => visitNo(g) >= D.invite_after;
+  const seen = (g) => D.guest_history[key(g.callsign)] || D.guest_history[key(g.name)];
+  const visitNo = (g) => { const p = seen(g); return p && !p.member ? p.visits + 1 : 1; };
+  // Their application's step (from the server) when it's out or in: no invitation then, the step instead.
+  const appStep = (g) => { const p = seen(g); return p && !p.member ? p.app : ""; };
+  const inviteDue = (g) => visitNo(g) >= D.invite_after && !appStep(g);
+  const stepTag = (g) => (visitNo(g) >= D.invite_after && appStep(g) ? h("span", { class: "hint" }, ` ${appStep(g)}`) : null);
   const INVITE = "Invite them to apply for membership";
   const ordinal = (n) => n + (["th", "st", "nd", "rd"][(n % 100 - 20) % 10] || ["th", "st", "nd", "rd"][n % 100] || "th");
   const panel = document.getElementById("panel");
@@ -148,14 +152,22 @@
   let closedHow = null;
   async function checkIn() {
     if (closedHow) return;
-    const r = await post("hold", readOnly ? { peek: true } : PREV ? { prev: PREV } : {}).catch(() => null);
+    const r = await post("hold", readOnly ? { peek: true } : { attendance: true, ...(PREV ? { prev: PREV } : {}) }).catch(() => null);
     if (!r) return;
     PREV = null;  // only the first check-in carries on from before a reload
     if (r.status === 409) { const j = await r.json(); if (j.closed) closed(j.closed, j.by); else if (j.holder) lock(j, held && !readOnly); return; }
-    if (!readOnly && r.ok) held = true;
+    if (!readOnly && r.ok) { held = true; takeAttendance((await r.json().catch(() => ({}))).attendance); }
     if (readOnly && r.ok) {  // they've closed it: carry on (a reload brings their last changes)
       holdbar.replaceChildren("They've closed the console. ", h("button", { class: "btn small", onclick: () => location.reload() }, "Continue the minutes"));
     }
+  }
+  // A plugin may have marked someone online (video joins) since this page last saved: take what the server has, unless
+  // this page has unsaved changes or the leader is typing a name (the next check-in tries again).
+  function takeAttendance(a) {
+    if (!a || saved.classList.contains("dirty") || panel.contains(document.activeElement) && document.activeElement.matches("input, textarea")) return;
+    const was = JSON.stringify([M.in_person, M.remote, D.video_guests]);
+    M.in_person = a.in_person; M.remote = a.remote; D.video_guests = a.video_guests;
+    if (JSON.stringify([M.in_person, M.remote, D.video_guests]) !== was && S.step === 0) render();
   }
   checkIn();
   setInterval(checkIn, 5000);
@@ -252,7 +264,7 @@
     const gname = h("input", { type: "text", placeholder: "Guest name", list: "pastguests", autocomplete: "off", oninput: () => {
       const g = D.guest_history[key(gname.value)];
       guestInfo.textContent = !g ? "" : g.member ? `${g.name} is a member now. Mark them above instead.`
-        : `${g.name}${g.callsign ? " " + g.callsign : ""}: ${ordinal(g.visits + 1)} visit (last ${g.last})` + (g.visits + 1 >= D.invite_after ? `. ${INVITE}.` : "");
+        : `${g.name}${g.callsign ? " " + g.callsign : ""}: ${ordinal(g.visits + 1)} visit (last ${g.last})` + (g.app ? `. Application: ${g.app.toLowerCase()}.` : g.visits + 1 >= D.invite_after ? `. ${INVITE}.` : "");
       if (g && g.callsign && !gcall.value) gcall.value = g.callsign;
     } });
     const gcall = h("input", { type: "text", placeholder: "Callsign", size: 9 });
@@ -278,14 +290,17 @@
       recent.length ? [h("p", { class: "hint" }, "Recent guests: tap to cycle absent → in person → online. Type below for anyone else."),
         h("div", { class: "grid" }, recent.map((g) => h("button", { class: "mbtn " + gwhere(g), onclick: () => toggleGuest(g) },
           g.name, h("small", {}, [g.callsign, `${g.visits} visit${g.visits > 1 ? "s" : ""}`, { inperson: "in person", online: "online" }[gwhere(g)]].filter(Boolean).join(" · ")),
-          g.visits + 1 >= D.invite_after ? h("span", { class: "invite" }, "invite to join") : null)))] : null,
+          g.app ? null : g.visits + 1 >= D.invite_after ? h("span", { class: "invite" }, "invite to join") : null)))] : null,
       datalist,
-      M.guests.map((g, i) => h("div", { class: "row" }, h("span", { style: "flex:1" }, `${g.name} ${g.callsign || ""} ${g.notes ? "(" + g.notes + ")" : ""}`,
-          inviteDue(g) ? h("span", { class: "invite" }, "invite to join") : null),
+      (() => { const seen = D.video_guests.filter((n) => !M.guests.some((x) => key(x.name) === key(n)));  // in the video, no name of ours
+        return seen.length ? h("div", { class: "row videoguests" }, h("span", {}, "Guests in the video: "), seen.map((n) => h("span", {}, n, " ",
+          h("button", { class: "btn small", onclick: () => { M.guests.push({ name: n, callsign: "", notes: "", online: true }); render(); save(); } }, "+ Add as guest")))) : null; })(),
+      M.guests.map((g, i) => h("div", { class: "row" }, h("span", { style: "flex:1" }, `${g.name} ${D.ham ? g.callsign || "" : ""} ${g.notes ? "(" + g.notes + ")" : ""}`,
+          inviteDue(g) ? h("span", { class: "invite" }, "invite to join") : stepTag(g)),
         h("button", { class: "btn small ghost", title: "Switch between in person and online",
           onclick: () => { if (g.online) delete g.online; else g.online = true; render(); save(); } }, g.online ? "Online" : "In person"),
         h("button", { class: "btn small ghost", onclick: () => { M.guests.splice(i, 1); render(); save(); } }, "Remove"))),
-      h("div", { class: "row" }, gname, gcall, gnote, h("button", { class: "btn small", onclick: add }, "Add guest")),
+      h("div", { class: "row" }, gname, D.ham ? gcall : null, gnote, h("button", { class: "btn small", onclick: add }, "Add guest")),
       guestInfo,
       h("p", { class: "counter" }, "Visitors whose names aren't recorded (e.g. family): ",
         h("button", { class: "btn small ghost", onclick: () => { M.visitors = Math.max(0, M.visitors - 1); render(); save(); } }, "−"),
@@ -294,6 +309,7 @@
   }
 
   // ---------- community reports ----------
+  let otherOpen = false;  // Other reports' card: collapsed until opened or it has something in it
   function call(k) { if (S.current && !S.done.includes(S.current)) S.skipped.push(S.current); S.skipped = S.skipped.filter((x) => x !== k); S.current = k; render(); save(); }
   function finish(nothing) {
     const k = S.current; if (!k) return;
@@ -308,17 +324,12 @@
     if (!r.ok) { alert(j.error || j.detail || "Couldn't save"); return; }
     D.business = j; render(); save();
   }
-  // What to ask a member about: the AI's short prompts when there are any, with what they actually said one click away.
+  // What to ask a member about: what they said in their last few reports.
   function followUp(k, past) {
-    if (k.startsWith("g:")) return h("p", { class: "hint" }, "Guest: ask what brought them in, and their license and callsign.");
+    if (k.startsWith("g:")) return h("p", { class: "hint" }, D.ham ? "Guest: ask what brought them in, and their license and callsign." : "Guest: ask what brought them in.");
     if (!past.length) return h("p", { class: "hint" }, "No earlier reports on record.");
     const said = past.map(([d, t]) => h("div", { class: "past" }, h("b", {}, d + ": "), t));
-    const asks = (D.ask_about || {})[k];
-    if (!asks) return h("div", {}, h("div", { class: "hint" }, "Follow up on what they said before:"), said);
-    return h("div", { class: "askabout" },
-      h("div", { class: "hint" }, asks.length ? "Ask about " : "Nothing from earlier reports needs a follow-up ", h("span", { class: "badge ai" }, "AI")),
-      asks.length ? h("ul", {}, asks.map((a) => h("li", {}, a))) : null,
-      h("details", {}, h("summary", { class: "hint" }, "What they said before"), said));
+    return h("div", {}, h("div", { class: "hint" }, "Follow up on what they said before:"), said);
   }
   function reports() {
     const rem = remaining();
@@ -338,8 +349,10 @@
     if (S.current) {
       const k = S.current;
       const past = k.startsWith("g:") ? [] : (D.history[k] || []);
-      const ta = h("textarea", { rows: 4, "data-format": true, "data-pic": "report", placeholder: "What are they working on? (their name is added automatically)", oninput: (e) => { S.reports[k] = e.target.value; grow(e.target); save(); } });
+      const ta = h("textarea", { rows: 4, "data-format": true, "data-pic": "report", placeholder: "What are they working on? (their name is added automatically)", oninput: (e) => { S.reports[k] = e.target.value; none.hidden = !!e.target.value.trim(); grow(e.target); save(); } });
       ta.value = S.reports[k] || "";
+      // "Nothing new" means nothing to report: only while the box is empty
+      const none = h("button", { class: "btn ghost", hidden: !!ta.value.trim(), onclick: () => finish(true) }, "Nothing new");
       floor = h("div", { class: "floor" },
         h("h3", {}, `${fullName(k)} has the floor`),
         k.startsWith("g:") && inviteDue(M.guests.find((g) => "g:" + g.name === k) || { name: k.slice(2) })
@@ -350,7 +363,7 @@
         picRow(k),
         h("div", { class: "row" },
           h("button", { class: "btn", onclick: () => finish(false) }, "Done"),
-          h("button", { class: "btn ghost", onclick: () => finish(true) }, "Nothing new"),
+          none,
           h("button", { class: "btn ghost", onclick: () => { S.skipped.push(k); S.current = null; render(); save(); } }, "Come back later")));
       setTimeout(() => ta.focus(), 0);
     } else {
@@ -378,21 +391,24 @@
       h("p", { class: "notelead" }, "Members sent these for tonight. Read each one out, then add it to the minutes. " +
         "If they came after all, let them give their report and skip the note (or use it in their report)."),
       D.business.notes.map(noteCard)) : null;
-    const others = h("div", {}, h("h3", { style: "margin-top:1.2rem" }, "Other reports"),
-      h("p", { class: "hint" }, "For news passed along by someone who isn't present, e.g. “Jeremy sent a message recommending…”."),
-      itemRows(S.others, (arr) => { S.others = arr; syncReports(); }, S.otherPics));
+    const others = h("details", { class: "card bizcard othercard", open: otherOpen || S.others.some((t) => t.trim()), ontoggle: (e) => { otherOpen = e.target.open; } },
+      h("summary", {}, h("h3", {}, "Other reports")),
+      h("p", { class: "hint" }, "For news passed along by someone who isn't present, e.g. “Jane Doe sent a message recommending…”."),
+      itemRows(S.others, (arr) => { S.others = arr; syncReports(); }, S.otherPics, true));
     return h("div", {}, h("h2", {}, "Community Reports"), notes, h("div", { class: "cols2" }, queue, h("div", {}, floor, others)));
   }
 
   // ---------- plain list sections ----------
-  function itemRows(arr, setArr, pics) {  // pics: a list kept in step with arr (Other reports' pictures), shown as a count
+  function itemRows(arr, setArr, pics, counted) {  // counted: show "n / 5,000 characters" (as format.js does for data-count boxes); pics: a list kept in step with arr (Other reports' pictures), shown as a count
     const wrap = h("div", {});
     const draw = () => wrap.replaceChildren(
       ...(arr.length ? arr : arr.concat("")).map((t, i) => {  // an empty section: one box ready to type in (a blank is never saved)
-        const ta = h("textarea", { rows: 1, "data-format": true, oninput: (e) => { arr[i] = e.target.value; setArr(arr); grow(e.target); save(); } });
-        ta.value = t;
+        const cnt = counted ? h("small", { class: "fmtcount" }) : null;
+        const show = () => { if (cnt) cnt.textContent = `${ta.value.length.toLocaleString()} / ${ta.maxLength.toLocaleString()} characters`; };
+        const ta = h("textarea", { rows: 1, "data-format": true, ...(counted && { maxlength: 5000 }), oninput: (e) => { arr[i] = e.target.value; setArr(arr); grow(e.target); show(); save(); } });
+        ta.value = t; show();
         const n = pics?.[i]?.length;
-        return h("div", { class: "row" }, ta, n ? h("span", { class: "hint" }, `${n} picture${n === 1 ? "" : "s"}`) : null,
+        return h("div", { class: "row" }, cnt ? h("div", { style: "flex:1 1 12rem" }, ta, cnt) : ta, n ? h("span", { class: "hint" }, `${n} picture${n === 1 ? "" : "s"}`) : null,
           h("button", { class: "btn small ghost", title: "Remove", onclick: () => { arr.splice(i, 1); pics?.splice(i, 1); setArr(arr); draw(); save(); } }, emo("✖️", "x")));
       }),
       h("button", { class: "btn small ghost", onclick: () => { arr.push(""); setArr(arr); draw(); wrap.querySelectorAll("textarea")[arr.length - 1].focus(); } }, "+ Add item"));
@@ -404,6 +420,7 @@
     if (sec === "Upcoming Chow") return chowSection();
     if (sec === "Old Business" || sec === "New Business") return businessSection(sec);
     if (sec === "Upcoming Events") return eventsSection();
+    if (sec === "Membership Applications") return applicationsSection();
     const arr = (M.sections[sec] || []).map((i) => i.text);
     const set = (a) => { M.sections[sec] = a.map((t) => ({ text: t, member: null })); };
     const rows = itemRows(arr, set);
@@ -414,6 +431,52 @@
       h("ul", {}, paid.map((t) => h("li", {}, t))),
       h("button", { class: "btn small ghost", onclick: () => { set(arr.concat(paid)); render(); save(); } }, "Add to tonight's bills")) : null;
     return h("div", {}, h("h2", {}, sec), shint(hint), treasurer, rows);
+  }
+
+  // ---------- membership applications: the candidates, and the vote from the paper ballot (applications.py) ----------
+  function applicationsSection() {
+    const sec = "Membership Applications", box = h("div", {}), today = D.today;  // the club's today (server), not this computer's
+    const send = async (id, data, what = "vote") => {
+      const r = await fetch(`/api/meetings/${M.slug}/${what}`, { method: "POST", headers: { "Content-Type": "application/json", Accept: "application/json" },
+        body: JSON.stringify({ id, ...data }) });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) { alert(j.error || j.detail || "Couldn't save"); return; }
+      D.applicants = j; draw(); save();
+    };
+    const draw = () => {
+      const A = D.applicants, here = M.in_person.length + M.remote.length;
+      M.sections[sec] = A.lines.map((t) => ({ text: t, member: null }));
+      const waiting = A.waiting.map((w, i) => {  // applied, no sponsor answer yet: record who sponsors them, here
+        const who = h("select", { id: `sp${i}` }, h("option", { value: "" }, "Pick the sponsor"),
+          D.members.filter((m) => !w.declined.includes(m.id)).map((m) => h("option", { value: m.id, selected: m.id === w.asked_id }, m.name)));
+        const atMeeting = h("input", { type: "checkbox", id: `atm${i}` }), signedOn = h("input", { type: "date", id: `son${i}`, max: today });
+        const how = h("fieldset", { class: "howbox" }, h("legend", {}, "How they confirmed"),
+          h("label", { class: "check", for: `atm${i}` }, atMeeting, " They confirmed it here, at the meeting"),
+          h("div", { class: "row" }, h("label", { for: `son${i}` }, "They signed the paper form on"), signedOn));
+        return h("div", { class: "card" }, h("h3", {}, w.name),
+          h("p", { class: "hint" }, w.received), h("p", { class: "hint" }, w.asked ? `Waiting for ${w.asked} to confirm as sponsor.` : "No sponsor yet."),
+          h("div", { class: "row sponsorrow" }, h("label", { for: `sp${i}` }, w.asked_id ? "Change sponsor" : "Sponsor"), who), how,
+          h("div", { class: "row" }, h("button", { class: "btn small", onclick: () => !who.value ? alert("Pick the sponsor first.") : !(atMeeting.checked || signedOn.value) ? alert("Tick that they confirmed here, or give the day they signed the paper form.")
+            : send(w.id, { member: who.value, at_meeting: atMeeting.checked, signed_on: signedOn.value }, "sponsor") }, "Record the sponsor")));
+      });
+      box.replaceChildren(...waiting, ...A.people.map((p, i) => {
+        const b = p.ballot;
+        const yes = h("input", { type: "number", min: 0, max: 9999, value: b && !b.accepted ? b.yes : "", placeholder: "0", size: 4, id: `yes${i}` });
+        const no = h("input", { type: "number", min: 0, max: 9999, value: b && !b.accepted ? b.no : "", placeholder: "0", size: 4, id: `no${i}` });
+        const count = () => ({ yes: yes.value === "" ? 0 : +yes.value, no: no.value === "" ? 0 : +no.value });  // an empty box is none
+        const status = b ? h("p", { class: "msg ok", role: "status" }, b.accepted ? "Accepted." : `${b.yes}\u2013${b.no}: ${b.passed ? "passed" : "not passed"}. The minutes say so; submitting them ${b.passed ? "records it" : "turns the application down"}.`) : null;
+        return h("div", { class: "card" }, h("h3", {}, p.name), h("p", { class: "hint" }, `Sponsored by ${p.sponsor}. ${p.received}.`),
+          !p.can_vote ? h("p", { class: "hint" }, `Not up for a vote yet: it can be recorded ${p.due}.`)
+            : A.vote ? h("div", { class: "row" },
+              h("label", { for: `yes${i}` }, "Yes"), yes, h("label", { for: `no${i}` }, "No"), no,
+              h("span", { class: "hint" }, `${here} members present. Passes under: ${A.rule}.`),
+              h("button", { class: "btn small", onclick: () => yes.value === "" && no.value === "" ? alert("Type the count: how many voted yes, and how many no (an empty box counts as 0).") : send(p.id, count()) }, b ? "Replace the count" : "Record the vote"))
+              : h("div", { class: "row" }, h("button", { class: "btn small", onclick: () => send(p.id, {}) }, b ? "Accepted" : "Accept them")),
+          status);
+      }));
+    };
+    draw();
+    return h("div", {}, h("h2", {}, sec), shint("Each candidate is listed in the minutes until the vote. Only the counts go in the minutes, never who voted how."), box);
   }
 
   // ---------- upcoming events: text plus a date and optional time ("when"), for the club calendar ----------
@@ -483,7 +546,7 @@
       [["next", "until the next meeting"], ["14", "the next 2 weeks"], ["31", "the next month"], ["92", "the next 3 months"]]
         .map(([v, t]) => h("option", { value: v, selected: v === ahead }, t)));
     const onceBox = h("label", { class: "check small" }, h("input", { type: "checkbox", checked: once, onchange: (e) => { once = e.target.checked; fill(); } }),
-      " Repeating events: the next date only");
+      " Show a repeating event once (its next date)");
     const fill = () => {
       // already in the minutes: same day, and the text starts with its title ("Fox hunt, the park")
       const have = (c) => evs.some((e) => (e.when || "").slice(0, 10) === c.start && same(e, c));
@@ -543,19 +606,43 @@
         h("div", { class: "row meta" }, owner, due,
           x.overdue ? h("span", { class: "badge warn" }, `overdue since ${fmtDate(x.due)}`) : null,
           !isNew ? h("span", { class: "hint" }, `first mentioned ${fmtDate(x.opened)}`) : null),
-        // comments since the last meeting, each with when it was written ("Tue 7:41 PM"); the leader picks which go in
-        // the minutes. Said at this meeting: in them already (✖ takes back a mistyped one).
-        (x.new_comments || []).map((c) => {
+        comments(x),
+        saidForm(x));
+    };
+    // Comments since the last meeting sit behind a "Comments (N)" button, in a window (Jim, 2026-11-29: shown under each
+    // item they crowded Old Business). Each says when it was written; the leader picks which go in the minutes. Said at
+    // this meeting: in them already (✖ takes back a mistyped one).
+    const short = (t) => { t = t.split("\n")[0]; const cut = t.lastIndexOf(" ", 80); return t.length <= 80 ? t : t.slice(0, cut > 40 ? cut : 80) + "…"; };  // the window's heading: the item's first line, at a word
+    let openFor = null;  // the item whose window is open: a save redraws the list, and draw() opens the new one again
+    const comments = (x) => {
+      const cs = x.new_comments || [];
+      if (!cs.length) return null;
+      const inMin = cs.filter((c) => c.meeting === M.slug || c.minutes === M.slug).length;
+      const btn = h("button", { class: "btn small ghost", type: "button", "aria-haspopup": "dialog", onclick: () => { openFor = x.id; d.showModal(); } },
+        emo("💬", "chat"), ` Comments (${cs.length})`);
+      const d = h("dialog", { class: "modal wide comments", "data-item": x.id, "aria-labelledby": `cm-${x.id}`,
+        onclose: () => { if (d.isConnected) { openFor = null; btn.focus(); } } }, h("div", { class: "body" },
+        h("form", { method: "dialog", class: "x" }, h("button", { class: "calclose", "aria-label": "Close" }, emo("✖️", "x"))),
+        h("h2", { id: `cm-${x.id}` }, "Comments: ", short(x.text)),
+        cs.map((c) => {
           const said = c.meeting === M.slug, picked = said || c.minutes === M.slug;
           return h("div", { class: "bizcomment" + (picked ? " inmin" : "") }, h("b", {}, c.name), " ",
             h("span", { class: "hint" }, said ? "at the meeting" : new Date(c.at * 1000).toLocaleString([], { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })),
-            h("b", {}, ": "), c.text, " ",
+            " ",
             said ? h("button", { class: "btn small ghost", title: "Delete (recorded by mistake)",
               onclick: () => { if (confirm("Delete what was recorded?")) send(`/business/${x.id}/comments/${c.id}/delete`, {}); } }, emo("✖️", "x"))
               : h("button", { class: "btn small" + (picked ? "" : " ghost"), title: picked ? "Take it out of the minutes" : "Put it in tonight's minutes, under this item",
-                onclick: () => send(`/business/${x.id}/comments/${c.id}/minutes`, { on: picked ? 0 : 1 }) }, picked ? [emo("✅", "check"), " In the minutes"] : "Add to the minutes"));
-        }),
-        saidForm(x));
+                onclick: () => send(`/business/${x.id}/comments/${c.id}/minutes`, { on: picked ? 0 : 1 }) }, picked ? [emo("✅", "check"), " In the minutes"] : "Add to the minutes"),
+            commentBody(c));
+        })));
+      return h("div", { class: "row" }, btn, inMin ? h("span", { class: "hint" }, `${inMin} in the minutes`) : null, d);
+    };
+    // A comment's formatted text (server-rendered, safe HTML) and its pictures
+    const commentBody = (c) => {
+      const body = h("div", { class: "ctext" });
+      body.innerHTML = c.html;
+      if ((c.pictures || []).length) body.append(h("div", { class: "pics" }, c.pictures.map((p, i) => h("img", { src: `/pictures/${p}-s.jpg`, alt: `Picture ${i + 1} with ${c.name}'s comment` }))));
+      return body;
     };
     // What someone says about an item at the meeting: their comment on it, and in the minutes under it
     const saidForm = (x) => {
@@ -582,7 +669,7 @@
       const mover = person("Moved by", () => val(second)), second = person("Seconded by", () => val(mover));
       const what = h("textarea", { rows: 1, "data-format": true, "data-pic": "motion", placeholder: "buy a new antenna for the repeater", "aria-label": "Moved to", oninput: (e) => grow(e.target) });
       const mpics = [], thumbs = h("div", { class: "pics" });  // uploaded at once (/api/pictures), sent with the motion
-      const picker = h("input", { type: "file", "data-picker": "motion", accept: "image/jpeg,image/png,image/webp", class: "sr", onchange: async (e) => {
+      const picker = h("input", { type: "file", "data-picker": "motion", "aria-label": "Add a picture to the motion", accept: "image/jpeg,image/png,image/webp", class: "sr", onchange: async (e) => {
         const f = e.target.files[0]; e.target.value = "";
         if (!f || mpics.length >= 4) return;
         const fd = new FormData(); fd.append("file", f);
@@ -595,26 +682,41 @@
       const val = (w) => w.querySelector("input").value.trim();
       const go = async () => {
         if (!val(mover) || !what.value.trim() || !result.value) { alert("Fill in who moved it, what it was, and the result."); return; }
+        refresh();  // attendance may have changed since the form opened: check again now, still advisory
+        const q = quorum();
+        if (q && !q.ok && !confirm("No quorum yet: motions shouldn't be brought up until there is one. Add this motion anyway?")) return;
         if (await send("/business/motion", { mover: val(mover), seconder: val(second), what: what.value, result: result.value, pics: mpics })) { mform = motionForm(); draw(); }
       };
-      const q = quorum();
-      return h("div", { class: "bizitem motion" },
-        q && !q.ok ? h("p", { class: "msg warn", role: "status" }, "No quorum yet: motions shouldn't be brought up until there is one.") :
-          q ? h("p", { class: "hint", role: "status" }, `A motion needs ${q.majority} vote${q.majority === 1 ? "" : "s"} to pass (a majority of the members present).`) : null,
+      const note = h("p", { role: "status" });
+      const refresh = () => {  // the quorum as it is now, not as it was when the form was made
+        const q = quorum();
+        note.hidden = !q;
+        note.className = q && !q.ok ? "msg warn" : "hint";
+        note.textContent = !q ? "" : !q.ok ? "No quorum yet: motions shouldn't be brought up until there is one."
+          : `A motion needs ${q.majority} vote${q.majority === 1 ? "" : "s"} to pass (a majority of the members present).`;
+      };
+      refresh();
+      const box = h("div", { class: "bizitem motion" },
+        note,
         h("div", { class: "row" }, mover, h("span", {}, "moved to")), what, picker, thumbs,
         h("div", { class: "row" }, second, result, h("button", { class: "btn small", onclick: go }, "Add motion")));
+      box.refresh = refresh;
+      return box;
     };
     // New Business: two cards, Items and Motions, both open, each with its box ready (Jim, 2026-11-20)
     const card = (title, rows, form) => h("details", { class: "card bizcard", open: true }, h("summary", {}, h("h3", {}, title)), ...rows, form);
     let addBox, mform;  // kept across redraws (any save redraws), so a half-typed item or motion isn't lost
     const draw = () => {
-      const items = isNew ? D.business.new : D.business.old;
-      if (isNew) { addBox ??= add(); mform ??= motionForm(); }
+      const items = isNew ? D.business.new : D.business.old, reopen = openFor;
+      if (isNew) { addBox ??= add(); mform ??= motionForm(); mform.refresh(); }
       box.replaceChildren(...(isNew ? [card("Items", items.filter((x) => !x.motion).map(row), addBox),
         card("Motions", items.filter((x) => x.motion).map(row), mform)]
         : [...(items.length ? items.map(row) : [h("p", { class: "muted" }, "No open items.")]),
           h("p", { class: "hint" }, "New items go in New Business. ", h("a", { href: "/business", target: "_blank", rel: "noopener" }, "All business items"))]));
       setTimeout(() => box.querySelectorAll("textarea").forEach(grow), 0);
+      const again = reopen && box.querySelector(`dialog[data-item="${CSS.escape(reopen)}"]`);
+      openFor = again ? reopen : null;  // its last comment deleted: no window, and the next comment mustn't open one
+      again?.showModal();
     };
     draw();
     return h("div", {}, h("h2", {}, sec), shint(HINTS[sec]), box);
@@ -660,20 +762,45 @@
   }
 
   // ---------- review & submit ----------
+  // Review's "Send the application": the guest gives an email in person; the server counts tonight's visit (console_invite)
+  function inviteRow(g, i) {
+    const email = h("input", { id: `inv-${i}`, type: "email", required: true, placeholder: "Their email", autocomplete: "off" });
+    const said = h("span", { class: "hint", role: "status" });
+    const send = h("button", { class: "btn small", onclick: async () => {
+      if (!email.reportValidity()) return;
+      send.disabled = true; said.textContent = "Sending…";
+      try {
+        const r = await fetch(`/api/meetings/${M.slug}/invite`, { method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ guest: g.name, email: email.value }) });
+        const j = await r.json().catch(() => ({}));
+        said.textContent = r.ok ? j.note : (j.error || j.detail || "The email couldn't be sent. Try again.");
+        if (r.ok) send.textContent = "Send it again";
+      } catch { said.textContent = "The email couldn't be sent. Try again."; }
+      send.disabled = false;
+    } }, "Send the application");
+    return h("div", { class: "row" }, h("label", { for: `inv-${i}` }, g.name), email, send, said);
+  }
+
   function review() {
     const box = h("div", { class: "hint" }, "Loading preview…");
+    const top = submit(), end = submit();  // hidden until the minutes are on screen: never submitted sight unseen (Jim, 2026-11-22)
+    top.hidden = end.hidden = true;
     save(true).then(async () => {
-      const r = await fetch(`/api/meetings/${M.slug}/live`); box.className = ""; box.innerHTML = await r.text();
-    });
+      const r = await fetch(`/api/meetings/${M.slug}/live`);
+      if (!r.ok) throw new Error(r.status);
+      box.className = ""; box.innerHTML = await r.text(); top.hidden = end.hidden = false;
+    }).catch(() => { box.className = "msg warn"; box.textContent = "The preview didn't load, so the minutes can't be submitted yet. Go back a step and return to Review to try again."; });
     const missing = present().filter((k) => !S.done.includes(k));
-    const invites = M.guests.filter(inviteDue);
+    const invites = M.guests.filter(inviteDue), applied = M.guests.filter((g) => visitNo(g) >= D.invite_after && appStep(g));
     return h("div", {},
       h("h2", {}, "Review"),
-      invites.length ? h("div", { class: "invitebox" }, `Before closing: invite ${invites.map((g) => `${g.name} (${ordinal(visitNo(g))} visit)`).join(", ")} to apply for membership.`) : null,
+      applied.length ? h("p", { class: "hint" }, applied.map((g) => `${g.name}: ${appStep(g).toLowerCase()}.`).join(" ")) : null,
+      invites.length ? h("div", { class: "invitebox" }, `Before closing: invite ${invites.map((g) => `${g.name} (${ordinal(visitNo(g))} visit)`).join(", ")} to apply for membership.`,
+        invites.map(inviteRow)) : null,
       missing.length ? h("p", { class: "hint" }, `No report recorded for: ${missing.map(label).join(", ")}.`) : null,
-      submit(),
+      top,
       box,
-      submit());  // at the end too, where Next is on the other steps (Jim, 2026-11-21)
+      end);  // at the end too, where Next is on the other steps (Jim, 2026-11-21)
   }
   function submit() {
     return h("p", {}, h("button", { class: "btn warn", onclick: async () => {

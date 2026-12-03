@@ -1,51 +1,34 @@
 """Profile edits: values-only writes to the roster sheet, change log, undo, Secretary notice, sharing."""
 import json
 import re
+import time
 from pathlib import Path
 
 import pytest
 
 from club_minutes import profile, roster
 from club_minutes.club import Club
-from club_minutes.roster import Sheet, SheetError, _col, _month_day
+from club_minutes.roster import Sheet, SheetError, _month_day
 
 FIX = Path(__file__).parent / "fixtures"
 HEADER = ["callsign", "full_name", "email", "Phone", "Address", "Title(s)", "Status", "birthday", "share"]
 
 
-class FakeResponse:
-    def __init__(self, data=None, status=200):
-        self.data, self.status_code = data or {}, status
+class FakeSheets(Sheet):
+    """A roster in memory (no file), and a record of every write."""
 
-    def json(self):
-        return self.data
+    def __init__(self, rows):
+        self.rows, self.writes, self.tab = [list(r) for r in rows], [], "Member Roster"
 
-    def raise_for_status(self):
-        if self.status_code >= 400:
-            raise RuntimeError(self.status_code)
+    def _tabs(self):
+        return {self.tab: self.rows}
 
+    def save(self, tabs):
+        pass
 
-class FakeSheets:
-    """Stands in for the Google Sheets API: a grid of values, and a record of every write."""
-
-    def __init__(self, rows, writable=True):
-        self.rows, self.writable, self.writes = [list(r) for r in rows], writable, []
-
-    def get(self, url, params=None):
-        return FakeResponse({"values": self.rows})
-
-    def post(self, url, json=None):
-        if not self.writable:
-            return FakeResponse(status=403)
-        assert url.endswith(":batchUpdate") and json["valueInputOption"] == "RAW"
-        for d in json["data"]:
-            a1 = d["range"].split("!")[1]
-            col = ord(a1[0]) - 65
-            row = int(a1[1:]) - 1
-            self.rows[row] += [""] * (col + 1 - len(self.rows[row]))
-            self.rows[row][col] = d["values"][0][0]
-            self.writes.append((a1, d["values"][0][0]))
-        return FakeResponse()
+    def write(self, cells, tab=None):
+        self.writes += cells.items()
+        super().write(cells, tab)
 
 
 @pytest.fixture
@@ -63,14 +46,14 @@ def env(tmp_path, monkeypatch):
     fake = FakeSheets([HEADER,
                        ["N0AAAA", "Jane Doe", "jane@example.org", "", "", "Secretary", "Active", "", ""],
                        ["N0CCCC", "Bob Member", "bob@example.org", "419-555-0199", "", "", "Active", "", ""]])
-    return club, Sheet(fake), fake, sent
+    return club, fake, fake, sent
 
 
 def test_change_writes_only_changed_cells_and_tells_the_secretary(env):
     club, sheet, fake, sent = env
     e = profile.change(club, "n0cccc", {"phone": "419-555-0199", "address": "9 Oak Ave", "birthday": "07-04",
                                         "share": "phone, birthday"}, by="n0cccc", sheet=sheet, url="https://x")
-    assert sorted(fake.writes) == [("E3", "9 Oak Ave"), ("H3", "07-04"), ("I3", "phone, birthday")]  # phone unchanged
+    assert sorted(fake.writes) == [((2, 4), "9 Oak Ave"), ((2, 7), "07-04"), ((2, 8), "phone, birthday")]  # phone unchanged
     assert e["old"] == {"address": "", "birthday": "", "share": ""}
     m = club.members["n0cccc"]
     assert (m.address, m.birthday, m.share) == ("9 Oak Ave", "07-04", ["phone", "birthday"])
@@ -86,7 +69,7 @@ def test_change_writes_only_changed_cells_and_tells_the_secretary(env):
 def test_only_profile_fields_can_be_changed(env):
     club, sheet, fake, _ = env
     profile.change(club, "n0cccc", {"status": "Inactive", "full_name": "Hacker", "phone": "1"}, by="n0cccc", sheet=sheet)
-    assert fake.writes == [("D3", "1")]
+    assert fake.writes == [((2, 3), "1")]
 
 
 def test_undo_restores_and_refuses_if_changed_again(env):
@@ -107,12 +90,11 @@ def test_sheet_problems_change_nothing(env):
     club, _, fake, sent = env
     old = FakeSheets([HEADER[:7]] + [r[:7] for r in fake.rows[1:]])
     with pytest.raises(SheetError, match="birthday"):
-        profile.change(club, "n0cccc", {"birthday": "07-04"}, by="n0cccc", sheet=Sheet(old))
+        profile.change(club, "n0cccc", {"birthday": "07-04"}, by="n0cccc", sheet=old)
     assert club.members["n0cccc"].address is None and profile.history() == [] and sent == []
 
 
 def test_helpers():
-    assert [_col(i) for i in (0, 25, 26, 27)] == ["A", "Z", "AA", "AB"]
     assert _month_day("07-04") == "07-04" and _month_day("1961-07-04") == "07-04" and _month_day("") is None
     assert _month_day("25001") == "06-12"  # a Sheets date serial: the year is dropped
     assert _month_day("07") == "07" and _month_day("7") == "07"  # month only
@@ -225,14 +207,14 @@ def test_multiline_addresses_keep_their_line_breaks(env, monkeypatch):
     form = {"email": "bob@example.org", "phone": "419-555-0123", "address": "100 Main St #12\r\nAnytown, OH 44000",
             "bmonth": "", "bday": ""}
     assert c.post("/profile", data=form, follow_redirects=False).status_code == 303
-    assert fake.writes == [("D3", "419-555-0123")]  # the untouched address isn't rewritten
+    assert fake.writes == [((2, 3), "419-555-0123")]  # the untouched address isn't rewritten
     form["address"] = "100 Main St #13\r\nAnytown, OH 44000"
     c.post("/profile", data=form, follow_redirects=False)
     assert fake.rows[2][4] == "100 Main St #13\nAnytown, OH 44000"
     assert "#13 / Anytown" in sent[-1][2]  # readable in the Secretary's email
     form["bmonth"] = "7"  # just a month
     c.post("/profile", data=form, follow_redirects=False)
-    assert ("H3", "07") in fake.writes
+    assert ((2, 7), "07") in fake.writes
     form.update(bmonth="", bday="4")  # a day with no month
     assert "error=" in c.post("/profile", data=form, follow_redirects=False).headers["location"]
 
@@ -253,7 +235,7 @@ def test_preview_mode_never_sends_or_touches_the_real_sheet(tmp_path, monkeypatc
     monkeypatch.setattr(roster, "CACHE", tmp_path / "roster.json")
     (tmp_path / "roster.json").write_text(json.dumps([{"id": "n0cccc", "first": "Bob", "last": "Member", "callsign": "N0CCCC"}]))
     sheet = Sheet()
-    assert sheet.update_member("N0CCCC", "Bob Member", {"phone": "419-555-0111"}) == {"phone": ""}
+    assert sheet.update_member("n0cccc", {"phone": "419-555-0111"}) == {"phone": ""}
     assert "419-555-0111" in (tmp_path / "preview-sheet.json").read_text()
 
 
@@ -286,10 +268,18 @@ def test_admin_mode(tmp_path, monkeypatch):
     page = c.get("/members/n0cccc").text
     assert "419-555-0199" in page and "Admin mode is on" in page          # on: officer-level view
     assert c.get("/roster/changes").status_code == 200
+    assert web.authn.admin_until(c.cookies.get(web.COOKIE)) < time.time() + 61 * 60  # an hour
     c.post("/admin/mode", data={"on": 0})
     assert c.get("/roster/changes").status_code == 403
     log = [json.loads(x) for x in (tmp_path / "admin-log.jsonl").read_text().splitlines()]
     assert [(e["on"], e.get("confirmed_by")) for e in log if "on" in e] == [(True, "email"), (False, None)]
+
+    with monkeypatch.context() as mp:  # a test server (stage, a preview): on until turned off or signed out
+        mp.setattr(web, "test_server", lambda: True)
+        mp.setitem(web.templates.env.globals, "STAGE", True)
+        turn_on_admin_mode(c, mp)
+        assert web.authn.admin_until(c.cookies.get(web.COOKIE)) > time.time() + 100 * 86400 and "on until you turn it off" in c.get("/links").text
+        c.post("/admin/mode", data={"on": 0})
 
     monkeypatch.setattr(web, "PREVIEW", "some-branch")
     assert c.get("/admin/email", follow_redirects=False).headers["location"].startswith("/admin/confirm")  # admin mode first

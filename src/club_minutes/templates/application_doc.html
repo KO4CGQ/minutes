@@ -1,0 +1,126 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Membership application</title>
+<style>
+@page { size: Letter; margin: 0.6in 0.7in 0.7in; }  /* the bottom one as the minutes', room for the credit inside what a printer prints */
+body { font: 10pt/1.35 sans-serif; color: #111; }
+header { display: flex; align-items: center; gap: 12pt; border-bottom: 2pt solid {{ sheet }}; padding-bottom: 6pt; }
+header img { height: 44pt; }
+h1 { font-size: 15pt; margin: 0; }
+/* section headings as in the minutes: the club's colour, rounded */
+h2 { font-size: 11pt; margin: 12pt 0 4pt; padding: 2pt 6pt; background: {{ sheet }}; border-radius: 4pt; break-after: avoid; }
+.club { font-size: 10.5pt; color: #333; } .contact { font-size: 8.5pt; color: #555; }
+/* the applicant's details: a few to a line, each a small label over its value, like a paper form */
+.fields { display: grid; grid-template-columns: repeat(4, 1fr); column-gap: 10pt; row-gap: 4pt; }
+.f { border-bottom: 0.5pt solid #999; padding-bottom: 1pt; } .f.w2 { grid-column: span 2; } .f.w3 { grid-column: span 3; } .f.w4 { grid-column: span 4; }
+.f small { display: block; font-size: 7.5pt; color: #555; text-transform: uppercase; letter-spacing: .03em; }
+.f span { white-space: pre-wrap; }
+/* what a page break mustn't split: a question and its answer (up to half a page; a longer one flows on, its question with its first lines), the details, the sponsor's part; the signature never starts a page alone */
+.qa, .fields, .sponsor, .keep, .statement p, .statement li { break-inside: avoid; } .sig, .agreed { break-before: avoid; }  /* .keep: the statement and its signature, up to half a page; a longer one breaks between paragraphs */
+body { orphans: 3; widows: 3; }
+.q { margin: 4pt 0 0; font-weight: 600; break-after: avoid; } .a { margin: 0 0 0 8pt; white-space: pre-wrap; }
+table.grid { border-collapse: collapse; font-size: 8.5pt; line-height: 1.1; margin: 2pt 0 0 8pt; }
+table.grid th, table.grid td { border: 0.5pt solid #999; padding: 1pt 7pt; text-align: center; } table.grid tr:first-child th { background: #f2f2f2; }
+table.grid th:first-child { text-align: left; }
+.statement { font-size: 9pt; } .statement p { margin: 0 0 4pt; }
+/* the applicant's signature: their typed name in ink blue on a signing line, an x before it as on paper */
+.sig { display: flex; align-items: baseline; gap: 8pt; width: 60%; border-bottom: 0.75pt solid #333; margin-top: 10pt; padding: 0 4pt 1pt; break-inside: avoid; }
+.sig .x { font-size: 12pt; color: #333; } .sig .name { color: #1f3a93; }
+{{ sig_css }}
+#ink-sponsor { min-height: 26pt; align-items: flex-end; } .record { display: flex; height: 26pt; margin-top: 4pt; }  /* empty until the ink: a height of its own */ .sponsorlabel { display: flex; gap: 8pt; } #ink-sponsor-when { flex: 1; }  /* places for ink: pdf.stamp */
+.siglabel { margin: 1pt 0 0; font-size: 8pt; color: #333; font-weight: 600; break-before: avoid; }
+/* the sponsor's part, and "For the club": a box of label-and-line pairs, two to a line, tall enough to sign or write in */
+.office { border: 1pt solid #999; border-radius: 6pt; padding: 8pt 10pt 8pt; margin-top: 12pt; break-inside: avoid; }
+.office h2 { margin-top: 0; padding: 0; background: none; }  /* the box is its frame */
+.lines { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); column-gap: 20pt; row-gap: 8pt; }
+.line span { display: block; border-bottom: 0.5pt solid #333; min-height: 20pt; padding: 0 3pt; line-height: 26pt; }  /* room to write or sign */
+.line b { display: block; font-size: 8pt; font-weight: 600; color: #333; padding-top: 1pt; }
+header .title { flex: 1; } header .status { width: 190pt; height: 30pt; }  /* a place for 'Withdrawn on …' (pdf.stamp) */ .requirements { margin-top: 6pt; }
+/* two half-width questions side by side, kept together */
+.two { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); column-gap: 16pt; break-inside: avoid; }
+.two table.grid th, .two table.grid td { padding: 1pt 4pt; overflow-wrap: anywhere; }
+{% if doc.size == 'small' %}body { font-size: 8.5pt; line-height: 1.3; } h1 { font-size: 13pt; } h2 { font-size: 9.5pt; margin: 8pt 0 3pt; } .club { font-size: 9.5pt; }
+.q { margin-top: 2.5pt; } .statement { font-size: 8pt; } .fields { row-gap: 3pt; } .f small { font-size: 6.5pt; } table.grid { font-size: 7.5pt; }
+.sig { margin-top: 6pt; } .contact { font-size: 8pt; }{% endif %}
+{% if blank %}/* the blank form, filled in by hand: the same design, with lines and boxes; a thin rule between questions, none before a follow-up, which has a bar beside it */
+.online { float: right; font-size: 8pt; font-weight: 400; line-height: 1.8; }
+.row { padding: 4pt 0 4.5pt; break-inside: avoid; border-bottom: 0.5pt solid #cfd6dc; } .row:last-child, .row.joined { border-bottom: 0; } .row.joined { padding-bottom: 0; }
+.row .q { display: flex; gap: 5pt; margin: 0; } .row .q b { min-width: 13pt; flex: none; } .row .qa + .qa { margin-top: 7pt; }
+.sub { border-left: 2.5pt solid #a9b6c2; padding-left: 8pt; margin-left: 5pt; } .cond, .how { margin: 0; font-style: italic; font-size: 7.5pt; color: #444; }
+.boxes { margin: 3pt 0 0; line-height: 1.5; } .row .boxes, .row .w { margin-left: 18pt; } .boxes span { margin-right: 13pt; white-space: nowrap; } .boxes i { display: inline-block; width: 8pt; height: 8pt; border: 0.9pt solid #222; margin-right: 4pt; vertical-align: -1.2pt; }
+.w { border-bottom: 0.5pt solid #555; height: 17pt; } .row table.grid { margin: 4pt 0 0 18pt; }
+.f { border-bottom-color: #555; } .f > span { display: block; height: 15pt; } .f.ticks { border-bottom: 0; } .f.ticks .boxes { margin: 2pt 0 0; white-space: normal; }
+.signs { display: flex; gap: 12pt; margin-top: 4pt; break-inside: avoid; } .signs > div { flex: 1; } .signs > .name { flex: 2.4; } .signs > .printed { flex: 1.7; }
+.signs span { display: block; border-bottom: 0.75pt solid #333; height: 22pt; line-height: 32pt; padding-left: 4pt; font-size: 12pt; }
+.lines { row-gap: 3pt; } .office { margin-top: 9pt; padding: 6pt 10pt; }{% endif %}
+{% if preview %}/* Site → Membership's previews: on every page (fixed repeats), behind the text */
+.watermark { position: fixed; top: 42%; left: -0.5in; right: -0.5in; transform: rotate(-35deg); text-align: center; font: bold 44pt/1.1 sans-serif; color: rgba(200, 30, 30, .13); letter-spacing: .06em; z-index: -1; }{% endif %}
+</style></head>
+<body>
+{% if preview %}<div class="watermark" aria-hidden="true">PREVIEW<br>NOT A REAL APPLICATION</div>{% endif %}
+{% include "_pdf_credit.html" %}
+<header><img src="{{ logo }}" alt="">
+<div class="title"><div class="club">{{ doc.club }}</div><h1>Membership application</h1>
+{% if doc.contact %}<div class="contact">{{ doc.contact|join(' · ') }}</div>{% endif %}</div>{% if not blank and not preview %}<div class="status" id="ink-status"></div>{% endif %}{% if second %}<img src="{{ second }}" alt="">{% endif %}</header>
+{% if requirements %}<div class="statement requirements">{{ requirements }}</div>{% endif %}
+
+<h2>{% if blank %}<span class="online">Prefer to apply online? Ask a club officer for a link.</span>{% endif %}{{ doc.headings.applicant }}</h2>
+{% macro boxes(options) %}<p class="boxes">{% for o in options %}<span><i></i>{{ o }}</span> {% endfor %}</p>{% endmacro %}
+{% macro sign(who, printed=False) %}<div class="signs"><div class="name"><span>✗</span><p class="siglabel">Signature of the {{ who }}</p></div>{% if printed %}<div class="printed"><span></span><p class="siglabel">Printed name{{ ' and callsign' if doc.ham }}</p></div>{% endif %}<div><span></span><p class="siglabel">Date</p></div></div>{% endmacro %}
+{% if blank %}{% set s = blank.fields %}
+{% macro write(label, ask, w=1) %}{% if ask %}<div class="f{{ ' w' ~ w if w > 1 }}"><small>{{ label }}</small><span></span></div>{% endif %}{% endmacro %}
+<div class="fields">{{ write("Name", True, 2) }}{% if doc.ham %}{{ write("Callsign", s.callsign != 'hidden') }}{{ write("First licensed", s.first_licensed != 'hidden') }}{% endif %}
+{{ write("Address", s.street != 'hidden', 2) }}{{ write("City", s.city != 'hidden') }}{{ write("State and ZIP", s.state != 'hidden' or s.zip != 'hidden') }}
+{{ write("Phone", s.phone != 'hidden') }}{% if doc.ham %}{{ write("License expires", s.expires != 'hidden') }}{% endif %}{{ write("Occupation", s.occupation != 'hidden', 2) }}{{ write("Email", True, 4) }}
+{% if blank.classes %}<div class="f w2 ticks"><small>License class</small>{{ boxes(blank.classes) }}</div>{% endif %}{% if blank.share %}<div class="f w2 ticks"><small>Members may see, in the roster</small>{{ boxes(blank.share) }}</div>{% endif %}</div>
+{% else %}
+{% set f = a.form %}
+<div class="fields">
+{% macro cell(label, value, w=1) %}{% if value %}<div class="f{{ ' w' ~ w if w > 1 }}"><small>{{ label }}</small><span>{{ value }}</span></div>{% endif %}{% endmacro %}
+{{ cell("Name", f.name, 2) }}{% if doc.ham %}{{ cell("Callsign", f.callsign) }}{{ cell("First licensed", f.first_licensed) }}{% endif %}
+{{ cell("Address", f.street, 2) }}{{ cell("City", f.city) }}{{ cell("State and ZIP", (f.state ~ " " ~ f.zip)|trim) }}
+{{ cell("Phone", f.phone) }}{% if doc.ham %}{{ cell("License class", f.license_class) }}{{ cell("License expires", f.expires) }}{% endif %}{{ cell("Occupation", f.occupation) }}
+{{ cell("Email", f.email, 2) }}{% if f.share is defined %}{{ cell("Members may see, in the roster", f.share|map('capitalize')|join(', ') or "None of these details", 2) }}{% endif %}
+</div>{% endif %}
+
+{% macro question(q) %}<div{% if not (q.type == 'long' and (q.value or '').count('\n') + (q.value or '')|length // 90 > 25) %} class="qa"{% endif %}><p class="q">{{ q.label }}</p>
+{% if q.type == 'grid' %}<table class="grid"><tr><th></th>{% for c in q.value.cols %}<th>{{ c }}</th>{% endfor %}</tr>
+{% for row, ticked in q.value.rows.items() %}<tr><th>{{ row }}</th>{% for c in q.value.cols %}<td>{{ 'X' if c in ticked else '' }}</td>{% endfor %}</tr>{% endfor %}</table>
+{% elif q.type == 'several' %}<p class="a">{{ q.value|join(', ') or 'None' }}</p>
+{% else %}<p class="a">{{ q.value or '(no answer)' }}</p>{% endif %}</div>{% endmacro %}
+{% macro ask(q) %}<div class="qa{{ ' sub' if q.sub }}">{% if q.cond %}<p class="cond">{{ q.cond }}</p>{% endif %}<p class="q"><b>{{ q.n }}</b><span>{{ q.label }}</span></p>
+{% if q.type == 'grid' %}<table class="grid"><tr><th></th>{% for c in q.cols %}<th>{{ c }}</th>{% endfor %}</tr>
+{% for row in q.rows %}<tr><th>{{ row }}</th>{% for c in q.cols %}<td></td>{% endfor %}</tr>{% endfor %}</table>
+{% elif q.type == 'yesno' %}{{ boxes(['Yes', 'No']) }}{% elif q.type in ('one', 'several') %}{{ boxes(q.options) }}
+{% else %}<div class="w"></div>{% if q.type == 'long' %}<div class="w"></div>{% endif %}{% endif %}</div>{% endmacro %}
+{% macro questions() %}{% if blank and rows %}<h2>{{ doc.headings.questions }}</h2>{% if blank.questions|selectattr('cond')|list %}<p class="how">Answer a question marked “If …” or “Only if …” only when it applies to you.</p>{% endif %}
+<div>{% for r in rows %}<div class="row{{ ' joined' if not loop.last and r|length == 1 and loop.nextitem|length == 1 and loop.nextitem[0][0].sub }}">{% if r|length == 2 %}<div class="two">{% for col in r %}<div>{% for q in col %}{{ ask(q) }}{% endfor %}</div>{% endfor %}</div>{% else %}{{ ask(r[0][0]) }}{% endif %}</div>{% endfor %}</div>
+{% elif rows %}<h2>{{ doc.headings.questions }}</h2>
+{% for r in rows %}{% if r|length == 2 %}<div class="two">{% for col in r %}<div>{% for q in col %}{{ question(q) }}{% endfor %}</div>{% endfor %}</div>{% else %}{{ question(r[0][0]) }}{% endif %}{% endfor %}{% endif %}{% endmacro %}
+{% if doc.order != 'after' %}{{ questions() }}{% endif %}
+
+<div{% if (a.statement or '').count('\n') + (a.statement or '')|length // 100 <= 25 %} class="keep"{% endif %}>
+{% if a.statement %}<h2>{{ doc.headings.statement }}</h2><div class="statement">{{ statement }}</div>{% endif %}
+{% if blank %}{{ boxes([blank.accept]) }}{{ sign('applicant') }}
+{% elif a.paper %}<p><b>{% if received %}Handed in on paper on {{ received }}; recorded by {{ recorder }} on {{ when(a.signed.at) }}.{% else %}Handed in on paper; recorded by {{ recorder }} on {{ when(a.signed.at) }}.{% endif %} The details are on the paper form.</b></p>
+{% else %}{% if a.accepted %}<p class="statement agreed"><b>Agreed to:</b> {{ a.accepted }}</p>{% endif %}<div class="sig"><span class="x">✗</span><span class="name sf-{{ a.signed.font or 'plain' }}">{{ a.signed.name }}</span></div>
+<p class="siglabel">Signature of the applicant, signed electronically on {{ when(a.signed.at) }}</p>{% endif %}
+</div>
+
+<div class="sponsor office"><h2>{{ doc.headings.sponsor }}</h2>
+{% if a.sponsor.get('typed') %}<p>Named by the applicant: {{ a.sponsor.typed }}</p>{% endif %}
+{% if confirms %}<div class="statement"><b>What the sponsor confirms:</b> {{ confirms }}</div>{% endif %}
+{% if blank %}{{ sign('sponsor', True) }}{% elif a.paper %}<div class="record" id="ink-sponsor"></div><p class="siglabel"><span id="ink-sponsor-when">&nbsp;</span></p>{# the signatures are on the paper: a plain record here #}
+{% else %}<div class="sig" id="ink-sponsor"><span class="x">✗</span></div>
+<p class="siglabel sponsorlabel">Signature of the sponsor <span id="ink-sponsor-when">&nbsp;</span></p>{% endif %}</div>
+
+{% if doc.order == 'after' %}{{ questions() }}{% endif %}
+
+<div class="office"><h2>{{ doc.headings.club }}</h2>
+<div class="lines">
+<div class="line"><span id="ink-voted"></span><b>Date voted on</b></div>
+<div class="line"><span id="ink-initiated"></span><b>Initiation date</b></div>
+<div class="line"><span id="ink-fee"></span><b>Initiation fee{{ ' (' ~ doc.amounts.initiation ~ ')' if doc.amounts.initiation }} paid</b></div>
+{% if doc.certificate %}<div class="line"><span id="ink-bond"></span><b>{{ doc.certificate }}{{ ' (' ~ doc.amounts.certificate ~ ')' if doc.amounts.certificate }} paid</b></div>{% endif %}
+{% for line in doc.club_lines %}<div class="line"><span id="ink-line-{{ loop.index0 }}"></span><b>{{ line }}</b></div>{% endfor %}
+</div></div>
+</body></html>

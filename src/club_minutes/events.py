@@ -9,7 +9,9 @@ events.json in the data folder: {"events": [event, ...]}. An event:
     skip: [dates taken out of a repeating event], changes: {date: {title, where, notes, start, end}} (one date changed),
     tz: the IANA time zone start/end are in (timed events), when not the club's (club.yaml timezone), e.g. "UTC",
     uid: the .ics UID it was imported from, if any,
-    quiet: left out of the leader console's "From the calendar" list (default: only the weekly meeting).
+    quiet: left out of the leader console's "From the calendar" list (default: only the weekly meeting),
+    meeting: True on a Club events series that is a club meeting (meetings.py: its dates are the meeting nights, and
+    `changes` can hold a date's cancel or move record), chow: chow goes with that meeting (default True).
 """
 from __future__ import annotations
 
@@ -24,6 +26,7 @@ import time
 from contextlib import contextmanager
 from zoneinfo import ZoneInfo, available_timezones
 
+from . import atomic, auth
 from .club import DATA, show_date
 
 CALS = {"events": "Club events", "planning": "Planning", "community": "Community"}
@@ -55,16 +58,14 @@ def load() -> list[dict]:
 
 
 def save(evs: list[dict]) -> None:
-    tmp = _path().with_suffix(".tmp")
-    tmp.write_text(json.dumps({"events": evs}, indent=1))
-    tmp.replace(_path())
+    atomic.write(_path(), json.dumps({"events": evs}, indent=1))
 
 
 def ensure_meeting(club) -> None:
-    """Put the weekly meeting on the Club events calendar once (club.meeting_day and meeting_time), as a real
-    repeating event leaders can change: skip a holiday, move a date. Not again if a leader deletes it."""
+    """On a new install, put the weekly meeting on the Club events calendar once, from club.yaml's seed (meeting_day and
+    meeting_time), as a real repeating event leaders can change. No seed: nothing made. Not again if a leader deletes it."""
     marker = DATA / "events-meeting-added"
-    if marker.exists():
+    if marker.exists() or club.meeting_weekday is None or club.meeting_time is None:
         return
     with locked():
         if marker.exists():
@@ -81,52 +82,6 @@ def ensure_meeting(club) -> None:
         e["meeting"] = True
         save(evs)
         marker.write_text(e["id"])
-
-
-def next_meeting(evs: list[dict], since: dt.date) -> tuple[dict, dt.date] | None:
-    """The weekly meeting's first date from `since` on, and the series it's in (a series per earlier change)."""
-    d, e = min(((d, e) for e in evs if e.get("meeting") for d in dates(e, since, since + dt.timedelta(days=400))[:1]),
-               key=lambda x: x[0], default=(None, None))
-    return (e, d) if e else None
-
-
-def move_meeting(club, since: dt.date, where: str | None, online: str | None, by: str) -> dt.date:
-    """The weekly meeting from `since` on: the club's day and time, at `where` and `online` (None: each date keeps its own). Earlier dates keep theirs; one-date
-    changes and skipped dates from `since` on go if the day moves. Each series (one per earlier change) still running
-    from `since` changes from where it starts, so a change already planned for later is changed too, not left behind.
-    Returns the first new date."""
-    nearest = lambda d: d + dt.timedelta(days=(club.meeting_weekday - d.weekday()) % 7)
-    at = lambda d: dt.datetime.fromisoformat(f"{d}T{club.meeting_time}")
-    with locked():
-        evs = load()
-        changed, series = [], sorted((x for x in evs if x.get("meeting")), key=lambda x: x["start"])
-        for e, after in zip(series, series[1:] + [None]):
-            old = next(iter(dates(e, since, since + dt.timedelta(days=400))), None)
-            if old is None:
-                continue
-            start = at(nearest(max(since, _dt(e["start"]).date())))
-            # it ends the day before the next series starts, so a new weekday can't put a date in both
-            end = min(filter(None, [e["repeat"].get("until"), after and (_dt(after["start"]).date() - dt.timedelta(days=1)).isoformat()]), default=None)
-            v = {"title": e["title"], "notes": e.get("notes", ""), "where": e.get("where", "") if where is None else where,
-                 "online": e.get("online", "") if online is None else online, "start": _iso(start, True),
-                 "end": _iso(start + (length(e) or dt.timedelta(hours=2)), True), "repeat": {**e["repeat"], "until": end}, "tz": None}
-            n = len(evs)
-            change(evs, e["id"], old.isoformat(), e["cal"], v, "following")
-            moved = evs[-1] if len(evs) > n else e  # the dates from `since` on: split off, or the whole series
-            moved["repeat"] = {**moved["repeat"], "until": end}
-            changed.append(moved)
-        if not changed:  # no meeting on the calendar (deleted, or its dates ended): a new series
-            start = at(nearest(since))
-            e = add(evs, "events", {"title": f"{club.label} meeting", "where": where or "", "online": online or "",
-                                    "notes": "", "start": _iso(start, True), "end": _iso(start + dt.timedelta(hours=2), True),
-                                    "repeat": {"freq": "weekly", "interval": 1, "last": False, "until": None}}, by)
-            e["meeting"] = True
-            changed.append(e)
-        save(evs)
-        (DATA / "events-meeting-added").write_text(changed[0]["id"])  # ensure_meeting has nothing left to do
-    first = nearest(since)
-    log(by, "changed this and following dates of", {**changed[0], "start": _iso(at(first), True)})
-    return first
 
 
 def quiet(e: dict) -> bool:
@@ -223,7 +178,7 @@ def reach(e: dict) -> dt.timedelta:
     """How far a date of this event can sit from its original date: a day (another time zone) plus the
     furthest any one date was moved. Look that much either side of a range, then keep what lands in it."""
     return dt.timedelta(days=1 + max((abs((_dt(c["start"]).date() - dt.date.fromisoformat(d)).days)
-                                      for d, c in e.get("changes", {}).items()), default=0))
+                                      for d, c in e.get("changes", {}).items() if "start" in c), default=0))  # a cancel record has no start
 
 
 def occurrence(e: dict, d: dt.date) -> dict:
@@ -309,7 +264,8 @@ def form_values(e: dict, d: str | None) -> dict:
     end = o.get("end") or ""
     return {"title": o["title"], "where": o.get("where", ""), "online": o.get("online", ""), "notes": o.get("notes", ""), "cal": e["cal"],
             "date": o["start"][:10], "time": o["start"][11:16], "end_date": end[:10] if end[:10] != o["start"][:10] else "",
-            "end_time": end[11:16], "repeat": rep, "tz": e.get("tz") or "", "repeat_until": (r or {}).get("until") or "", "quiet": quiet(e), **weeks}
+            "end_time": end[11:16], "repeat": rep, "tz": e.get("tz") or "", "repeat_until": (r or {}).get("until") or "", "quiet": quiet(e),
+            "meeting": bool(e.get("meeting")), "chow": e.get("chow", True) if e.get("meeting") else False, **weeks}
 
 
 def add(evs: list[dict], cal: str, v: dict, by: str) -> dict:
@@ -326,6 +282,8 @@ def change(evs: list[dict], eid: str, d: str | None, cal: str, v: dict, scope: s
         return
     first = _dt(e["start"]).date().isoformat()
     if scope == "this":  # one date keeps the series' calendar and time zone
+        if e["changes"].get(d, {}).get("cancelled") or e["changes"].get(d, {}).get("moved"):
+            raise ValueError("That meeting night is cancelled or moved: use Restore first, then change it.")
         if cal != e["cal"]:
             raise ValueError("To move one date to another calendar, choose This and following dates or Every date.")
         if "T" in v["start"] and v.get("tz") != e.get("tz"):
@@ -335,11 +293,15 @@ def change(evs: list[dict], eid: str, d: str | None, cal: str, v: dict, scope: s
             raise ValueError("To change how it repeats, choose This and following dates or Every date.")
         e["changes"][d] = {k: v[k] for k in FIELDS if k in v}
         e["quiet"] = v.get("quiet", quiet(e))  # the whole series: it's about the event, not one date
+        e.update({k: v[k] for k in ("meeting", "chow") if k in v})
         return
     # every date (or following from the first date): the series moves by as much as this date moved
     was = _dt(occurrence(e, dt.date.fromisoformat(d))["start"])
     delta = _dt(v["start"]) - was
     redated = _dt(v["start"]).date() != was.date()  # only a new time keeps one-date changes and deleted dates
+    if redated and any(x.get("cancelled") or x.get("moved") for k, x in e["changes"].items()
+                       if k >= max(d if scope == "following" else "", dt.date.today().isoformat())):
+        raise ValueError("Some meeting nights ahead are cancelled or moved, and a new day would drop them: use Restore on each first.")
     timed = "T" in v["start"]
     new_start = _dt(e["start"]) + delta if scope == "all" or d == first else _dt(v["start"])
     new_start = new_start if timed else dt.datetime.combine(new_start.date(), dt.time())
@@ -379,7 +341,7 @@ def delete(evs: list[dict], eid: str, d: str | None, scope: str = "all") -> dict
 
 def log(by: str, action: str, e: dict) -> None:
     """Who changed what on the club calendars (calendar-log.jsonl in the data folder)."""
-    with (DATA / "calendar-log.jsonl").open("a") as fh:
+    with auth._log_locked(), (DATA / "calendar-log.jsonl").open("a") as fh:  # the daily trim holds the lock while it rewrites
         fh.write(json.dumps({"at": int(time.time()), "by": by, "action": action, "calendar": e.get("cal"),
                              "title": e.get("title"), "start": e.get("start")}) + "\n")
 

@@ -1,11 +1,12 @@
 {% extends "base.html" %}{% from "_avatar.html" import avatar %}{% from "_lock.html" import lock %}{% block crumb %}{{ back('/roster', 'Roster') }}{% endblock %}{% block body %}
 <div class="memberhead">{{ avatar(member.id, 'xl') }}
-<div><h1>{{ member.name or member.last }}{% if member.callsign %} <span class="cs">{{ member.callsign }}</span>{% endif %}</h1>
+<div><h1>{{ member.name or member.last }}{% if member.callsign and club.ham %} <span class="cs">{{ member.callsign }}</span>{% endif %}</h1>
 {% if request.query_params.get('added') %}<p class="msg ok">Added to the roster.{% if module('chow') %} They've joined the chow rotation at the end of the current round, so everyone else takes a turn first.{% endif %}</p>{% endif %}
-<p class="muted">{{ [member.license_class, member.role, member.status if member.status != 'Active']|select|join(' · ') }}</p>
+<p class="muted">{{ [member.license_class if club.ham, member.role, member.status if member.status != 'Active']|select|join(' · ') }}</p>
 {% if member_roles %}<p class="small">Roles: {% for r in member_roles %}<span class="chip">{{ r }}</span> {% endfor %}</p>{% endif %}</div></div>
-{% if can_moderate and avatar_url(member.id) and member.id != me.id %}<form method="post" action="/members/{{ member.id }}/photo/remove" class="inline" data-confirm="Remove {{ member.first }}'s picture?"><button class="linkbtn">Remove picture</button></form>{% endif %}
-{% if can_edit_roster %}<a class="btn small ghost" href="/members/{{ member.id }}/edit">Edit roster details</a>{% endif %}
+{% if can_moderate and avatar_url(member.id) and member.id != me.id %}<form method="post" action="{{ club.member_url(member.id) }}/photo/remove" class="inline" data-confirm="Remove {{ member.first }}'s picture?"><button class="linkbtn">Remove picture</button></form>{% endif %}
+{% if can_edit_roster %}<a class="btn small ghost" href="{{ club.member_url(member.id) }}/edit">Edit roster details</a>{% endif %}
+{% if purge_note %}<p class="muted small">{{ purge_note }}</p>{% endif %}
 {% if can_view_as %}<form method="post" action="/admin/view-as"><input type="hidden" name="member" value="{{ member.id }}"><input type="hidden" name="next" value="/">
   <button class="btn small ghost" type="submit" title="See the app exactly as {{ member.first }} does, read-only (admin mode)">View the app as {{ member.first }}</button></form>{% endif %}
 {% if can_view_as and can_act_as %}<form method="post" action="/admin/view-as"><input type="hidden" name="member" value="{{ member.id }}"><input type="hidden" name="next" value="/"><input type="hidden" name="act" value="1">
@@ -19,6 +20,11 @@
 {% if is_me %}<p class="muted small">Officers can always see your details. {% if member.share %}Other members see: {{ member.share|join(', ') }}.{% else %}You haven't shared anything with other members.{% endif %}</p>
 {% elif is_officer and shown %}<p class="muted small">{{ lock() }} marks details {{ member.first }} hasn't shared with other members.</p>{% endif %}{% endif %}
 
+{% if application %}<h2>Membership application</h2>
+{% if error %}<p class="msg err" role="alert">{{ error }}</p>{% endif %}{% if note %}<p class="msg ok">{{ note }}</p>{% endif %}
+<p><a class="btn small ghost" href="/applications/{{ application.id }}/pdf" download aria-label="Download the membership application (PDF)">{{ emoji('📄', 'document') }} Download PDF</a></p>
+{% for n, label in lines %}<form method="post" action="/applications/{{ application.id }}/sign" class="inline" data-confirm="Sign “{{ label }}” on {{ member.first }}'s application? It can't be undone."><input type="hidden" name="line" value="{{ n }}"><button class="btn small ghost">Sign: {{ label }}</button></form>{% endfor %}
+{% if lines %}<p class="muted small">Or print it and sign in pen.</p>{% endif %}{% endif %}
 <h2>Meetings</h2>
 <p>Attended {{ h.present|length }} of {{ total }} meetings
 ({{ h.present|selectattr(1, 'eq', 'in person')|list|length }} in person,

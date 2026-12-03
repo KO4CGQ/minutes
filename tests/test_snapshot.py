@@ -90,6 +90,8 @@ def test_the_pdf_is_made_once_kept_and_never_served_to_who_may_not_see_it(tmp_pa
     first = member.get(f"/meetings/{SLUG}/minutes.pdf")
     second = member.get(f"/meetings/{SLUG}/minutes.pdf")
     assert first.content == second.content and first.content.startswith(b"%PDF") and len(made) == 1
+    assert first.headers["content-disposition"].startswith("attachment;")
+    assert first.headers["content-type"] == "application/octet-stream"  # iPhone Safari shows any application/pdf in the tab  # Download PDF downloads (iOS opened inline ones in the tab)
     assert (a.root / SLUG / "minutes.v1.pdf").read_bytes() == first.content and not list((a.root / SLUG).glob("*.tmp"))
     m = a.by_slug[SLUG]
     corrections.correct(a, SLUG, "roe", "Took out a private detail", 1, edit(m, visitors=1), notice=False, private=True)
@@ -107,7 +109,7 @@ def test_the_upgrade_snapshots_old_minutes_and_their_versions_once_and_undoes(tm
     Meeting(date=dt.date(2026, 11, 5), status="draft", in_person=["kim"]).save(tmp_path / "meetings")
     (tmp_path / "data-version").write_text("3\n")
     assert "shown" not in (d / "minutes.md").read_text()
-    assert upgrade.run(tmp_path) == [upgrade.STEPS[-1][1]]
+    assert upgrade.run(tmp_path) == [s[1] for s in upgrade.STEPS if s[0] > 3]
     for p in (d / "minutes.md", d / "minutes.v1.md", tmp_path / "meetings" / "2025-10-23" / "minutes.md"):
         assert Meeting.load(p).shown["names"]
     assert Meeting.load(tmp_path / "meetings" / "2026-11-05" / "minutes.md").shown == {}  # drafts stay live
@@ -133,7 +135,7 @@ def test_a_crash_mid_upgrade_keeps_the_clean_copy_and_a_rerun_finishes(tmp_path,
     assert upgrade.version(tmp_path) == 3 and (tmp_path / upgrade.STARTED).exists()
     monkeypatch.setattr(Meeting, "write", real)
     assert upgrade.run(tmp_path)
-    assert upgrade.version(tmp_path) == 4 and not (tmp_path / upgrade.STARTED).exists()
+    assert upgrade.version(tmp_path) == upgrade.CURRENT and not (tmp_path / upgrade.STARTED).exists()
     assert not any("shown:" in p.read_text() for p in (tmp_path / upgrade.COPY).rglob("minutes*.md"))
 
 
@@ -175,10 +177,24 @@ def test_minutes_from_before_1_2_keep_1_1s_report_layout(tmp_path, monkeypatch):
     page = c.get(f"/meetings/{SLUG}").text
     assert "Sam K - net at *8pm` on " in page and 'href="https://example.org"' in page  # as typed: no pill first, no Markdown
     assert page.index("Sam K - net") < page.index('class="who"')  # the name after the report, as 1.1 had it
+    assert "items reports" not in page and "items lined" not in page  # and no line between items: 1.2 brought it
     corrections.correct(a, SLUG, "roe", "Typo", 1, edit(a.by_slug[SLUG], visitors=2), notice=False)
-    assert "layout" not in a.by_slug[SLUG].shown and corrections.load_version(a, SLUG, 1).shown["layout"] == 1
+    assert a.by_slug[SLUG].shown["layout"] == 2 and corrections.load_version(a, SLUG, 1).shown["layout"] == 1
     page = c.get(f"/meetings/{SLUG}").text  # version 2: the pill first, the typed name left off
     assert page.index('class="who"') < page.index("net at") and "Sam K - net" not in page
+
+
+def test_only_minutes_made_now_get_a_line_between_every_sections_items(tmp_path, monkeypatch):
+    """Jim, 2026-11-22: the line between items in every section leaves minutes made before it as they were."""
+    a, c = web_as(tmp_path, monkeypatch, "n0call")
+    m = a.by_slug[SLUG]
+    m.shown = snapshot.take(a.club, m)
+    del m.shown["layout"]  # as 1.2 made it: lines in Community Reports only
+    m.save(a.root)
+    a.reload()
+    assert 'class="items lined"' not in c.get(f"/meetings/{SLUG}").text
+    stamp(a)  # made today
+    assert 'class="items lined"' in c.get(f"/meetings/{SLUG}").text
 
 
 def test_published_minutes_keep_their_logo_and_colours_and_a_correction_takes_todays(tmp_path, monkeypatch):
@@ -213,3 +229,37 @@ def test_published_minutes_keep_their_logo_and_colours_and_a_correction_takes_to
     corrections.correct(a, SLUG, "roe", "Typo", 1, edit(a.by_slug[SLUG], visitors=2), notice=False)
     assert a.by_slug[SLUG].shown["logo"] != kept and a.by_slug[SLUG].shown["colours"]["main"] == "#0044aa"
     assert corrections.load_version(a, SLUG, 1).shown["logo"] == kept  # version 1 keeps its own
+
+
+def test_a_never_record_name_is_in_none_of_the_outputs(tmp_path, monkeypatch):
+    """privacy.never_record ("Tiny Visitor" in the test club): minutes that came in naming them (as a guest and in a
+    report) keep the name out of the page, the PDF's HTML, the saved files, search and the email."""
+    import json
+
+    from test_console import FakeSMTP
+
+    from club_minutes import auth, importer
+    a, c = web_as(tmp_path, monkeypatch, "doe")
+    m = importer.parse("Date:5 Nov 2026\nMembers Present:\nDoe_x_, Kim_x_\nGuests:\nPat Guest N0YABC 2nd meeting\nTiny Visitor age 3\n"
+                       "Committee Reports:\nTiny Visitor fixed the rotator\n\nSam built a dipole\n", a.club)
+    m.status, m.leader = "published", "doe"
+    m.shown = snapshot.take(a.club, m)
+    m.save(a.root)
+    a.reload()
+    slug = m.slug
+    html = []
+    monkeypatch.setattr(pdf, "_write", lambda h, numbers=True: html.append(h) or b"%PDF")
+    pdf.render_pdf(a, a.by_slug[slug], None)
+    monkeypatch.setattr(auth.smtplib, "SMTP", FakeSMTP)
+    monkeypatch.setenv("CLUB_MINUTES_SMTP_USER", "club@example.org")
+    monkeypatch.setenv("CLUB_MINUTES_SMTP_PASSWORD", "abcd efgh")
+    FakeSMTP.outbox, a.club.email = [], {"only_to": ["doe"]}
+    console.email_minutes(a, slug, lambda: ("m.pdf", b"%PDF"), f"http://x/meetings/{slug}")
+    mail = "".join(str(x) + x.get_body(("plain",)).get_content() for x in FakeSMTP.outbox)
+    saved = "".join(p.read_text(errors="ignore") for p in (a.root / slug).rglob("*") if p.is_file())
+    found = json.dumps(a.search("Tiny Visitor") + a.search("Tiny") + a.search("rotator"))  # the name and a word of its report line
+    outputs = {"page": c.get(f"/meetings/{slug}").text, "pdf html": html[0], "snapshot": json.dumps(m.shown), "saved files": saved,
+               "search results": found, "email": mail}
+    assert "Pat Guest" in outputs["page"] and "rotator" not in outputs["page"] and mail  # the rest is recorded; the email was sent
+    for where, text in outputs.items():
+        assert "tiny" not in text.lower(), f"never_record name leaked into the {where}"

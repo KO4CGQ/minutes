@@ -1,12 +1,13 @@
 """Club config and people.
 
-People come only from the roster (the Google Sheet, or the app's own copy once moved; synced to
+People come only from the roster (the app's own roster file, synced to
 data/roster.json by `club-minutes roster`). club.yaml (local only, never in git) holds app settings.
 """
 from __future__ import annotations
 
 import datetime as dt
 import fcntl
+import hashlib
 import json
 import logging
 import os
@@ -15,14 +16,16 @@ import threading
 from dataclasses import dataclass, field, fields
 from functools import cached_property, wraps
 from pathlib import Path
+from urllib.parse import quote
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import yaml
 
-from . import regions
+from . import atomic, proxies, regions
 from .meeting import SECTIONS
 
 log = logging.getLogger(__name__)
+MEMBER_ID = re.compile(r"[a-z0-9][a-z0-9-]{0,40}")  # same as callsign.py / roster.rename_id
 
 ROOT = Path(os.environ.get("CLUB_MINUTES_ROOT", Path(__file__).resolve().parents[2]))
 _site_lock = threading.Lock()
@@ -123,8 +126,7 @@ def _agenda(raw) -> list[dict]:
 
 # Optional parts of the app, each off unless club.yaml turns it on (`modules: {chow: true}`):
 # chow: a rotation of members bringing food to meetings (the Chow page, reminders, the console's step, a missed-night fee).
-# jitsi: members join the club's own Jitsi Meet server signed in from here (meet.py; needs the jitsi: block and its secret).
-MODULES = {"chow": False, "jitsi": False}
+MODULES = {"chow": False}
 CALLSIGN = re.compile(r"^[A-Z]{1,2}\d[A-Z]{1,4}$", re.IGNORECASE)  # 4 letters: some countries issue them, and examples like N0CALL can't be anyone's
 
 
@@ -136,7 +138,7 @@ def num(v) -> int | None:
 
 def valid_email(s: str) -> bool:
     """name@example.org, no spaces, at most 254 characters. No regex: a crafted address can't make it slow."""
-    if not s or len(s) > 254 or any(ch.isspace() for ch in s) or s.count("@") != 1:
+    if not s or len(s) > 254 or any(ch.isspace() or ch in ',;:<>()[]"\\' for ch in s) or s.count("@") != 1:  # "," and the like: two recipients in a To line
         return False
     local, domain = s.split("@")
     return bool(local) and "." in domain and not domain.startswith(".") and not domain.endswith(".")
@@ -199,24 +201,24 @@ PERMISSIONS = {
     "chow": "change the chow schedule",
     "contacts": "see every member's contact details",
     "oversee": "see Roster changes and undo them",
-    "moderate": "moderate: any business item, motions, suggestions, comments, pictures, the calendar log",
+    "moderate": "moderate: any business item, motions, comments, pictures, the calendar log",
     "treasurer": "look at the Treasurer pages",
     "money": "record money and change the Treasurer settings",
     "members": "add members and edit their details",
     "emails": "change another member's email",
     "status": "change a member's status",
     "roster_emails": "get the roster emails",
-    "meet_host": "host video meetings",
+    "applications": "receive membership applications",
 }
 # The built-in roles: key: (name, what it allows until an admin changes it). The keys are older than the names:
 # "board" is Minutes editor and "minutes_editor" is Meeting leader (roles.json and the roster's columns keep the keys).
 ROLES: dict[str, tuple[str, tuple[str, ...]]] = {
-    "officer": ("Officer", ("lead", "calendar", "chow", "contacts", "oversee", "moderate", "treasurer", "meet_host")),
+    "officer": ("Officer", ("lead", "calendar", "chow", "contacts", "oversee", "moderate", "treasurer")),
     "board": ("Minutes editor", ("correct",)),
     "treasurer": ("Treasurer", ("treasurer", "money")),
     "roster_keeper": ("Roster keeper", ("members", "emails", "status")),
-    "secretary": ("Secretary", ("roster_emails",)),
-    "minutes_editor": ("Meeting leader", ("lead", "calendar", "meet_host")),
+    "secretary": ("Secretary", ("roster_emails", "applications")),
+    "minutes_editor": ("Meeting leader", ("lead", "calendar")),
     "calendar_editor": ("Calendar editor", ("calendar",)),
 }
 PICKED = ("minutes_editor", "calendar_editor")  # built-in roles given only by hand (before roles.json: the roster's ticks)
@@ -249,14 +251,218 @@ def _quorum(raw) -> dict | None:
     return out if any(v is not None for v in out.values()) else None
 
 
+# Membership applications (Admin → Site → Membership; club.yaml `membership:`): how long the link works, the vote, how
+# long a refusal lasts, what's kept. `club: invite_after_visits` is the tab's other setting. Questions: [{label, type: yesno|one|several|short|long|grid, options | rows + cols}].
+DEFAULT_STATEMENT = ("By signing, you confirm that what you've written here is true, that you've read the club's bylaws "
+                     "and agree to follow them, and that you'll pay the club's dues and fees if you become a member.")
+FIELD_DEFAULTS = {"callsign": "optional", "first_licensed": "optional", "license_class": "optional", "expires": "optional",
+                  "street": "required", "city": "required", "state": "required", "zip": "required", "phone": "optional", "occupation": "optional",
+                  "sponsor": "optional"}  # sponsor not asked: those who receive applications pick one on the Guests page
+DEFAULT_ACCEPT = "I accept these conditions, and understand my name will be listed in the club's minutes."
+# The hint under each detail on the form (Site → Membership); "" shows none. name, email and sponsor have no mode.
+HINT_FIELDS = ("name", "callsign", "first_licensed", "license_class", "expires", "street", "city", "state", "zip", "phone", "email", "occupation", "sponsor")
+DEFAULT_HINTS = {**dict.fromkeys(HINT_FIELDS, ""), "callsign": "Leave empty if you aren't licensed yet.",
+                 "sponsor": "Type the name of a member who knows you; they get an email asking them to confirm. If you don't know "
+                            "a member yet, leave it empty: the club will find you a sponsor."}
+DEFAULT_SPONSOR = "To your knowledge, the applicant is of good character, and you will help them learn the club's ways."
+DEFAULT_CLASSES = ["Technician", "General", "Amateur Extra"]  # US; a club elsewhere lists its own (club: license_classes)
+DEFAULT_INVITE = ("Hello {guest},\n\nThank you for visiting {club}. Here is your membership application:\n\n{link}\n\n"
+                  "It's yours alone, so please don't share it. It works for {days} and until you send it in.")
+# The Treasurer's amounts, for the statement and the invitation email: filled in when the club has saved that amount
+# (Treasurer → Settings, even with its pages off); a text that uses one can't be saved before it is.
+FEE_WORDS = {"dues": "the dues and how often", "initiation_fee": "the initiation fee", "certificate_fee": "the certificate's price"}
+# The club's own details (Site → Club), in every text the guest gets
+CLUB_WORDS = {"club": "the club's name", "short": "the club's callsign (or its name, for a club without one)", "address": "the club's address",
+              "phone": "the club's phone", "website": "the club's website"}
+STATEMENT_WORDS = {**CLUB_WORDS, **FEE_WORDS}  # the statement and what the sponsor confirms
+INVITE_WORDS = {"guest": "the guest's name", "first_name": "the guest's first name", **CLUB_WORDS, "link": "their application link (required)",
+                "days": "how long the link works, e.g. 30 days", "until": "the last day it works, e.g. December 5, 2026",
+                "next_meeting": "the next club meeting, e.g. Thursday, December 3 at 7:30 PM (empty if none)",
+                "visits": "how many times they have visited", "bylaws": "a link to the club's bylaws, which they can read without signing in", **FEE_WORDS}
+WELCOME_WORDS = {"guest": INVITE_WORDS["guest"], "first_name": INVITE_WORDS["first_name"], **STATEMENT_WORDS}  # the form's welcome text: only its guest sees it
+# The application PDF's section headings, as they ship; Site → Membership may reword each ("" keeps it)
+PDF_HEADINGS = {"applicant": "Applicant", "questions": "Questions", "statement": "Statement", "sponsor": "Sponsor", "club": "For the club"}
+MEMBERSHIP_DEFAULTS = {"link_days": 30, "listed_days": 0, "listed_by": "days", "vote": True, "vote_passes": "unanimous", "reapply_months": 24,
+                       "keep_days": 90, "statement": DEFAULT_STATEMENT, "questions": [], "welcome": "", "fields": FIELD_DEFAULTS,
+                       "hints": DEFAULT_HINTS, "accept": DEFAULT_ACCEPT,
+                       "invite": DEFAULT_INVITE, "sponsor_confirms": DEFAULT_SPONSOR, "club_lines": [],
+                       "keep_member": "member", "keep_member_n": 7, "keep_member_unit": "years", "keep_turned_n": 90, "keep_turned_unit": "days",
+                       "keep_withdrawn_n": 90, "keep_withdrawn_unit": "days", "directory": False, "requirements": "","requirements_pdf": False, "pdf_order": "before", "pdf_size": "normal", "pdf_headings": dict.fromkeys(PDF_HEADINGS, "")}
+PDF_ORDERS = {"before": "Before the statement", "after": "After the sponsor"}  # short: a phone's width
+KEEP_MEMBER = {"member": "While they're a member", "signed": "After it was signed", "left": "After they leave"}  # a new member's application
+KEEP_UNITS = {"days": "days", "months": "months", "years": "years"}
+PDF_SIZES = {"normal": "Normal", "small": "Small"}
+HALF_TYPES = ("yesno", "one", "several", "short", "grid")  # a question that may share a line: a long answer needs the width, a grid fits or not
+
+
+def grid_fits(rows: list[str], cols: list[str]) -> bool:
+    """Whether a grid of ticks fits half the width, on the form (wide screens) and the PDF: from its labels' lengths."""
+    chars = max(map(len, rows)) + sum(map(len, cols))
+    return 7 * chars + 24 * (len(cols) + 1) <= 340  # px on the form, the tighter of the two for most grids
+
+
+FIELD_MODES = {"required": "Required", "optional": "Optional", "hidden": "Not asked"}  # name, email and the signature are always required
+LISTED_BY = {"days": "days", "meetings": "meetings"}
+VOTE_PASSES = {"unanimous": "Unanimous", "two_thirds": "Two thirds", "majority": "A majority"}
+QUESTION_TYPES = {"yesno": "Yes or no", "one": "Pick one", "several": "Pick several", "short": "Short text", "long": "Long text", "grid": "Grid of ticks"}
+_MEMBERSHIP_RANGES = {"link_days": (1, 365), "listed_days": (0, 365), "reapply_months": (0, 120), "keep_days": (1, 3650),
+                      "keep_member_n": (1, 1200), "keep_turned_n": (1, 1200), "keep_withdrawn_n": (1, 1200)}
+
+
+def must_answer(q: dict) -> bool:
+    """A question that must be answered: its "required", else yes or no and pick one (as before the tick existed)."""
+    return bool(q.get("required", q["type"] in ("yesno", "one")))
+
+
+def answer_choices(q: dict) -> list[str]:
+    """What a question another may depend on can be answered: Yes and No, or its choices; [] for any other type."""
+    return ["Yes", "No"] if q["type"] == "yesno" else q.get("options", []) if q["type"] in ("one", "several") else []
+
+
+NO_LICENSE = "None yet"  # the form's License class for someone not licensed yet
+DETAIL_LABELS = {"license_class": "License class"}  # built-in fields a question may depend on: those with a list to pick from
+
+
+def shown(q: dict, asked: dict) -> bool:
+    """Whether a question is asked, given the answers so far (asked: a question's id or a built-in field -> its value):
+    no show_if, or any one of its {q, is} met."""
+    def met(c):
+        got = asked.get(c["q"])
+        return got == c["is"] or (isinstance(got, list) and c["is"] in got)
+    return not q.get("show_if") or any(met(c) for c in q["show_if"])
+
+
+def clean_questions(raw, details: dict | None = None) -> list[dict]:
+    """The club's own application questions, checked: each {id, label, type} plus options (one, several) or rows and cols
+    (grid), lists of distinct non-empty lines, and optionally show_if: [{q, is}, ...], shown when any is met; q is an
+    earlier question's id or a built-in field in details (field -> its choices), is one of its answers. The id is kept
+    (the editor carries it), else made from the label, the same in every process. half: two of these in a row share a
+    line, on the PDF and on a wide screen. Raises ValueError."""
+    details = details or {}
+    if not isinstance(raw, list) or len(raw) > 40:
+        raise ValueError("The questions are a list of at most 40.")
+    out = []
+    for q in raw:
+        if not isinstance(q, dict) or q.get("type") not in QUESTION_TYPES:
+            raise ValueError("Every question needs a type: " + ", ".join(QUESTION_TYPES) + ".")
+        label = " ".join(str(q.get("label") or "").split())[:200]
+        if not label:
+            raise ValueError("Every question needs its words.")
+        qid = str(q.get("id") or "")
+        if not re.fullmatch(r"[a-z0-9]{6}", qid) or any(x["id"] == qid for x in out):
+            qid = hashlib.sha256(f"{label}\n{len(out)}".encode()).hexdigest()[:6]
+        item = {"id": qid, "label": label, "type": q["type"]}
+        if "required" in q and bool(q["required"]) != must_answer(item):
+            item["required"] = bool(q["required"])  # kept only when it differs from the type's default
+        for key, need in (("options", ("one", "several")), ("rows", ("grid",)), ("cols", ("grid",))):
+            if q["type"] in need:
+                lines = list(dict.fromkeys(" ".join(str(x).split())[:100] for x in q.get(key) or [] if str(x).strip()))
+                if not lines or len(lines) > 40:
+                    raise ValueError(f"{label}: give {key} (one to 40).")
+                item[key] = lines
+        if q.get("half") and q["type"] in HALF_TYPES and (q["type"] != "grid" or grid_fits(item["rows"], item["cols"])):
+            item["half"] = True
+        conds = q.get("show_if") or []
+        conds = [conds] if isinstance(conds, dict) else conds  # one, as written by hand
+        if not isinstance(conds, list) or len(conds) > 40:
+            raise ValueError(f"{label}: \"Show only when\" is a list of answers.")
+        keep = []
+        for c in conds:
+            pq = isinstance(c, dict) and c.get("q")
+            choices = details.get(pq) if pq in details else next((answer_choices(x) for x in out if x["id"] == pq), [])
+            if not choices or c.get("is") not in choices:
+                raise ValueError(f"{label}: \"Show only when\" needs answers of a yes or no, pick one or pick several question "
+                                 "before it (or of a built-in field with a list), and each of them one of its answers.")
+            if (k := {"q": pq, "is": c["is"]}) not in keep:
+                keep.append(k)
+        if keep:
+            item["show_if"] = keep
+        out.append(item)
+    return out
+
+
+def clean_lines(raw, what: str, most: int, longest: int, at_least: int = 0) -> list[str]:
+    """A list of distinct one-line texts (license classes, the PDF's lines for the club), checked."""
+    lines = list(dict.fromkeys(" ".join(str(x).split()) for x in raw if str(x).strip())) if isinstance(raw, list) else None
+    if lines is None or not at_least <= len(lines) <= most or any(len(x) > longest for x in lines):
+        raise ValueError(f"{what}: {at_least} to {most}, each at most {longest} characters.")
+    return lines
+
+
+def question_details(fields: dict, classes: list[str] | None) -> dict:
+    """The built-in fields a question may depend on, with their choices: License class, in a ham club that asks it."""
+    return {"license_class": [*classes, NO_LICENSE]} if classes and fields.get("license_class") != "hidden" else {}
+
+
+def _membership(raw, classes: list[str] | None = None) -> dict:
+    """The membership: settings with defaults filled in. Raises ValueError for a wrong one (as for the other settings)."""
+    raw = raw or {}
+    if not isinstance(raw, dict) or set(raw) - set(MEMBERSHIP_DEFAULTS):
+        raise ValueError("club.yaml membership: has a setting the app doesn't know")
+    out = {**MEMBERSHIP_DEFAULTS, **raw}
+    for k, (lo, hi) in _MEMBERSHIP_RANGES.items():
+        if isinstance(out[k], bool) or not isinstance(out[k], int) or not lo <= out[k] <= hi:
+            raise ValueError(f"club.yaml membership: {k}: {out[k]!r} isn't a whole number from {lo} to {hi}")
+    if out["listed_by"] not in LISTED_BY:
+        raise ValueError("club.yaml membership: listed_by is days or meetings")
+    if not isinstance(out["vote"], bool) or out["vote_passes"] not in VOTE_PASSES:
+        raise ValueError("club.yaml membership: vote is true or false, vote_passes one of " + ", ".join(VOTE_PASSES))
+    if not isinstance(out["statement"], str) or len(out["statement"]) > 5000:
+        raise ValueError("club.yaml membership: statement is text of at most 5000 characters")
+    if not isinstance(out["welcome"], str) or len(out["welcome"]) > 5000:
+        raise ValueError("club.yaml membership: welcome is text of at most 5000 characters")
+    f = out["fields"]
+    if not isinstance(f, dict) or set(f) - set(FIELD_DEFAULTS) or set(f.values()) - set(FIELD_MODES):
+        raise ValueError("club.yaml membership: fields maps " + ", ".join(FIELD_DEFAULTS) + " to " + ", ".join(FIELD_MODES))
+    out["fields"] = {**FIELD_DEFAULTS, **f}
+    h = out["hints"]
+    if not isinstance(h, dict) or set(h) - set(HINT_FIELDS) or not all(isinstance(x, str) and len(x) <= 300 for x in h.values()):
+        raise ValueError("club.yaml membership: hints maps " + ", ".join(HINT_FIELDS) + " to text of at most 300 characters")
+    out["hints"] = {k: " ".join(h.get(k, DEFAULT_HINTS.get(k, "")).split()) for k in HINT_FIELDS}
+    if not isinstance(out["accept"], str) or not out["accept"].strip() or len(out["accept"]) > 300:
+        raise ValueError("club.yaml membership: accept is text of 1 to 300 characters")
+    check_invite(out["invite"])
+    out["questions"] = clean_questions(out["questions"], question_details(out["fields"], classes))
+    out["club_lines"] = clean_lines(out["club_lines"], "Lines for the club", 10, 80)
+    if not isinstance(out["sponsor_confirms"], str) or len(out["sponsor_confirms"]) > 3000:
+        raise ValueError("club.yaml membership: sponsor_confirms is text of at most 3000 characters")
+    out["sponsor_confirms"] = out["sponsor_confirms"].strip() or DEFAULT_SPONSOR
+    if not isinstance(out["requirements"], str) or len(out["requirements"]) > 1000 or not all(isinstance(out[k], bool) for k in ("requirements_pdf", "directory")):
+        raise ValueError("club.yaml membership: requirements is text of at most 1000 characters, requirements_pdf and directory true or false")
+    if out["keep_member"] not in KEEP_MEMBER or any(out[f"keep_{w}_unit"] not in KEEP_UNITS for w in ("member", "turned", "withdrawn")):
+        raise ValueError("club.yaml membership: keep_member is member, signed or left, each keep_..._unit days, months or years")
+    if out["pdf_order"] not in PDF_ORDERS or out["pdf_size"] not in PDF_SIZES:
+        raise ValueError("club.yaml membership: pdf_order is before or after, pdf_size normal or small")
+    h = out["pdf_headings"]
+    if not isinstance(h, dict) or set(h) - set(PDF_HEADINGS) or not all(isinstance(x, str) and len(x) <= 60 for x in h.values()):
+        raise ValueError("club.yaml membership: pdf_headings maps " + ", ".join(PDF_HEADINGS) + " to text of at most 60 characters")
+    out["pdf_headings"] = {k: " ".join(h.get(k, "").split()) for k in PDF_HEADINGS}
+    return out
+
+
+def check_words(text, allowed: dict, what: str) -> None:
+    """No {word} in a text that the app doesn't fill in (what: the text's name, for the message)."""
+    if bad := [w for w in re.findall(r"\{([^{}]*)\}", text) if w not in allowed]:
+        raise ValueError(f"{what} can use only " + ", ".join("{" + w + "}" for w in allowed) + f"; not {{{bad[0]}}}.")
+
+
+def check_invite(text) -> None:
+    """The invitation email's words: plain text with {link} in it, and no {word} the app doesn't fill in."""
+    if not isinstance(text, str) or len(text) > 5000:
+        raise ValueError("club.yaml membership: invite is text of at most 5000 characters")
+    if "{link}" not in text:
+        raise ValueError("The invitation email needs {link} in it, or the guest can't apply.")
+    if bad := [w for w in re.findall(r"\{([^{}]*)\}", text) if w not in INVITE_WORDS]:
+        raise ValueError("The invitation email can use only " + ", ".join("{" + w + "}" for w in INVITE_WORDS) + f"; not {{{bad[0]}}}.")
+
+
 # Settings an admin may change on Admin → Site (saved in site-settings.json, over club.yaml's): (section, key).
-# Never sign-in, admins, email test mode or AI: a mistake there locks people out or needs the server anyway.
+# Never sign-in, admins or email test mode: a mistake there locks people out or needs the server anyway.
 SITE_KEYS = {("club", k) for k in ("date_formats", "name", "callsign", "meeting_day", "meeting_time", "timezone",
-                                    "invite_after_visits", "remind_days_before", "public_calendars", "supports_app", "pictures_per_day", "names")} | {
+                                    "invite_after_visits", "remind_days_before", "public_calendars", "supports_app", "pictures_per_day", "names", "ham", "license_classes", "address", "phone", "website")} | {
     ("meeting", "sections"), ("meeting", "quorum"), ("modules", "chow"), ("calendar", "holidays"), ("calendar", "extra_holidays"), ("calendar", "elections"),
-    ("bylaws", "refs"), ("bylaws", "arrears_note"), ("treasurer", "certificate"), ("privacy", "never_record"),
-    ("", "offices"), ("", "roster_keepers"), ("jitsi", "rooms"), ("jitsi", "adhoc"), ("modules", "jitsi"),
-    ("jitsi", "domain"), ("jitsi", "app_id")}  # "": a top-level club.yaml setting
+    ("bylaws", "refs"), ("bylaws", "arrears_note"), ("treasurer", "certificate"), ("privacy", "never_record"), ("privacy", "treasurer_log_years"),
+    ("", "offices"), ("", "roster_keepers"), ("auth", "trusted_proxies"), ("webhooks", "url"), ("webhooks", "kinds")} | {("membership", k) for k in MEMBERSHIP_DEFAULTS}  # "": a top-level club.yaml setting
 
 
 # club.yaml settings renamed since 1.0.0: (section, old name) -> (section, new name). The old name keeps working
@@ -316,7 +522,7 @@ class Club:
         """Set Site page settings together ({(section, key): value}; None: back to club.yaml's). Checked as the app
         checks club.yaml at start, then used at once; a ValueError says what's wrong and nothing changes."""
         with _site_lock:  # two admins saving at once: one after the other, neither lost
-            if bad := [f"{s}: {k}" for s, k in values if (s, k) not in SITE_KEYS]:
+            if bad := [f"{s}: {k}" for s, k in values if (s, k) not in SITE_KEYS and not (s in ("plugins", "plugin_hold") and re.fullmatch(r"[a-z0-9]+", k))]:
                 raise ValueError(f"{', '.join(bad)} can't be changed here.")
             site = self.site_settings
             for (section, key), value in values.items():
@@ -334,14 +540,14 @@ class Club:
                 set_dates(self.info.get("date_formats"))  # the probe may have set the shared formats already
                 raise
             p = DATA / "site-settings.json"
-            tmp = p.with_suffix(".tmp")
-            tmp.write_text(json.dumps(site, indent=1))
-            tmp.replace(p)
+            atomic.write(p, json.dumps(site, indent=1))
             self._configure(cfg)
 
     def _configure(self, cfg: dict) -> None:
         """The settings, from club.yaml with the Site page's on top. Raises ValueError for a wrong one."""
         self.info = cfg.get("club", {})
+        self.license_classes = clean_lines(self.info.get("license_classes", DEFAULT_CLASSES), "club.yaml club: license_classes", 20, 30, 1)
+        self.membership = _membership(cfg.get("membership"), self.license_classes if self.ham else None)
         for k, lo, hi in (("invite_after_visits", 1, 50), ("remind_days_before", 0, 60)):  # read later, so checked now
             v = self.info.get(k)
             if v is not None and (isinstance(v, bool) or not isinstance(v, int) or not lo <= v <= hi):
@@ -349,11 +555,15 @@ class Club:
         set_dates(self.info.get("date_formats"))  # one club per process: the last Club loaded sets them
         self._yaml_links = cfg.get("links", [])  # until an admin edits them on the Links page (links.json)
         self.auth = cfg.get("auth") or {}
+        self.trusted_proxies = proxies.parse(self.auth.get("trusted_proxies") or [])
         self.email = cfg.get("email") or {}
         self.never_record = [" ".join(str(x).split()) for x in (cfg.get("privacy") or {}).get("never_record") or [] if str(x).strip()]
         self.redact = [_n(x) for x in self.never_record]
-        self.ai = cfg.get("ai") or {}  # AI assistance (ai.py): model, and whether it's on
-        self.admins = {str(x).lower() for x in cfg.get("admins") or []}  # may turn on admin mode (callsign ids)
+        years = (cfg.get("privacy") or {}).get("treasurer_log_years", 7)  # how long treasurer-log.jsonl is kept
+        if years != "forever" and (isinstance(years, bool) or not isinstance(years, int) or not 3 <= years <= 100):
+            raise ValueError("Keep the Treasurer's log for a whole number of years from 3 to 100, or forever.")
+        self.treasurer_log_years = years
+        self.admins = {str(x).lower() for x in cfg.get("admins") or []}  # may turn on admin mode (member ids or current callsigns)
         # Offices whose holders add new members to the roster (the Secretary keeps it, usually).
         self.offices = cfg.get("offices") or []  # the bylaws' offices (offices.py); a default list if empty
         self.roster_keepers = [str(x).lower() for x in cfg.get("roster_keepers") or ["Secretary", "Treasurer"]]
@@ -369,21 +579,28 @@ class Club:
         for k in ("holidays", "elections"):
             regions.check(k, self.calendar.get(k))  # a misspelled region stops the app at start, with what's wrong
         regions.parse_extra(self.calendar.get("extra_holidays"))
+        self.plugins_on = {k for k, v in (cfg.get("plugins") or {}).items() if v}  # installed plugins an admin ticked (plugins.py)
+        self.plugins_hold = {k for k, v in (cfg.get("plugin_hold") or {}).items() if v}  # an update that doesn't fit them waits
         self.modules = {**MODULES, **{k: bool(v) for k, v in (cfg.get("modules") or {}).items() if k in MODULES}}
 
     @property
-    def meeting_weekday(self) -> int:
-        """The weekly meeting's day (Monday 0), from club.yaml `club: meeting_day:`. Required: no club's day is a default."""
+    def meeting_weekday(self) -> int | None:
+        """The seed's day (Monday 0), from club.yaml `club: meeting_day:`: optional, used once to make the first meeting
+        series (events.ensure_meeting). None if missing; a wrong one stops the start."""
         day = str(self.info.get("meeting_day") or "").strip().lower()
+        if not day:
+            return None
         if day not in WEEKDAYS:
             raise ValueError(f"club.yaml club: meeting_day: {self.info.get('meeting_day')!r} isn't a day of the week (e.g. Thursday)")
         return WEEKDAYS.index(day)
 
     @property
-    def meeting_time(self) -> str:
-        """The meeting's start, "HH:MM" (24-hour), from club.yaml `club: meeting_time:`. Required. Unquoted, YAML reads
-        19:30 as 1170 (minutes): taken as that time, not an error."""
+    def meeting_time(self) -> str | None:
+        """The seed's start, "HH:MM" (24-hour), from club.yaml `club: meeting_time:`: optional, like meeting_day. Unquoted,
+        YAML reads 19:30 as 1170 (minutes): taken as that time, not an error."""
         raw = self.info.get("meeting_time")
+        if raw is None or raw == "":
+            return None
         t = f"{raw // 60:02d}:{raw % 60:02d}" if isinstance(raw, int) and not isinstance(raw, bool) else str(raw or "").strip()
         if not re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", t):
             raise ValueError(f"club.yaml club: meeting_time: {raw!r} isn't a time like \"19:30\" (24-hour, in quotes)")
@@ -421,14 +638,27 @@ class Club:
         return f" (bylaws {ref})" if ref else ""
 
     @property
+    def ham(self) -> bool:
+        """An amateur radio club: callsigns and license classes are shown and asked for. Unset: on when the club has a callsign."""
+        return bool(self.info["ham"]) if self.info.get("ham") is not None else bool(self.info.get("callsign"))
+
+    @property
     def label(self) -> str:
-        """What the club is called in subjects, titles and sign-offs: its callsign, else its name, else "Club"
-        (a new server before Site is filled in)."""
-        return " ".join(str(self.info.get("callsign") or self.info.get("name") or "Club").split())
+        """What the club is called in subjects, titles and sign-offs: its callsign (an amateur radio club), else its name,
+        else "Club" (a new server before Site is filled in)."""
+        return " ".join(str((self.ham and self.info.get("callsign")) or self.info.get("name") or "Club").split())
+
+    @property
+    def sign_off(self) -> str:
+        """How emails end, before the app's name."""
+        return "73," if self.ham else "Thanks,"
 
     def has(self, module: str) -> bool:
         """Whether an optional part of the app is turned on in club.yaml (`modules:`)."""
         return self.modules.get(module, False)
+
+    def plugin_on(self, name: str) -> bool:
+        return name in self.plugins_on
 
     @property
     def links(self) -> list[dict]:
@@ -442,15 +672,21 @@ class Club:
 
     def save_links(self, links: list[dict]) -> None:
         p = DATA / "links.json"
-        tmp = p.with_suffix(".tmp")
-        tmp.write_text(json.dumps(links, indent=1))
-        tmp.replace(p)
+        atomic.write(p, json.dumps(links, indent=1))
 
     def _load(self, roster: list[dict]) -> None:
         known = {f.name for f in fields(Member)}
         self.members: dict[str, Member] = {}
-        for d in roster:
-            self.members[d["id"]] = Member(**{k: v for k, v in d.items() if k in known})
+        calls: set[str] = set()  # callsigns of rows kept so far: a later row can't take one as its id (the reverse is a legit reissued call)
+        for n, d in enumerate(roster, 1):
+            mid = d.get("id")
+            # A hand-edited roster must not let one row replace another member (their email decides who signs in as them).
+            if not (isinstance(mid, str) and MEMBER_ID.fullmatch(mid)) or mid in self.members or mid in calls:
+                log.warning("Roster row %d skipped: its id is malformed, repeated or another member's callsign.", n)
+                continue
+            self.members[mid] = Member(**{k: v for k, v in d.items() if k in known})
+            if d.get("callsign") and d["callsign"].lower() != mid:
+                calls.add(d["callsign"].lower())
         self._auto_short_names()
         # A former callsign (e.g. before a vanity change) listed in aliases maps to the member. Never another member's
         # current callsign, and never one two members both list: else typing an admin's callsign into your own
@@ -461,6 +697,9 @@ class Club:
                 if CALLSIGN.match(a):
                     claims.setdefault(a.lower(), set()).add(m.id)
         self.former_ids = {a: next(iter(ids)) for a, ids in claims.items() if len(ids) == 1 and a not in self.members}
+        # A current callsign that isn't the member's id (their id stayed when the callsign changed): club.yaml may name it.
+        self._by_call = {m.callsign.lower(): m.id for m in self.members.values()
+                         if m.callsign and m.callsign.lower() != m.id and m.callsign.lower() not in self.members}
         for m in self.members.values():  # callsign aliases aren't name spellings
             m.aliases = [a for a in m.aliases if not CALLSIGN.match(a)]
         if (picked := self._picked()) is not None:  # roles.json, once there is one, over the roster's old ticks
@@ -468,6 +707,8 @@ class Club:
                 for k in PICKED:
                     setattr(m, k, m.id in picked.get(k, []))
         self.__dict__.pop("_speaker_patterns", None)  # cached; rebuilt from the new names
+        if self.members and (stale := sorted(a for a in self.admins if self._admin_id(a) not in self.members)):
+            log.warning("admins: in club.yaml names no current member: %s (a member id or a current callsign counts; a former one doesn't)", ", ".join(stale))
 
     def refresh(self) -> bool:
         """Reload people if the roster cache changed on disk (e.g. the nightly sync). Cheap: one stat."""
@@ -482,7 +723,23 @@ class Club:
 
     def canonical(self, mid: str) -> str:
         """Current id for a member id that may be an old callsign."""
-        return self.former_ids.get(mid, mid)
+        if mid in self.members:  # an id is always its own member, even if someone now holds that callsign
+            return mid
+        return self.former_ids.get(mid) or self._by_call.get(mid, mid)
+
+    def resolve(self, who: str) -> str | None:
+        """The member id for a callsign (current or former) or an id, in any capitals; a callsign wins. None if no member."""
+        w = who.strip().lower()
+        for m in self.members.values():
+            if (m.callsign or "").lower() == w:
+                return m.id
+        w = self.former_ids.get(w, w)
+        return w if w in self.members else None
+
+    def member_url(self, mid: str) -> str:
+        """The address of a member's page: their lowercase callsign (an amateur radio club), else their id."""
+        m = self.members.get(self.canonical(mid))
+        return "/members/" + quote(m.callsign.lower() if m and m.callsign and self.ham else m.id if m else mid, safe="")
 
     def _auto_short_names(self) -> None:
         """A member's short name is their first name, plus as much of their last name as tells them apart from others
@@ -561,6 +818,11 @@ class Club:
                       "offices": [offs[o.lower()] for o in t.get("offices", self._default_offices(k)) if o.lower() in offs],
                       "members": [self.canonical(i) for i in picked or [] if self.canonical(i) in self.members],
                       "builtin": k in ROLES, "edited": bool(t)}
+        for p in PERMISSIONS:  # a permission newer than the saved table (no role has it): the built-ins that ship with it
+            if not any(p in r["perms"] for r in out.values()):
+                for k, (_n, perms) in ROLES.items():
+                    if p in perms:
+                        out[k]["perms"] = [q for q in PERMISSIONS if q in out[k]["perms"] or q == p]
         return out
 
     def save_roles(self, table: dict[str, dict]) -> None:
@@ -570,6 +832,10 @@ class Club:
             raise ValueError(f"The built-in roles can't be removed: {', '.join(missing)}.")
         offs = {o["title"].lower(): o["title"] for o in self.office_list()}
         names, out = set(), {}
+        # a plugin's permissions stay on a role while the plugin is off or not loaded: no form shows them then
+        stored = (self._picked() or {}).get("table") or {}
+        hidden = {k: [x for x in (stored.get(k) or {}).get("perms", []) if "." in x
+                      and (x not in PERMISSIONS or not self.plugin_on(x.split(".")[0]))] for k in table}
         for k, r in table.items():
             name = " ".join(str(r.get("name") or "").split())[:40]
             if not name:
@@ -578,19 +844,18 @@ class Club:
                 raise ValueError(f"Two roles can't both be called {name}.")
             names.add(name.lower())
             perms = {p for p in r.get("perms", []) if p in PERMISSIONS} | ({"treasurer"} if "money" in r.get("perms", []) else set())
-            out[k] = {"name": name, "perms": [p for p in PERMISSIONS if p in perms],
+            perms |= {x for x in hidden[k] if x in PERMISSIONS}
+            out[k] = {"name": name, "perms": [p for p in PERMISSIONS if p in perms] + [x for x in hidden[k] if x not in PERMISSIONS],
                       "offices": [offs[o.lower()] for o in r.get("offices", []) if o.lower() in offs],
                       "members": sorted({self.canonical(i) for i in r.get("members", []) if self.canonical(i) in self.members})}
-        if lost := [PERMISSIONS[p] for p in PERMISSIONS if not any(p in r["perms"] for r in out.values())]:
+        if lost := [PERMISSIONS[p] for p in PERMISSIONS if "." not in p and not any(p in r["perms"] for r in out.values())]:
             raise ValueError(f"No role would be allowed to {lost[0]}: give it to at least one role.")
         rj = {k: r["members"] for k, r in out.items()}
         rj["table"] = {k: {"name": r["name"], "perms": r["perms"], "offices": r["offices"]} for k, r in out.items()
                        if k not in ROLES or (r["name"], tuple(r["perms"]), r["offices"])
                        != (ROLES[k][0], tuple(p for p in PERMISSIONS if p in ROLES[k][1]), self._default_offices(k))}
         p = DATA / "roles.json"
-        tmp = p.with_suffix(".tmp")
-        tmp.write_text(json.dumps(rj, indent=1))
-        tmp.replace(p)
+        atomic.write(p, json.dumps(rj, indent=1))
         for m in self.members.values():
             for k in PICKED:
                 setattr(m, k, m.id in rj[k])
@@ -647,23 +912,26 @@ class Club:
     @property
     def all_admins(self) -> set[str]:
         """club.yaml's and the app's admins, less any suspended by the officers (recovery.py)."""
-        return {self.canonical(a) for a in self.admins | self.app_admins} - self.suspended  # club.yaml may still have an old call
+        return {self._admin_id(a) for a in self.admins | self.app_admins} - self.suspended
+
+    def _admin_id(self, a: str) -> str:
+        """A member id, or the member who now holds that callsign; never through a former callsign (an alias), which
+        anyone could list for a stale entry and so become that admin."""
+        return a if a in self.members else self._by_call.get(a, a)
 
     @property
     def suspended(self) -> set[str]:
         """Admins suspended by a recovery: their admin rights don't count, club.yaml's included; another admin lifts it."""
         p = DATA / "admins-suspended.json"
         try:
-            return {self.canonical(a) for a in json.loads(p.read_text())} if p.exists() else set()
+            return {self._admin_id(a) for a in json.loads(p.read_text())} if p.exists() else set()
         except (OSError, ValueError, TypeError):
             log.exception("%s is damaged; nobody is suspended", p)
             return set()
 
     def save_suspended(self, ids: set[str]) -> None:
         p = DATA / "admins-suspended.json"
-        tmp = p.with_suffix(".tmp")
-        tmp.write_text(json.dumps(sorted(ids)))
-        tmp.replace(p)
+        atomic.write(p, json.dumps(sorted(ids)))
 
     @property
     def active_admins(self) -> set[str]:
@@ -672,9 +940,12 @@ class Club:
 
     def save_app_admins(self, ids: set[str]) -> None:
         p = DATA / "admins.json"
-        tmp = p.with_suffix(".tmp")
-        tmp.write_text(json.dumps(sorted(ids)))
-        tmp.replace(p)
+        atomic.write(p, json.dumps(sorted(ids)))
+
+    def admin_listed(self, who: str) -> bool:
+        """Whether an id or callsign is on an admin list (club.yaml, the app's, suspended), whoever holds it now: handing
+        it to a new member would make them an admin."""
+        return who.strip().lower() in {str(a).lower() for a in self.admins | self.app_admins | self.suspended}
 
     def is_admin(self, mid: str | None) -> bool:
         """Listed under admins: in club.yaml or added in the app. Admin rights apply only while admin mode is on."""
@@ -749,7 +1020,7 @@ class Club:
 
     def mentionable(self) -> list[dict]:
         """Who the @ picker offers: the Active members, as the page's JSON (static/format.js)."""
-        return [{"id": m.id, "name": m.name, "short": self.shown_name(m.id), "callsign": m.callsign}
+        return [{"id": m.id, "name": m.name, "short": self.shown_name(m.id), "callsign": m.callsign if self.ham else None}
                 for m in self.members.values() if m.status.lower() == "active" and self.known_name(m.id)]
 
     def unnamed(self, text: str, mid: str | None) -> str:

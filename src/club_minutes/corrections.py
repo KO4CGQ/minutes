@@ -28,11 +28,11 @@ _saving = threading.Lock()  # two corrections saved at once can't both become ve
 
 
 def may_correct(club, m: Meeting, mid: str | None, admin: bool = False) -> bool:
-    """The meeting's leader or recorder, any board member (anyone holding an office: the "correct" permission), or an
-    admin in admin mode. Only minutes in the archive: a draft is still the console's."""
+    """The meeting's leader or recorder while they still have the lead permission, any board member (anyone holding an
+    office: the "correct" permission), or an admin in admin mode. Only minutes in the archive: a draft is still the console's."""
     if m.status == "draft" or not mid and not admin:
         return False
-    return admin or club.may(mid, "correct") or mid in (m.leader, m.recorder)
+    return admin or club.may(mid, "correct") or mid in (m.leader, m.recorder) and club.may(mid, "lead")
 
 
 def version_path(archive: Archive, slug: str, v: int):
@@ -67,6 +67,8 @@ def correct(archive: Archive, slug: str, by: str, reason: str, version: int, new
             raise ValueError("Nothing was changed.")
         d = archive.root / slug
         shutil.copy2(d / "minutes.md", version_path(archive, slug, m.version))
+        if m.quorum:
+            m.quorum = _requorum(archive.club, m.quorum, {*m.in_person, *m.remote}, {*new.in_person, *new.remote})
         m.in_person, m.remote, m.guests, m.visitors = new.in_person, new.remote, new.guests, new.visitors
         m.sections = new.sections
         m.version += 1
@@ -84,6 +86,18 @@ def correct(archive: Archive, slug: str, by: str, reason: str, version: int, new
         finally:
             archive.reload()  # m is the archive's own: if the save failed, back to what's on disk
         return archive.by_slug[slug]
+
+
+def _requorum(club, q: dict, old: set[str], new: set[str]) -> dict:
+    """The saved quorum record after attendance changed: the rule and the members counted that night stay (the record keeps
+    no ids, so today's roster only sorts the people who were added or removed into Active/officer); present and officers
+    move by them. shortcut: a member who left the Active list since counts as a guest here, when they're added or removed."""
+    active, officers = club.quorum_ids()
+    step = lambda ids: (sum(x in active for x in ids), sum(x in officers for x in ids))
+    (a, ao), (r, ro) = step(new - old), step(old - new)
+    q = {**q, "present": q["present"] + a - r} | ({"officers": q["officers"] + ao - ro} if "officers" in q else {})
+    q["met"] = q["present"] >= q.get("needed", 0) and q.get("officers", 0) >= q.get("officers_needed", 0)
+    return q
 
 
 def mark_reviewed(archive: Archive, slug: str, by: str) -> Meeting:
@@ -232,7 +246,7 @@ def email_notice(archive: Archive, slug: str, what_changed: list[str], make_pdf,
     changed = "\n".join(f"- {x}" for x in what_changed[:30]) + (f"\n- and {len(what_changed) - 30} more" if len(what_changed) > 30 else "")
     body = (f"The minutes of {date} have been corrected (version {m.version}) by {who.name if who else 'an officer'}:\n"
             f"{c['reason']}\n\nWhat changed:\n{changed}\n\nThe corrected minutes: {url} (the PDF is attached)\n\n"
-            f"To get a link instead of the PDF, or stop these emails: {url.split('/meetings/')[0]}/profile/email\n\n73,\n{club.label}")
+            f"To get a link instead of the PDF, or stop these emails: {url.split('/meetings/')[0]}/profile/email\n\n{club.sign_off}\n{club.label}")
     return send_to_members(archive, slug, f"{club.label} meeting minutes, {date} (corrected)", body, " (the PDF is attached)",
                            make_pdf, reply_address(who), name)
 

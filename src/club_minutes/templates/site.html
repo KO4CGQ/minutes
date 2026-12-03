@@ -1,20 +1,42 @@
-{% extends "base.html" %}{% block title %}Site{% endblock %}{% block body %}
-<h1>Site</h1>
+{% extends "base.html" %}{% from "_icons.html" import icon %}{% block title %}Site{% endblock %}{% block body %}
+{% include "_site_head.html" %}
 {# a setting an admin changed here (it now wins over the server's club.yaml); nothing for the rest #}
 {# always a cell, empty unless changed here: the form grids (.fmtgrid) count on it, or every row after shifts #}
+{# The {placeholders} a text can use, with what each fills in today (a word with no value shows why) and where it's changed, in a new tab: the text being typed stays #}
+{# opens in a popover dialog (no script needed); id: unique on the page, what: the text it's for, in its title #}
+{% macro words(list, id, what) %}{% set fee = ('/treasurer?tab=settings', 'Treasurer → Settings') if may_money else None %}
+{% set c = ('/admin/site/club', 'Site → Club') %}{% set where = {'club': c, 'short': c, 'address': c, 'phone': c, 'website': c, 'dues': fee, 'initiation_fee': fee, 'certificate_fee': fee} %}
+<button type="button" class="wordsbtn" popovertarget="w-{{ id }}" aria-label="Placeholders you can use in {{ what }}">{{ icon('info') }} Placeholders you can use</button>
+<div popover id="w-{{ id }}" class="modal wide" aria-labelledby="w-{{ id }}-t"><button type="button" class="calclose" popovertarget="w-{{ id }}" popovertargetaction="hide" aria-label="Close">{{ emoji('✖️', 'x') }}</button>
+<div class="body"><h2 id="w-{{ id }}-t">Placeholders you can use in {{ what }}</h2><dl class="wordlist">
+{% for w, what in list.items() %}<dt><code>{{ '{' ~ w ~ '}' }}</code></dt><dd>{{ what[:1]|upper }}{{ what[1:] }}<br><span class="muted">Now:</span> {% if w not in word_values %}<span class="muted">set for each guest</span>{% elif word_values[w] is none %}<span class="muted">not saved yet (built-in: {{ word_builtin.get(w, '') }})</span>{% elif word_values[w] %}<strong>{{ word_values[w] }}</strong>{% else %}<span class="muted">empty</span>{% endif %}{% if w in where %}<br>{% if where[w] %}<a href="{{ where[w][0] }}" target="_blank" rel="noopener" title="On {{ where[w][1] }}, in a new tab">{{ 'set' if w in word_values and word_values[w] is none else 'change' }} it<span class="sr"> on {{ where[w][1] }} (opens in a new tab)</span></a>{% else %}<span class="muted">set by the Treasurer</span>{% endif %}{% endif %}</dd>{% endfor %}</dl>
+<p class="hint">Each is filled in as it is on the day the text is sent. A text using an amount can't be saved until the amount is saved on the Treasurer pages. A change made in the other tab shows here once this page is reloaded.</p></div></div>{% endmacro %}
 {% macro origin(k) %}<span class="muted small">{% if k in set_here or k in here_keys %}Changed here{% endif %}</span>{% endmacro %}
-<nav class="tabs" aria-label="Sections">{% for t, label in tabs %}<a href="/admin/site/{{ t }}" class="{{ 'on' if tab == t }}"{% if tab == t %} aria-current="page"{% endif %}>{{ label }}</a>{% endfor %}</nav>
+{# a list editor: one box per item, ▲ ▼ ✕ beside each and + Add below (script at the end); without the script, the boxes and one empty box to add one #}
+{% macro line_row(name, x, what, maxlength) %}<div class="linerow" data-row><input name="{{ name }}" value="{{ x }}" maxlength="{{ maxlength }}" aria-label="{{ what }}{{ ': ' ~ x if x }}"><span class="moves"><button type="button" class="btn small ghost" data-move="-1" aria-label="Move {{ x or 'it' }} up" hidden>▲</button><button type="button" class="btn small ghost" data-move="1" aria-label="Move {{ x or 'it' }} down" hidden>▼</button><button type="button" class="btn small ghost" data-drop aria-label="Remove {{ x or 'it' }}" hidden>✕</button></span></div>{% endmacro %}
+{% macro lines(name, items, what, add, maxlength=100, label_id='') %}<div class="lines" role="group"{% if label_id %} aria-labelledby="{{ label_id }}"{% endif %}>
+<div class="lineslist">{% for x in items %}{{ line_row(name, x, what, maxlength) }}{% endfor %}</div><noscript>{{ line_row(name, '', what, maxlength) }}</noscript>
+<template>{{ line_row(name, '', what, maxlength) }}</template>
+<button type="button" class="btn small ghost" data-addline hidden>+ {{ add }}</button></div>{% endmacro %}
 {% if error %}<p class="msg err">{{ error }}</p>{% endif %}{% if note %}<p class="msg ok">{{ note }}</p>{% endif %}
 {% if tab == 'club' %}
-<p class="muted">The club's name and callsign, and when it meets. Each change is in the admin log. A value set here wins over club.yaml on the server; the rest follow club.yaml.</p>
+<p class="muted">The club's name, whether it's an amateur radio club (and its callsign), and its time zone. Each change is in the admin log. A value set here wins over club.yaml on the server; the rest follow club.yaml.</p>
 <form method="post" action="/admin/site/club" class="profile siteclub">
 <div class="card sitesec"><h2>The club</h2>
 <div class="fmtgrid">
 <label for="c-name">Name</label><input id="c-name" name="name" value="{{ club.info.name or '' }}" required maxlength="80">{{ origin('name') }}
-<label for="c-call">Callsign</label><input id="c-call" name="callsign" value="{{ club.info.callsign or '' }}" required maxlength="12" pattern="[A-Za-z0-9\/]{3,12}" autocapitalize="characters" spellcheck="false">{{ origin('callsign') }}
+<label for="c-ham">Amateur radio club</label><label class="check"><input id="c-ham" type="checkbox" name="ham" value="1"{{ ' checked' if club.ham }} data-confirm-off="Hide callsigns and license classes everywhere? {{ ham_count }} member{{ ' has' if ham_count == 1 else 's have' }} one; they're kept and come back if you tick this again."> <span>Members have callsigns and license classes</span></label>{{ origin('ham') }}
+{% if club.ham %}<span id="c-classes">License classes</span>{{ lines('license_classes', club.license_classes, 'License class', 'Add a class', 30, 'c-classes') }}{{ origin('license_classes') }}{% endif %}
+{% if club.ham %}<label for="c-call">Callsign</label><input id="c-call" name="callsign" value="{{ club.info.callsign or '' }}" maxlength="12" pattern="[A-Za-z0-9\/]{3,12}" autocapitalize="characters" spellcheck="false">{{ origin('callsign') }}{% endif %}
+<label for="c-addr">Address</label><input id="c-addr" name="address" value="{{ club.info.address or '' }}" maxlength="150" autocomplete="off" placeholder="Optional">{{ origin('address') }}
+<label for="c-phone">Phone</label><input id="c-phone" name="phone" value="{{ club.info.phone or '' }}" maxlength="40" autocomplete="off" placeholder="Optional">{{ origin('phone') }}
+<label for="c-web">Website</label><input id="c-web" name="website" value="{{ club.info.website or '' }}" maxlength="100" autocomplete="off" placeholder="Optional, e.g. example.org">{{ origin('website') }}
+<label for="c-tz">Time zone</label><input id="c-tz" name="timezone" list="zones" value="{{ club.timezone }}" required autocomplete="off" spellcheck="false">{{ origin('timezone') }}
 <label for="c-app">App name</label><input id="c-app" name="app_name" value="{{ app_name() if app_name() != default_name else '' }}" maxlength="60" placeholder="{{ default_name }}">{% if app_name() != default_name %}<span class="muted small">Changed here</span>{% else %}<span></span>{% endif %}
 </div>
-<p class="hint">The app name is in the top bar, page titles, the sign-in page, emails ("73, {{ app_name() }}") and the name a phone shows for a passkey. Empty: "{{ default_name }}".</p></div>
+<p class="hint">Unticked, callsigns and license classes aren't shown or asked for anywhere (they stay in the roster), and the club's name stands in for its callsign. {% if club.ham %}The club's callsign is optional.{% else %}Tick this and save to see the club's callsign again.{% endif %}</p>
+<p class="hint">The club's address, phone and website are printed under its name at the top of the membership application's PDF; each may be empty.</p>
+<p class="hint">The app name is in the top bar, page titles, the sign-in page, emails ("{{ club.sign_off }} {{ app_name() }}") and the name a phone shows for a passkey. Empty: "{{ default_name }}".</p></div>
 <div class="card sitesec"><h2>Names {{ origin('names') }}</h2>
 {% set full = club.info.get('names') == 'full' %}
 <div role="radiogroup" aria-label="Names">
@@ -23,44 +45,34 @@
 <p class="hint">How members' names show in brief across the app: the name leading each community report in the minutes and their PDF (minutes already published keep the names they had), owners in Old and New Business (minutes made from now on), comments, the chow schedule and search.</p>
 </div>
 <div class="card sitesec"><h2>Meetings</h2>
-<div class="fmtgrid">
-<label for="c-day">Day</label><select id="c-day" name="meeting_day">{% for d in weekdays %}<option{{ ' selected' if d|lower == (club.info.meeting_day or '')|lower }}>{{ d }}</option>{% endfor %}</select>{{ origin('meeting_day') }}
-<label for="c-time">Starts at</label><input id="c-time" type="time" name="meeting_time" value="{{ club.meeting_time }}" required>{{ origin('meeting_time') }}
-<label for="c-tz">Time zone</label><input id="c-tz" name="timezone" list="zones" value="{{ club.timezone }}" required autocomplete="off" spellcheck="false">{{ origin('timezone') }}
-<label for="c-where">Where</label><input id="c-where" name="where" value="{{ meeting_where[0] }}" maxlength="200" placeholder="123 Main St, Anytown"><span class="muted small">On the calendar</span>
-<label for="c-online">Online link</label><input id="c-online" type="url" name="online" value="{{ meeting_where[1] }}" maxlength="500" placeholder="https://meet.example.com/abc"><span class="muted small">On the calendar</span>
-<input type="hidden" name="shown_where" value="{{ meeting_where[0] }}"><input type="hidden" name="shown_online" value="{{ meeting_where[1] }}">
-<label for="c-since">Starting</label><input id="c-since" type="date" name="since" value="{{ sample }}" min="{{ sample }}" required><span></span>
-</div>
+<p class="hint">Meeting nights are set on the <a href="/calendar">calendar</a>: tick <b>Club meeting</b> on a repeating Club events entry. Its place and online link are changed there too, from a date on ("this and following dates").</p>
 <datalist id="zones">{% for z in zones %}<option value="{{ z }}">{% endfor %}</datalist>
-<p class="hint">Every week on this day, as the weekly meeting on the Club events calendar. A new day, time, Where or online link changes the meeting there from the Starting date on; earlier dates stay as they were. Where and the online link show the next meeting's; only what you change here is applied, so a different place already planned for a later date stays. Where is the place; the online link (Zoom, Meet, Teams…) shows as a Join online button on the calendar and goes to phones' calendars too. One date (a holiday, a new place for a night) is changed on the calendar itself. Chow nights come from the chow schedule on the Chow page: the app says if any are on the old day.</p>
 </div>
 <p class="row"><button class="btn">Save</button> <button type="button" class="btn ghost" data-discard hidden>Discard changes</button></p>
 </form>
-{% if set_here %}<form method="post" action="/admin/site/club" data-confirm="Go back to club.yaml's name, callsign, names, meeting day and time and time zone?"><input type="hidden" name="back" value="1"><button class="btn small ghost">Back to club.yaml</button></form>{% endif %}
+{% if set_here %}<form method="post" action="/admin/site/club" data-confirm="Go back to club.yaml's name, callsign, names and time zone?"><input type="hidden" name="back" value="1"><button class="btn small ghost">Back to club.yaml</button></form>{% endif %}
 {% elif tab == 'agenda' %}
-<p class="muted">The meeting's sections, in order, as the leader console and the minutes show them, and two reminders. Each change is in the admin log. Changes here win over club.yaml on the server. Published minutes keep the sections and order they had.</p>
+<p class="muted">The meeting's sections, in order, as the leader console and the minutes show them, and a reminder and the quorum. Each change is in the admin log. Changes here win over club.yaml on the server. Published minutes keep the sections and order they had.</p>
 <form method="post" action="/admin/site/agenda" class="profile siteagenda">
 <input type="hidden" name="rows" value="{{ agenda|length }}">
 <div class="card sitesec"><h2>Sections {{ origin('sections') }}</h2>
-<p class="hint">Tick the ones the meeting uses; the numbers set the order (lowest first). A hint is shown to the leader in the console under that section. Attendance always comes first.</p>
+<p class="hint">Tick the ones the meeting uses; ▲ and ▼ set the order. A hint is shown to the leader in the console under that section. Attendance always comes first.</p>
 <div class="agendagrid">
-<span class="muted small agh">Use</span><span class="muted small agh">Place</span><span class="muted small agh">Section</span><span class="muted small agh">Hint for the console</span>
-{% for r in agenda %}{% set i = loop.index0 %}
+<span class="muted small agh">Use</span><span class="muted small agh">Move</span><span class="muted small agh">Section</span><span class="muted small agh">Hint for the console</span>
+{% for r in agenda %}{% set i = loop.index0 %}<div class="agrow" data-row>
 {% if r.name %}<input type="checkbox" name="use{{ i }}" value="1" aria-label="Use {{ r.name }}"{{ ' checked' if r.use }}>{% else %}<span></span>{% endif %}
-<input name="pos{{ i }}" value="{{ loop.index if r.use or not r.name else '' }}" inputmode="decimal" size="3" aria-label="Place of {{ r.name or 'a new section' }}">
+<input type="hidden" name="pos{{ i }}" value="{{ loop.index }}" data-place><span class="moves"><button type="button" class="btn small ghost" data-move="-1" aria-label="Move {{ r.name or 'the new section' }} up" hidden>▲</button><button type="button" class="btn small ghost" data-move="1" aria-label="Move {{ r.name or 'the new section' }} down" hidden>▼</button></span>
 {% if r.builtin %}<span>{{ r.name }}<input type="hidden" name="name{{ i }}" value="{{ r.name }}">{% if r.name == 'Upcoming Chow' %} <span class="muted small">(only while chow is on)</span>{% endif %}</span>
 {% else %}<input name="name{{ i }}" value="{{ r.name }}" maxlength="60" placeholder="{{ 'A new section' if not r.name }}" aria-label="Section name">{% endif %}
 {% if r.name %}<input type="hidden" name="was{{ i }}" value="1">{% endif %}
-<input name="hint{{ i }}" value="{{ r.hint }}" maxlength="200" aria-label="Hint for {{ r.name or 'the new section' }}" placeholder="Hint for the console (optional)">
+<input name="hint{{ i }}" value="{{ r.hint }}" maxlength="200" aria-label="Hint for {{ r.name or 'the new section' }}" placeholder="Hint for the console (optional)"></div>
 {% endfor %}
 </div></div>
 <div class="card sitesec"><h2>Reminders</h2>
 <div class="fmtgrid">
-<label for="a-inv">Invite a guest to apply after</label><span><input id="a-inv" type="number" name="invite_after_visits" min="1" max="50" value="{{ club.info.get('invite_after_visits', 3) }}" required> visits</span>{{ origin('club.invite_after_visits') }}
 <label for="a-rem">Remind owners of business items</label><span><input id="a-rem" type="number" name="remind_days_before" min="0" max="60" value="{{ club.info.get('remind_days_before', 3) }}" required> days before the due date</span>{{ origin('club.remind_days_before') }}
 </div>
-<p class="hint">The leader console reminds the leader when a guest reaches that many visits; item owners get an email that many days before the due date (and once if it's overdue).</p>
+<p class="hint">Item owners get an email that many days before the due date (and once if it's overdue).</p>
 </div>
 <div class="card sitesec"><h2>Quorum</h2>
 {% set q = club.quorum or {} %}
@@ -72,7 +84,7 @@
 </div>
 <p class="row"><button class="btn">Save</button> <button type="button" class="btn ghost" data-discard hidden>Discard changes</button></p>
 </form>
-{% if here_keys|select('in', ['meeting.quorum', 'meeting.sections', 'club.invite_after_visits', 'club.remind_days_before'])|list %}<form method="post" action="/admin/site/agenda" data-confirm="Go back to club.yaml's agenda, reminders and quorum?"><input type="hidden" name="back" value="1"><button class="btn small ghost">Back to club.yaml</button></form>{% endif %}
+{% if here_keys|select('in', ['meeting.quorum', 'meeting.sections', 'club.remind_days_before'])|list %}<form method="post" action="/admin/site/agenda" data-confirm="Go back to club.yaml's agenda, reminders and quorum?"><input type="hidden" name="back" value="1"><button class="btn small ghost">Back to club.yaml</button></form>{% endif %}
 {% elif tab == 'roles' %}
 <p class="muted">A role is a set of things a member may do. Officers get theirs from their office.</p>
 <details class="muted"><summary>More about roles</summary>
@@ -105,7 +117,7 @@
   <input type="hidden" name="key" value="{{ k }}">
   <label class="small">Name <input name="name.{{ k }}" value="{{ r.name }}" maxlength="40"></label>
   <fieldset><legend class="small"><b>Allows</b></legend>
-  {% for p, label in permissions.items() %}<label class="check small"><input type="checkbox" name="perms.{{ k }}" value="{{ p }}"{{ ' checked' if p in r.perms }}> {{ label[:1]|upper ~ label[1:] }}</label>{% endfor %}
+  {% for p, label in permissions.items() %}<label class="check small"><input type="checkbox" name="perms.{{ k }}" value="{{ p }}"{{ ' checked' if p in r.perms }}{% if p == 'roster_emails' %} aria-describedby="re-{{ k }}"{% endif %}> {{ label[:1]|upper ~ label[1:] }}</label>{% if p == 'roster_emails' %}<span class="hint small" id="re-{{ k }}">Includes members' old and new phone and address: give it only to someone trusted with contact details.</span>{% endif %}{% endfor %}
   </fieldset>
   <fieldset><legend class="small"><b>Given by these offices</b></legend>
   {% for o in office_rows if o.title %}<label class="check small"><input type="checkbox" name="offices.{{ k }}" value="{{ o.title }}"{{ ' checked' if o.title in r.offices }}> {{ o.title }}</label>{% endfor %}
@@ -115,58 +127,178 @@
     {% if r.choices|length > 6 %}<input type="search" class="multi-filter" placeholder="Filter members…" aria-label="Filter members" hidden>{% endif %}
     <div class="multi-opts">{% for i in r.choices %}<label class="check"><input type="checkbox" name="members.{{ k }}" value="{{ i }}" data-label="{{ club.name(i) }}" {{ 'checked' if i in r.members }}> {{ club.name(i) }}</label>{% endfor %}</div>
   </div></details>
-  <p class="small"><b>Who has it now:</b> {% for i in r.who %}<span class="chip"><a href="/members/{{ i }}">{{ club.name(i) }}</a></span> {% else %}<span class="muted">nobody</span>{% endfor %}</p>
+  <p class="small"><b>Who has it now:</b> {% for i in r.who %}<span class="chip"><a href="{{ club.member_url(i) }}">{{ club.name(i) }}</a></span> {% else %}<span class="muted">nobody</span>{% endfor %}</p>
   {% if not r.builtin %}<label class="check small rmrole"><input type="checkbox" name="remove.{{ k }}" value="1"> Remove this role when you save</label>
   {% elif r.edited %}<p class="small"><button class="btn small ghost" form="roleback-{{ k }}">Back to the built-in</button></p>{% endif %}
 </details>{% endfor %}</div>
 <p class="row"><label>Add a role <input name="new" maxlength="40" placeholder="e.g. Net manager"></label></p>
-<p class="hint">Recording money always comes with looking at the Treasurer pages. A meeting's own leader and recorder may always correct its minutes. The roster emails are new members, roster changes and the chow list; a new email for someone else waits until its owner confirms it. Every permission needs at least one role: a save that would leave one with none is refused.</p>
+<p class="hint">Recording money always comes with looking at the Treasurer pages. A meeting's own leader and recorder may correct its minutes while they can still lead meetings. The roster emails are new members, roster changes and the chow list; a new email for someone else waits until its owner confirms it. Every permission needs at least one role: a save that would leave one with none is refused.</p>
 <p class="row"><button class="btn">Save roles</button> <button type="button" class="btn ghost" data-discard hidden>Discard changes</button></p>
 </form>
 {% for r in role_rows if r.builtin and r.edited %}<form id="roleback-{{ r.key }}" method="post" action="/admin/site/roles" data-confirm="Put {{ r.name }} back as it ships (its name, what it allows and its offices)? The members picked for it stay."><input type="hidden" name="back" value="{{ r.key }}"></form>{% endfor %}
 </div>
 {% include "_multi.html" %}
 {% elif tab == 'privacy' %}
-<p class="muted">Names that are never recorded. Each change is in the admin log; changes here win over club.yaml on the server.</p>
+<p class="muted">Names that are never recorded, and how long the Treasurer's log is kept. Each change is in the admin log; changes here win over club.yaml on the server.</p>
 <form method="post" action="/admin/site/privacy" class="profile">
 <div class="card sitesec"><h2>Never recorded {{ origin('privacy.never_record') }}</h2>
-<p class="hint">One name a line: someone who asked not to be in the minutes (a guest, say). A guest with one of these names is left out each time the console saves, a line with one is left out of imported minutes, and the AI never sees one. Minutes already saved keep what they have: edit those by hand.</p>
-<textarea name="names" rows="6" maxlength="10000" aria-label="Names never recorded, one a line">{{ club.never_record|join('\n') }}</textarea>
+<p class="hint">One name a box: someone who asked not to be in the minutes (a guest, say). A guest with one of these names is left out each time the console saves, a line with one is left out of imported minutes. Minutes already saved keep what they have: edit those by hand.</p>
+{{ lines('names', club.never_record, 'Name never recorded', 'Add a name', 80) }}
+<p class="hint">Pasting several lines into a box adds one name a line.</p>
+</div>
+<div class="card sitesec"><h2>Treasurer's log {{ origin('privacy.treasurer_log_years') }}</h2>
+{% set ty = club.treasurer_log_years %}
+<p><label for="tl-years">Keep it for</label> <input id="tl-years" type="number" name="treasurer_log_years" min="3" max="100" value="{{ ty if ty != 'forever' else 7 }}" aria-describedby="tl-help"> years
+<label class="check"><input type="checkbox" name="forever" value="1"{{ ' checked' if ty == 'forever' }}> Keep it forever</label></p>
+<p class="hint" id="tl-help">The log lists every change to the club's money records, with who made it: the Treasurer's own trail, which only an admin can shorten. Older lines are deleted each night. US guidance for nonprofits is to keep financial records 3 to 7 years; 3 is the least this allows.</p>
 </div>
 <p class="row"><button class="btn">Save</button> <button type="button" class="btn ghost" data-discard hidden>Discard changes</button></p>
 </form>
 {% if 'privacy.never_record' in here_keys %}<form method="post" action="/admin/site/privacy" data-confirm="Go back to club.yaml's list of names never recorded?"><input type="hidden" name="back" value="1"><button class="btn small ghost">Back to club.yaml</button></form>{% endif %}
+{% elif tab == 'membership' %}
+<p class="muted">When a guest may apply to join, what happens to the application, and what it asks. Each change is in the admin log. Changes here win over club.yaml on the server. Who receives the applications is the "Receives membership applications" permission, under Roles.</p>
+{% set m = club.membership %}
+<form method="post" action="/admin/site/membership" class="profile sitemembership" enctype="multipart/form-data">
+<input type="hidden" name="rows" value="{{ m.questions|length }}">
+<details class="card sitesec" open><summary><h2>Applying</h2></summary>
+<div class="fmtgrid">
+<label for="m-inv">Visits before a guest may apply</label><span><input id="m-inv" type="number" name="invite_after_visits" min="1" max="50" value="{{ club.info.get('invite_after_visits', 3) }}" required> visits</span>{{ origin('club.invite_after_visits') }}
+<label for="m-link">Days the application link works</label><span><input id="m-link" type="number" name="link_days" min="1" max="365" value="{{ m.link_days }}" required> days</span>{{ origin('membership.link_days') }}
+<label for="m-again">Months before someone turned down may apply again</label><span><input id="m-again" type="number" name="reapply_months" min="0" max="120" value="{{ m.reapply_months }}" required> months</span>{{ origin('membership.reapply_months') }}
+</div>
+<p class="hint">The leader console reminds the leader when a guest reaches that many visits, and the Guests page then offers to email them the application.</p></details>
+<details class="card sitesec"><summary><h2>How long applications are kept {{ origin('membership.keep_member' if 'membership.keep_member' in here_keys else 'membership.keep_turned_n' if 'membership.keep_turned_n' in here_keys else 'membership.keep_days') }}</h2></summary>
+{% macro period(k, label) %}<span><input id="m-{{ k }}" type="number" name="{{ k }}_n" min="1" max="1200" value="{{ m[k ~ '_n'] }}"> <select name="{{ k }}_unit" aria-label="{{ label }}: counted in">{% for u, ul in keep_units.items() %}<option value="{{ u }}"{{ ' selected' if m[k ~ '_unit'] == u }}>{{ ul }}</option>{% endfor %}</select></span>{% endmacro %}
+<div class="fmtgrid">
+<label for="m-km">A new member's</label><select id="m-km" name="keep_member">{% for k, label in keep_member.items() %}<option value="{{ k }}"{{ ' selected' if m.keep_member == k }}>{{ label }}</option>{% endfor %}</select><span></span>
+<label for="m-keep_member">That long after signing or leaving</label>{{ period('keep_member', "A new member's") }}<span></span>
+<label for="m-keep_turned">One the club turned down</label>{{ period('keep_turned', 'Turned down') }}<span></span>
+<label for="m-keep_withdrawn">A withdrawn one</label>{{ period('keep_withdrawn', 'Withdrawn') }}<span></span>
+<label for="m-keep">An unfinished one</label><span><input id="m-keep" type="number" name="keep_days" min="1" max="3650" value="{{ m.keep_days }}"> days</span><span></span>
+</div>
+<p class="hint">Then it's deleted, answers, PDF and all. While they're a member: until 90 days after they leave, as with their other details. One turned down then keeps only the name and email until they may apply again. Unfinished: after its link ran out unused, after the sponsor said no, or when nobody voted.</p></details>
+<details class="card sitesec"><summary><h2>The vote</h2></summary>
+<div class="fmtgrid">
+<label for="m-listed">How long a candidate is listed in the minutes before the vote</label><span><input id="m-listed" type="number" name="listed_days" min="0" max="365" value="{{ m.listed_days }}"> <select name="listed_by" aria-label="Counted in">{% for k, label in listed_by.items() %}<option value="{{ k }}"{{ ' selected' if m.listed_by == k }}>{{ label }}</option>{% endfor %}</select></span>{{ origin('membership.listed_by' if 'membership.listed_by' in set_here or 'membership.listed_by' in here_keys else 'membership.listed_days') }}
+<label for="m-vote">A vote</label><label class="check"><input id="m-vote" type="checkbox" name="vote" value="1"{{ ' checked' if m.vote }}> <span>Members vote on each candidate (unticked: the officers accept the application)</span></label>{{ origin('membership.vote') }}
+<label for="m-pass">What passes</label><select id="m-pass" name="vote_passes">{% for k, label in vote_passes.items() %}<option value="{{ k }}"{{ ' selected' if m.vote_passes == k }}>{{ label }}</option>{% endfor %}</select>{{ origin('membership.vote_passes') }}
+</div>
+<p class="hint">Days count from the first meeting they're listed at; meetings, how many they're listed at before the one with the vote. 0: the vote is at the next meeting after they apply.</p></details>
+<details class="card sitesec"><summary><h2>The invitation email {{ origin('membership.invite') }}</h2></summary>
+<label class="sr" for="m-invite">The invitation email</label><textarea id="m-invite" name="invite" rows="8" maxlength="5000">{{ m.invite }}</textarea>
+<p class="hint">Plain text, sent when a guest is sent the application; the club's sign-off follows it.</p>{{ words(invite_words, 'invite', 'the invitation email') }}</details>
+<details class="card sitesec"><summary><h2>The club's statement {{ origin('membership.statement') }}</h2></summary>
+<label class="sr" for="m-stmt">The club's statement</label><textarea data-format id="m-stmt" name="statement" rows="6" maxlength="5000">{{ m.statement }}</textarea>
+<p class="hint">Shown above the signature: what the club is and the conditions of membership. Bold, lists and links are allowed. May be empty.</p>{{ words(statement_words, 'statement', 'the statement') }}
+<label for="m-accept">The box the guest ticks {{ origin('membership.accept') }}</label><textarea id="m-accept" name="accept" rows="2" maxlength="300" class="grow">{{ m.accept }}</textarea>
+<p class="hint">Under the statement, with a tick box the guest must tick. Empty: "{{ default_accept }}"</p></details>
+<details class="card sitesec"><summary><h2>The form's welcome text {{ origin('membership.welcome') }}</h2></summary>
+<label class="sr" for="m-welcome">The form's welcome text</label><textarea data-format id="m-welcome" name="welcome" rows="4" maxlength="5000">{{ m.welcome }}</textarea>
+<p class="hint">Under the form's heading. Bold, lists and links are allowed; a line break shows as typed. Empty: a short thank-you is shown.</p>{{ words(welcome_words, 'welcome', "the form's welcome text") }}</details>
+<details class="card sitesec"><summary><h2>Who may apply {{ origin('membership.requirements') }}</h2></summary>
+<label class="sr" for="m-req">Who may apply</label><textarea data-format id="m-req" name="requirements" rows="3" maxlength="1000">{{ m.requirements }}</textarea>
+<p class="hint">What the club asks of an applicant, e.g. the visits before applying or an age. Shown on the form under the welcome text. Bold, lists and links are allowed. Empty: nothing is shown.</p>
+<label class="check"><input type="checkbox" name="requirements_pdf" value="1"{{ ' checked' if m.requirements_pdf }}> <span>Print it on the PDF too, under the title</span></label>{{ words(statement_words, 'requirements', 'who may apply') }}</details>
+<details class="card sitesec"><summary><h2>Built-in fields {{ origin('membership.fields') }}</h2></summary>
+<p class="hint">Name, email and the signature are always required; the form marks each required one with *. A hint is the small text under a detail (empty: none).</p>
+<div class="fmtgrid">
+{% for k, label in (('name', 'Full name'), ('callsign', 'Callsign'), ('first_licensed', 'First licensed'), ('license_class', 'License class'), ('expires', 'License expires'), ('street', 'Street address'), ('city', 'City'), ('state', 'State'), ('zip', 'ZIP code'), ('phone', 'Phone'), ('email', 'Email'), ('occupation', 'Occupation'), ('sponsor', 'Sponsor')) if club.ham or k not in ('callsign', 'first_licensed', 'license_class', 'expires') %}
+{% if k in m.fields %}<label for="m-f-{{ k }}">{{ label }}</label><select id="m-f-{{ k }}" name="field_{{ k }}">{% for mode, mlabel in field_modes.items() %}<option value="{{ mode }}"{{ ' selected' if m.fields[k] == mode }}>{{ mlabel }}</option>{% endfor %}</select>
+{% else %}<span id="m-f-{{ k }}">{{ label }}</span><span class="muted">Always required</span>{% endif %}
+<input name="hint_{{ k }}" value="{{ m.hints[k] }}" maxlength="300" placeholder="Hint (optional)" aria-label="{{ label }}: hint">
+{% endfor %}
+</div>
+<label class="check"><input type="checkbox" name="directory" value="1"{{ ' checked' if m.directory }}> <span>Ask which details members may see in the roster (email, phone, address)</span></label>{{ origin('membership.directory') }}
+<p class="hint">Off until they tick them. When they're added as a member from the application, their choices become their profile's; they can change them there. The PDF shows them.</p>
+</details>
+<details class="card sitesec"><summary><h2>The club's own questions {{ origin('membership.questions') }}</h2></summary>
+<p class="hint">Asked after the core details (name, address, phone, email, occupation{% if club.ham %}, callsign and license{% endif %}). ▲ and ▼ set the order; the pencil opens one to change it; the trash can removes it (on Save). "Show only when" asks a question only after an earlier one is answered a certain way (a new question can be picked there once saved).</p>
+{% macro cond_label(c) %}“{{ detail_labels[c.q] if c.q in detail_labels else ((m.questions|selectattr('id', 'equalto', c.q)|first) or {}).label|truncate(40) }}” is {{ c.is }}{% endmacro %}
+{% macro cond_box(i, q, k, label, o) %}<label class="check"><input type="checkbox" name="if{{ i }}" value="{{ k }}:{{ o }}" data-label="{{ label|truncate(40) }}: {{ o }}"{{ ' checked' if {'q': k, 'is': o} in (q.show_if or []) }}> {{ label|truncate(60) }}: {{ o }}</label>{% endmacro %}
+{% macro q_row(i, q, new=False) %}
+<div class="qrow" data-row><span class="moves"><button type="button" class="btn small ghost" data-move="-1" aria-label="Move {{ q.label or 'the new question' }} up" hidden>▲</button><button type="button" class="btn small ghost" data-move="1" aria-label="Move {{ q.label or 'the new question' }} down" hidden>▼</button><button type="button" class="btn small ghost" data-open aria-label="Edit {{ q.label or 'the new question' }}" title="Edit" hidden>{{ icon('pencil') }}</button><button type="button" class="btn small ghost" data-drop aria-label="Remove {{ q.label or 'the new question' }}" title="Remove (on Save)" hidden>{{ icon('trash') }}</button></span><input type="hidden" name="place{{ i }}" value="{{ '' if new else i + 1 }}" data-place>
+<details class="role"{{ ' open' if new }}><summary><span class="sr">Question: </span><b>{{ q.label or 'A new question' }}</b><br><span class="muted small">{{ question_types[q.type] }}{% if q.show_if %} · only when {% for c in q.show_if %}{{ cond_label(c) }}{{ ' or ' if not loop.last }}{% endfor %}{% endif %}</span></summary>
+  <label class="small">Type <select name="type{{ i }}">{% for k, label in question_types.items() %}<option value="{{ k }}"{{ ' selected' if q.type == k }}>{{ label }}</option>{% endfor %}</select></label>
+  <label class="small">The question <input name="label{{ i }}" value="{{ q.label }}" maxlength="200"></label>
+  <label class="check small"><input type="checkbox" name="required{{ i }}" value="1"{{ ' checked' if (q.required if q.required is defined else q.type in ('yesno', 'one')) }}> Must be answered{% if q.show_if %} <span class="muted">(when shown)</span>{% endif %}</label>
+  <label class="check small" data-for="yesno one several short grid"><input type="checkbox" name="half{{ i }}" value="1"{{ ' checked' if q.half }}> Half width <span class="muted">(two in a row share a line, on the PDF and on a wide screen; a grid too wide for it is unticked on Save)</span></label>
+  <input type="hidden" name="qid{{ i }}" value="{{ q.id }}">
+  <div class="small"><span id="qi{{ i }}">Show only when</span> <span class="muted">(any one ticked; empty: always)</span>
+  <details class="multi" aria-labelledby="qi{{ i }}"><summary data-none="Always shown">{% for c in q.show_if or [] %}<span class="chip">{{ (detail_labels[c.q] if c.q in detail_labels else ((m.questions|selectattr('id', 'equalto', c.q)|first) or {}).label)|truncate(40) }}: {{ c.is }}</span>{% else %}Always shown{% endfor %}</summary><div class="multi-list">
+    <input type="search" class="multi-filter" placeholder="Filter…" aria-label="Filter the answers" hidden>
+    <div class="multi-opts">{% for k, choices in q_details.items() %}{% for o in choices %}{{ cond_box(i, q, k, detail_labels[k], o) }}{% endfor %}{% endfor %}
+    {% for p in m.questions if p.id != q.id and p.type in ('yesno', 'one', 'several') %}{% for o in (['Yes', 'No'] if p.type == 'yesno' else p.options) %}{{ cond_box(i, q, p.id, p.label, o) }}{% endfor %}{% endfor %}</div>
+  </div></details></div>
+  <div class="small" data-for="one several"><span id="qo{{ i }}">Choices</span>{{ lines('options' ~ i, q.options or [], 'Choice', 'Add a choice', 100, 'qo' ~ i) }}</div>
+  <div class="pair" data-for="grid"><div class="small"><span id="qr{{ i }}">Rows</span>{{ lines('qrows' ~ i, q.rows or [], 'Row', 'Add a row', 100, 'qr' ~ i) }}</div>
+  <div class="small"><span id="qc{{ i }}">Columns <span class="muted">(each cell is a tick)</span></span>{{ lines('qcols' ~ i, q.cols or [], 'Column', 'Add a column', 100, 'qc' ~ i) }}</div></div>
+</details></div>
+{% endmacro %}
+<div class="rolelist" id="qlist">{% for q in m.questions %}{{ q_row(loop.index0, q) }}{% endfor %}</div>
+<template id="t-question">{{ q_row('__i__', {'label': '', 'type': 'short'}, True) }}</template>
+<p><button type="button" class="btn small" data-add="t-question" data-into="qlist" data-focus="label" data-next="{{ m.questions|length }}" hidden>+ Add a question</button></p>
+</details>
+<details class="card sitesec"><summary><h2>What the sponsor confirms {{ origin('membership.sponsor_confirms') }}</h2></summary>
+<label class="sr" for="m-sponsor">What the sponsor confirms</label><textarea data-format id="m-sponsor" name="sponsor_confirms" rows="4" maxlength="3000">{{ m.sponsor_confirms }}</textarea>
+<p class="hint">Shown to the sponsor above "Sign as sponsor …", and printed under Sponsor on the PDF, above their signature, as they confirmed it. Bold, lists and links are allowed. Empty: "{{ default_sponsor }}"</p>{{ words(statement_words, 'sponsor', 'what the sponsor confirms') }}</details>
+<details class="card sitesec"><summary><h2>How the PDF looks {{ origin('membership.pdf_order' if 'membership.pdf_order' in here_keys else 'membership.pdf_size' if 'membership.pdf_size' in here_keys else 'membership.pdf_headings') }}</h2></summary>
+<div class="fmtgrid">
+<label for="m-order">The club's questions come</label><select id="m-order" name="pdf_order">{% for k, label in pdf_orders.items() %}<option value="{{ k }}"{{ ' selected' if m.pdf_order == k }}>{{ label }}</option>{% endfor %}</select><span></span>
+<label for="m-size">Text size</label><select id="m-size" name="pdf_size">{% for k, label in pdf_sizes.items() %}<option value="{{ k }}"{{ ' selected' if m.pdf_size == k }}>{{ label }}</option>{% endfor %}</select><span></span>
+{% for k, label in pdf_headings.items() %}<label for="m-h-{{ k }}">Heading: {{ label }}</label><input id="m-h-{{ k }}" name="heading_{{ k }}" value="{{ m.pdf_headings[k] }}" maxlength="60" placeholder="{{ label }}"><span></span>{% endfor %}
+</div>
+<p class="hint">The PDF only: on the form, the signature always comes last. A heading left empty keeps the one shown. Questions side by side: tick "Half width" in each question.</p>
+{% set own = source("second") == "own" %}
+<h3>Second picture</h3>
+<div class="sitepic" id="second"><div class="thumb"><img{% if own %} src="{{ brand('second') }}"{% endif %} alt="{{ 'The second picture, now' if own }}"></div>
+<div class="about"><label for="m-second" class="small">{{ 'Change it' if own else 'None yet: choose one' }}</label> <input id="m-second" type="file" name="second" accept="image/png,image/jpeg,image/webp">
+{% if own %}<label class="check small"><input type="checkbox" name="second_remove" value="1"> <span>Remove it</span></label>{% endif %}</div></div>
+<p class="hint">Printed opposite the club's logo: an organization the club belongs to, say. Optional; like the logo, anyone can see it. PNG (best: it can have a see-through background), JPEG or WebP, up to {{ upload_mb }} MB. Saved with the rest; the previews show the saved one.</p></details>
+<details class="card sitesec"><summary><h2>The PDF's lines for the club {{ origin('membership.club_lines') }}</h2></summary>
+<span id="m-lines">More lines</span>{{ lines('club_lines', m.club_lines, 'Line for the club', 'Add a line', 80, 'm-lines') }}
+<p class="hint">The PDF ends with "{{ m.pdf_headings.club or pdf_headings.club }}": the date voted on, the initiation date and the initiation fee{% if club.certificate %} and {{ club.certificate.name }}{% endif %} paid, filled in by the app. Each one here is added as a blank line to sign or fill in, e.g. "Secretary signature" and "Date".</p></details>
+<p class="row"><button class="btn">Save</button> <button class="btn ghost" formaction="/admin/site/membership/preview" formtarget="_blank" formnovalidate>Preview the form</button> <button class="btn ghost" formaction="/admin/site/membership/pdf" formtarget="_blank" formnovalidate>Preview the PDF</button> <button type="button" class="btn ghost" data-discard hidden>Discard changes</button></p>
+</form>
+{% include "_multi.html" %}
+{% if membership_here %}<form method="post" action="/admin/site/membership" data-confirm="Go back to club.yaml's membership settings?"><input type="hidden" name="back" value="1"><button class="btn small ghost">Back to club.yaml</button></form>{% endif %}
 {% elif tab == 'features' %}
-<p class="muted">Parts of the app the club uses, and what anyone can see without signing in. Each change is in the admin log; changes here win over club.yaml on the server. Turning a part off keeps its data.</p>
+<p class="muted">Parts of the app the club uses. Each change is in the admin log; changes here win over club.yaml on the server. Turning a part off keeps its data.</p>
 <form method="post" action="/admin/site/features" class="profile sitewide">
 <div class="card sitesec"><h2>Chow {{ origin('modules.chow') }}</h2>
 <label class="check"><input type="checkbox" name="chow" value="1"{{ ' checked' if module('chow') }}> <span><b>A chow rotation</b><br><span class="muted small">Members take turns bringing food to meetings: the Chow page, swaps, reminders, the console's Chow step and the minutes' Upcoming Chow, and a fee for a missed night on the Treasurer pages.</span></span></label>
 </div>
-<div class="card sitesec"><h2>Supporting Club Minutes {{ origin('club.supports_app') }}</h2>
-<label class="check"><input type="checkbox" name="supports_app" value="1"{{ ' checked' if club.info.get('supports_app') }}> <span><b>The club supports Club Minutes</b><br><span class="muted small">This club, {{ club.info.callsign or club.info.name }}, gives toward the maintenance and development of this app (<a href="https://github.com/sponsors/jflattery">GitHub Sponsors</a> or <a href="https://ko-fi.com/jflattery">Ko-fi</a>): the menu's Support Club Minutes link goes away for everyone, and the About page thanks the club instead.</span></span></label>
-</div>
-<div class="card sitesec"><h2>Video meetings {{ origin('modules.jitsi') }}</h2>
-<label class="check"><input type="checkbox" name="jitsi" value="1"{{ ' checked' if module('jitsi') }}> <span><b>The club's own Jitsi Meet server</b><br><span class="muted small">Members join it signed in from here (Video meeting in the menu); guests knock and a host lets them in. The rooms and their rules are on the <a href="/admin/site/video">Video</a> tab once it's on. Setting up the Jitsi server: the <a href="/help/jitsi">video meetings guide</a>.</span></span></label>
-<div class="fmtgrid">
-<label for="f-jd">The Jitsi server</label><input id="f-jd" name="jitsi_domain" value="{{ jitsi_domain }}" maxlength="260" placeholder="meet.example.org" autocomplete="off" spellcheck="false">{{ origin('jitsi.domain') }}
-<label for="f-ja">App ID</label><input id="f-ja" name="jitsi_app_id" value="{{ jitsi_app_id }}" maxlength="64" placeholder="club-minutes" autocomplete="off" spellcheck="false">{{ origin('jitsi.app_id') }}
-</div>
-<p class="hint">The address and app ID must match the Jitsi server's own settings. The app and the Jitsi server also share a <b>secret</b>: a long password only they know, which proves a member's sign-in came from this app.
-{% if jitsi_source == 'env' %}It's set in this server's env file, so it's changed there, not here.
-{% elif jitsi_source %}It was made here {{ jitsi_made|listdate }}, and isn't shown again. If the Jitsi server lost it, make a new one and set that in its configuration: the old one then stops working.
-{% else %}<b>Not working yet:</b> there's no secret. Make one, then set it in the Jitsi server's configuration. Until both have it, Video meeting stays hidden.{% endif %}</p>
-{% if jitsi_source != 'env' %}<p><button class="btn small{{ ' ghost' if jitsi_source }}" form="jitsi-secret"{% if jitsi_source %} data-confirm="Make a new secret? Video meetings stop working until the Jitsi server has the new one."{% endif %}>{{ 'Make a new secret' if jitsi_source else 'Make a secret' }}</button></p>{% endif %}
-</div>
+{% if plugin_rows %}<div class="card sitesec"><h2>Plugins (experimental)</h2>
+<p class="hint">Installed add-ons. Each is off until ticked; off, none of its pages, menu links, permissions or guide show. Read what each says it uses before ticking it.</p>
+{% for r in plugin_rows %}<details class="multi plug"{{ " open" if r.problem }}><summary><b>{{ r.title }}</b> <span class="muted small">{{ "on" if r.on else "off" }}{{ " · not running" if r.problem }}</span></summary>
+<label class="check"><input type="checkbox" name="plugin_{{ r.name }}" value="1"{{ ' checked' if r.on }}> <span><b>{{ r.title }}</b><br><span class="muted small">{{ r.description }}{% if r.on and r.admin %} <a href="{{ r.admin }}">Its settings</a>.{% endif %}</span>{% if r.uses %}<br><span class="small"><b>Uses:</b></span><ul class="small">{% for u in r.uses %}<li>{{ u.kind }}, about {{ u.about }}: {{ u.why }}</li>{% endfor %}</ul>{% endif %}{% if r.shares %}<span class="small"><b>Shares:</b></span><ul class="small">{% for s in r.shares %}<li>{{ s.what }} with {{ s.with }}{% if s.host %} ({{ s.host }}){% endif %}, about {{ s.about_text }}: {{ s.why }}</li>{% endfor %}</ul>{% endif %}{% if r.problem %}<br><span class="small"><b>Not running:</b> {{ r.problem }}</span>{% endif %}</span></label>
+<label class="check plughold"><input type="checkbox" name="plugin_hold_{{ r.name }}" value="1"{{ ' checked' if r.hold }}> <span><b>Wait for {{ r.title }} before updating the app</b><br><span class="muted small">When an app update needs a newer {{ r.title }} that isn't out yet: ticked, the app stays on its current version until there is one; unticked, the app updates and {{ r.title }} is turned off until then.</span></span></label>
+</details>
+{% endfor %}</div>{% endif %}
 <div class="card sitesec"><h2>Pictures</h2>
 <div class="fmtgrid">
 <label for="f-ppd">Pictures a member can add a day</label><input id="f-ppd" name="pictures_per_day" type="number" min="1" max="500" value="{{ pictures_per_day() }}" required>{{ origin('club.pictures_per_day') }}
 </div>
 <p class="hint">On community reports, business items and comments (up to 4 on each). Each is shrunk to 1600 px when saved, so a big photo ends up small; the largest file anyone can upload is on <a href="/admin/security/uploads">Security → Uploads</a>.</p>
 </div>
+<div class="card sitesec"><h2>Supporting Club Minutes {{ origin('club.supports_app') }}</h2>
+<label class="check"><input type="checkbox" name="supports_app" value="1"{{ ' checked' if club.info.get('supports_app') }}> <span><b>The club supports Club Minutes</b><br><span class="muted small">This club, {{ club.label }}, gives toward the maintenance and development of this app (<a href="https://github.com/sponsors/jflattery">GitHub Sponsors</a> or <a href="https://ko-fi.com/jflattery">Ko-fi</a>): the menu's Support Club Minutes link goes away for everyone, the PDFs drop their small "Made with Club Minutes" credit, and the About page thanks the club instead.</span></span></label>
+</div>
+<p class="row"><button class="btn">Save</button> <button type="button" class="btn ghost" data-discard hidden>Discard changes</button></p>
+</form>
+{% if here_keys|select('in', ['modules.chow', 'club.supports_app', 'club.pictures_per_day'])|list %}<form method="post" action="/admin/site/features" data-confirm="Go back to club.yaml's chow, pictures and supporting setting?"><input type="hidden" name="back" value="1"><button class="btn small ghost">Back to club.yaml</button></form>{% endif %}
+{% elif tab == 'calendar' %}
+<p class="muted">What anyone can see without signing in, and the holidays and election days on the calendar. Each change is in the admin log; changes here win over club.yaml on the server.</p>
+<form method="post" action="/admin/site/calendar" class="profile sitewide">
 <div class="card sitesec"><h2>Public calendars {{ origin('club.public_calendars') }}</h2>
 <p class="hint">Anyone can see these at /calendar/public (and subscribe), signed in or not. Chow and birthdays are never public.</p>
 {% set pub = club.info.get('public_calendars') or [] %}
 {% for k, label in public_cals.items() %}<label class="check"><input type="checkbox" name="public_{{ k }}" value="1"{{ ' checked' if k in pub }}> {{ label }}</label>{% endfor %}
+</div>
+<div class="card sitesec"><h2>Election days</h2>
+<div class="fmtgrid">
+<label for="f-ele">Election days</label><select id="f-ele" name="elections"><option value="">None</option>{% for code, about in regions.elections.items() %}<option value="{{ code }}"{{ ' selected' if club.calendar.get('elections') == code }}>{{ about }}</option>{% endfor %}</select>{{ origin('calendar.elections') }}
+</div>
+<p class="hint">On the Community calendar: the US general election (even years), or a state's own (primaries too). For a state that isn't listed, add its primaries as Community events.</p>
 </div>
 <div class="card sitesec"><h2>Holidays</h2>
 <div class="fmtgrid">
@@ -193,16 +325,42 @@
 </div>
 <p class="hint">Days the club keeps that aren't on the country's list, with or without a country above: a date (December 24) or a weekday (the last Friday of June). "Days after" moves it on: Black Friday is November, 4th Thursday, 1 day after. Remove takes one out when you save (Undo, before then, keeps it). All of them go on the Holidays calendar. A meeting night on a holiday still gets chow scheduled; an officer marks it No chow on the Chow page if the club skips it.</p>
 </div>
-<div class="card sitesec"><h2>Election days</h2>
-<div class="fmtgrid">
-<label for="f-ele">Election days</label><select id="f-ele" name="elections"><option value="">None</option>{% for code, about in regions.elections.items() %}<option value="{{ code }}"{{ ' selected' if club.calendar.get('elections') == code }}>{{ about }}</option>{% endfor %}</select>{{ origin('calendar.elections') }}
-</div>
-<p class="hint">On the Community calendar: the US general election (even years), or a state's own (primaries too). For a state that isn't listed, add its primaries as Community events.</p>
-</div>
 <p class="row"><button class="btn">Save</button> <button type="button" class="btn ghost" data-discard hidden>Discard changes</button></p>
 </form>
-{% if here_keys|select('in', ['modules.chow', 'club.public_calendars', 'calendar.holidays', 'calendar.extra_holidays', 'calendar.elections', 'modules.jitsi', 'jitsi.domain', 'jitsi.app_id', 'club.supports_app', 'club.pictures_per_day'])|list %}<form method="post" action="/admin/site/features" data-confirm="Go back to club.yaml's chow, video meetings, public calendars and regions?"><input type="hidden" name="back" value="1"><button class="btn small ghost">Back to club.yaml</button></form>{% endif %}
-{% if tab == 'features' %}<form id="jitsi-secret" method="post" action="/admin/site/jitsi-secret"></form>{% endif %}
+{% if here_keys|select('in', ['club.public_calendars', 'calendar.holidays', 'calendar.extra_holidays', 'calendar.elections'])|list %}<form method="post" action="/admin/site/calendar" data-confirm="Go back to club.yaml's public calendars, holidays and election days?"><input type="hidden" name="back" value="1"><button class="btn small ghost">Back to club.yaml</button></form>{% endif %}
+{% elif tab == 'connections' %}
+<p class="muted">Other services the app works with. Each change is in the admin log.</p>
+<form method="post" action="/admin/site/proxies" class="profile sitewide">
+<div class="card sitesec"><h2>Trusted proxies</h2>
+<p class="hint">For a web proxy on <b>another</b> machine in front of the app (a proxy on this server is always trusted). Without it, every visitor through that proxy looks like the proxy: sign-in records and bans show its address. Only list machines you run: one that's listed can claim to be any address. A saved change works at once.</p>
+<label for="f-px">Proxy addresses, one on each line</label><textarea id="f-px" name="proxies" rows="3" maxlength="5000" placeholder="192.0.2.10" spellcheck="false" autocomplete="off">{{ trusted|join('\n') }}</textarea>
+<p class="hint">Single addresses are best; a range such as 192.0.2.0/28 works too (at most /16, or /64 for IPv6).</p>
+<p><b>You, as the app sees you:</b> {{ seen_ip or 'unknown' }}{% if seen_where %} ({{ seen_where }}){% endif %}{% if peer and peer != seen_ip %}, through the proxy at {{ peer }}{% endif %}.{% if forwarded and peer == seen_ip %} Your visit came through a proxy that isn't trusted: {{ peer }}.{% endif %}</p>
+<p class="row"><button class="btn" aria-label="Save trusted proxies">Save</button></p>
+</div>
+</form>
+<form method="post" action="/admin/site/webhooks" class="profile sitewide">
+<div class="card sitesec"><h2>Event webhooks</h2>
+<p class="hint">Tell a service of the club's choosing (a chat bot, say) when something happens to a meeting. Each event is signed with a secret only the app and that service know. What's sent, and how to receive it: the server admin guide. The app adds no member's name or email.</p>
+<div class="fmtgrid"><label for="f-wh">The service's address</label><input id="f-wh" name="webhook_url" type="url" value="{{ wh_url }}" maxlength="500" placeholder="https://hooks.example.org/club-minutes" autocomplete="off" spellcheck="false"><span></span></div>
+<fieldset class="check-group"><legend class="small">Send when</legend>
+{% for k, name in wh_kind_names.items() %}<label class="check"><input type="checkbox" name="kind_{{ k }}" value="1"{{ ' checked' if k in wh_kinds }}{% if k == 'meeting_started' %} aria-describedby="wh-started"{% endif %}> <span>{{ name }}</span></label>{% if k == 'meeting_started' %}<span class="hint small" id="wh-started">Includes that night's video link. Anyone who sees it in your chat can open it.</span>{% endif %}
+{% endfor %}</fieldset>
+<p class="hint">Nothing is sent without an address, a secret and at least one box ticked. Plain http works only for localhost.</p>
+{% if wh_made %}<dl class="evinfo">
+<dt>Secret made</dt><dd>{{ wh_made|tsfull }}{% if wh_made_by %} by {{ wh_made_by }}{% endif %}</dd>
+<dt>Last event sent</dt><dd>{% if wh_sent and wh_sent.at >= wh_made|int %}{{ wh_sent.kind }}, {{ wh_sent.at|tsfull }}{% else %}None yet with this secret{% endif %}</dd>
+</dl>
+<p class="hint">The secret isn't shown again. If the service lost it, make a new one and give it that: the old one stops working.</p>
+{% else %}<p class="hint"><b>Not working yet:</b> there's no secret. Make one, then give it to the service.</p>{% endif %}
+{% if wh_failure %}<p class="error" role="alert">The last event failed: {{ wh_failure.kind }}, {{ wh_failure.when }}, {{ wh_failure.error }}. This goes away after the next one is sent.</p>{% endif %}
+<p class="row"><button class="btn">Save</button>
+<button class="btn small{{ ' ghost' if wh_made }}" form="webhook-secret"{% if wh_made %} data-confirm="Make a new secret? The service stops accepting events until it has the new one."{% endif %}>{{ 'Make a new webhook secret' if wh_made else 'Make a webhook secret' }}</button>
+{% if wh_made and wh_url %}<button class="btn small ghost" form="webhook-test">Send a test event</button>{% endif %}
+{% if wh_made %}<button class="btn small ghost" form="webhook-secret-remove">Remove the secret</button>{% endif %}</p>
+</div>
+</form>
+<form id="webhook-secret" method="post" action="/admin/site/webhook-secret"></form><form id="webhook-test" method="post" action="/admin/site/webhook-test"></form>{% if wh_made %}<form id="webhook-secret-remove" method="post" action="/admin/site/webhook-secret/remove" data-confirm="Remove the secret? No events are sent until you make a new one, and any waiting to be sent are dropped."></form>{% endif %}
 {% elif tab == 'bylaws' %}
 <p class="muted">What the app cites from the club's bylaws, and the certificate (bond) members buy, if the club has one. Each change is in the admin log; changes here win over club.yaml on the server.</p>
 <form method="post" action="/admin/site/bylaws" class="profile sitewide">
@@ -226,52 +384,6 @@
 <p class="row"><button class="btn">Save</button> <button type="button" class="btn ghost" data-discard hidden>Discard changes</button></p>
 </form>
 {% if here_keys|select('in', ['bylaws.refs', 'bylaws.arrears_note', 'treasurer.certificate'])|list %}<form method="post" action="/admin/site/bylaws" data-confirm="Go back to club.yaml's bylaws references, arrears note and certificate?"><input type="hidden" name="back" value="1"><button class="btn small ghost">Back to club.yaml</button></form>{% endif %}
-{% elif tab == 'video' %}
-<p class="muted">The rooms on the club's Jitsi Meet server. Changes go in the admin log, win over club.yaml, and apply from each room's next meeting.</p>
-{% macro guest_rules(k, r) %}
-<label class="check small"><input type="checkbox" name="guests{{ k }}" value="1"{{ ' checked' if r.guests }}> Guests may join: they knock, and a host lets them in</label>
-<fieldset><legend class="small"><b>Guests may, without asking a host</b></legend><div class="guestgrid">
-{% for g, label in (('mic', 'Unmute'), ('camera', 'Turn their camera on'), ('screen', 'Share their screen'), ('chat', 'Chat')) %}<label class="check small"><input type="checkbox" name="{{ g }}{{ k }}" value="1"{{ ' checked' if r['guest_' ~ g] }}> {{ label }}</label>{% endfor %}
-</div></fieldset>
-<label class="small">While only two are in the meeting <select name="p2p{{ k }}">
-  <option value="server"{{ ' selected' if not r.p2p }}>Still go through the club's server</option>
-  <option value="direct"{{ ' selected' if r.p2p }}>Connect the two directly</option></select></label>
-<label class="small">When the last host leaves <select name="leaves{{ k }}">{% for v, label in video_leaves.items() %}<option value="{{ v }}"{{ ' selected' if r.last_host_leaves == v }}>{{ label }}</option>{% endfor %}</select></label>
-{% endmacro %}
-<form method="post" action="/admin/site/video" class="profile sitevideo">
-<input type="hidden" name="rows" value="{{ video_rooms|length }}">
-<div class="card sitesec"><h2>Rooms {{ origin('jitsi.rooms') }}</h2>
-<p class="hint">Listed on Video meeting. In a meeting, a host can still let one guest unmute, use their camera or share their screen (chat is for the whole room). The last host leaving counts after a minute, in case they come back. <b>Two in a meeting:</b> connecting them directly is lighter on the server, but a guest alone with a host could then get around the guest limits.</p>
-{% macro room_row(i, r) %}
-<details class="role"{{ ' open' if not r.name }}><summary><span class="sr">Room: </span><b>{{ r.name or 'A new room' }}</b>{% if r.slug %}<br><span class="muted small">/{{ r.slug }}</span>{% endif %}</summary>
-  <div class="pair"><label class="small">Name <input name="name{{ i }}" value="{{ r.name }}" maxlength="60" placeholder="e.g. Net night"></label>
-  <label class="small">Address <input name="slug{{ i }}" value="{{ r.slug }}" maxlength="64" pattern="[A-Za-z0-9_\-]{1,64}" title="Letters, numbers, dashes and underscores" placeholder="made from the name"></label></div>
-  <label class="small">About it <span class="muted">(shown under its name on Video meeting)</span> <textarea name="about{{ i }}" rows="2" maxlength="300" placeholder="e.g. The weekly club meeting, Tuesdays at 7 PM">{{ r.about or '' }}</textarea></label>
-  <fieldset><legend class="small"><b>Members who come straight in</b></legend>
-  <p class="hint">Every member, or only the roles picked. They host if they also have "host video meetings" (Roles).</p>
-  <details class="multi"><summary data-none="Every member">{% for key in r.roles or [] if key in video_roles %}<span class="chip">{{ video_roles[key] }}</span>{% else %}Every member{% endfor %}</summary><div class="multi-list">
-    {% if video_roles|length > 6 %}<input type="search" class="multi-filter" placeholder="Filter roles…" aria-label="Filter roles" hidden>{% endif %}
-    <div class="multi-opts">{% for key, label in video_roles.items() %}<label class="check"><input type="checkbox" name="roles{{ i }}" value="{{ key }}" data-label="{{ label }}"{{ ' checked' if key in (r.roles or []) }}> {{ label }}</label>{% endfor %}</div>
-  </div></details>
-  <label class="small">Other members <select name="others{{ i }}">{% for v, label in video_others.items() %}<option value="{{ v }}"{{ ' selected' if (r.others or 'knock') == v }}>{{ label }}</option>{% endfor %}</select></label>
-  </fieldset>
-  {{ guest_rules(i, r) }}
-  <p>{% if r.slug %}<button class="btn small ghost" form="video-delete" name="delete" value="{{ r.slug }}" data-confirm="Delete {{ r.name }}? Changes on this page you haven't saved are discarded.">Delete {{ r.name }}</button>{% else %}<button type="button" class="btn small ghost" data-drop>Delete this new room</button>{% endif %}</p>
-</details>
-{% endmacro %}
-<div class="rolelist" id="roomlist">{% for r in video_rooms %}{{ room_row(loop.index0, r) }}{% endfor %}</div>
-<template id="t-room">{{ room_row('__i__', {'name': '', 'slug': '', 'about': '', 'guests': True, 'guest_mic': False, 'guest_camera': False, 'guest_screen': False, 'guest_chat': True, 'last_host_leaves': 'end', 'p2p': False, 'roles': [], 'others': 'knock'}) }}</template>
-<p><button type="button" class="btn small" data-add="t-room" data-into="roomlist" data-focus="name" data-next="{{ video_rooms|length }}" hidden>+ Add a room</button></p>
-</div>
-<div class="card sitesec" role="group" aria-label="Members' own rooms"><h2>Members' own rooms {{ origin('jitsi.adhoc') }}</h2>
-<label class="check"><input type="checkbox" name="adhoc" value="1"{{ ' checked' if video_adhoc }}> Members may open rooms of their own</label>
-<p class="hint">A member names one on Video meeting and hosts it, with the usual hosts, until a day passes with no one joining. These rules cover them all:</p>
-{{ guest_rules('_a', video_adhoc or {'guests': True, 'guest_mic': False, 'guest_camera': False, 'guest_screen': False, 'guest_chat': True, 'last_host_leaves': 'end', 'p2p': False}) }}
-</div>
-<p class="row"><button class="btn">Save</button> <button type="button" class="btn ghost" data-discard hidden>Discard changes</button>{% if 'jitsi.rooms' in here_keys or 'jitsi.adhoc' in here_keys %} <button class="btn small ghost" form="video-back">Back to club.yaml</button>{% endif %}</p>
-</form>
-<form method="post" action="/admin/site/video" id="video-delete"></form>{# a room's Delete: that room alone, nothing else on the page #}
-<form method="post" action="/admin/site/video" id="video-back" data-confirm="Go back to club.yaml's video rooms?"><input type="hidden" name="back" value="1"></form>
 {% elif tab == 'dates' %}
 <p class="muted">How dates are written across the app, its emails and the minutes. Each change is in the admin log.
 {{ 'Changed here.' if dates_here }}</p>
@@ -307,7 +419,7 @@
               "icon": "A phone's home screen, when the app is added to it. Shown on white."} %}
 {% set FROM = {"own": "The club's own", "logo": "Made from the logo", "plain": "The plain one that comes with the app"} %}
 <div class="sitepics">
-{% for kind, label in pictures.items() %}{% set src = source(kind) %}
+{% for kind, label in pictures.items() if kind != "second" %}{% set src = source(kind) %}
 <div class="sitepic">
   {% if kind == "logo" %}<div class="thumbs"><div class="thumb onlight"><img src="{{ brand() }}" alt="The logo on a light page" class="{{ logo_class() }}"></div>
     <div class="thumb ondark"><img src="{{ brand() }}" alt="The logo in dark mode" class="{{ logo_class() }}"></div></div>
@@ -353,7 +465,7 @@
   const f = document.querySelector("form[data-colours]"), main = f.elements.main, bar = f.elements.bar, own = f.elements.own_bar;
   const previews = [...f.querySelectorAll(".tp")], notes = f.querySelector("[data-notes]"), unsaved = f.querySelector(".unsaved");
   const was = { main: main.value, bar: bar.value, own: own.checked, styles: previews.map((p) => p.getAttribute("style")), notes: notes.textContent };
-  let timer;
+  let timer, asked = 0;
   // the hex boxes (no name: never sent): typed or pasted, #4f6f2a, 4f6f2a or #4f6, they set their picker; else marked wrong
   const hexes = [...f.querySelectorAll("[data-hex]")];
   const sync = () => hexes.forEach((x) => { x.value = f.elements[x.dataset.hex].value; x.disabled = f.elements[x.dataset.hex].disabled; x.removeAttribute("aria-invalid"); });
@@ -367,9 +479,10 @@
   const show = async () => {
     bar.disabled = !own.checked; hexes.forEach((x) => { if (x.dataset.hex === "bar") x.disabled = bar.disabled; });
     const q = new URLSearchParams({ main: main.value, bar: own.checked ? bar.value : "" });
-    const r = await fetch("/admin/site/colours/preview?" + q, { headers: { Accept: "application/json" } });
-    if (!r.ok) return;
-    const d = await r.json();
+    const mine = ++asked;
+    const d = await fetch("/admin/site/colours/preview?" + q, { headers: { Accept: "application/json" } })
+      .then((r) => r.ok ? r.json() : null).catch(() => null);  // the page left (Save), or no network
+    if (!d || mine !== asked) return;  // a later change or Cancel came first
     previews.forEach((p) => Object.entries(d[p.dataset.mode]).forEach(([k, v]) => p.style.setProperty(k, v)));
     notes.textContent = d.notes.join(" ");
     unsaved.hidden = false;
@@ -377,12 +490,14 @@
   f.addEventListener("input", () => { clearTimeout(timer); timer = setTimeout(show, 150); });
   f.querySelectorAll(".swatch").forEach((b) => b.addEventListener("click", () => { main.value = b.dataset.colour; sync(); show(); }));
   f.querySelector("[data-cancel]").addEventListener("click", () => {
+    clearTimeout(timer); asked++;
     main.value = was.main; bar.value = was.bar; own.checked = was.own; bar.disabled = !own.checked;
     previews.forEach((p, i) => p.setAttribute("style", was.styles[i])); notes.textContent = was.notes; unsaved.hidden = true; sync();
   });
 })();
 </script>
-<script nonce="{{ csp_nonce }}">
+{% endif %}
+{% if tab == 'look' %}<script nonce="{{ csp_nonce }}">
 // Preview, then Save: a chosen picture (or a new "behind it") shows in its card first; Cancel puts it back.
 // The chosen file is read as a data: address (the security policy allows those, not blob: ones).
 document.querySelectorAll("form[data-preview]").forEach((f) => {
@@ -419,7 +534,6 @@ document.querySelectorAll("form[data-preview]").forEach((f) => {
 });
 </script>
 {% endif %}
-{% if tab == 'video' %}{% include "_multi.html" %}{% endif %}
 <script nonce="{{ csp_nonce }}">
 // Changed fields are marked; while a form has changes its Discard shows, and leaving the tab asks first (the browser's
 // own "Leave site?"). A save, Discard, or Cancel on Look clears it.
@@ -442,14 +556,70 @@ for (const f of document.querySelectorAll("main form[method=post]")) {
   f.addEventListener("input", () => check(f)); f.addEventListener("change", () => check(f));
   f.addEventListener("reset", () => setTimeout(() => check(f)));
 }
-addEventListener("submit", (e) => { if (!e.defaultPrevented) unsaved.clear(); });  // on window: after any "Are you sure?" said no
+addEventListener("submit", (e) => { if (!e.defaultPrevented && e.submitter?.formTarget !== "_blank") unsaved.clear(); });  // on window: after any "Are you sure?" said no; a preview saves nothing
 addEventListener("beforeunload", (e) => { if (unsaved.size) e.preventDefault(); });
 document.addEventListener("click", (e) => {
   if (e.target.matches("[data-discard]")) { unsaved.clear(); location.replace(location.pathname); }  // not reload: Firefox would keep the typing
 });
-document.addEventListener("click", (e) => { if (e.target.matches("[data-drop]")) { const f = e.target.form; e.target.closest("details").remove(); check(f); } });
+document.addEventListener("click", (e) => { const b = e.target.closest("[data-drop]"); if (b) { const f = b.form; (b.closest("[data-row]") || b.closest("details")).remove(); f.dataset.added = "1"; check(f); } });  // closest: the click may land on the button's icon
 </script>
-{% if tab in ('roles', 'video') %}<script nonce="{{ csp_nonce }}">
+{% if tab in ('club', 'privacy', 'membership') %}<script nonce="{{ csp_nonce }}">
+// A list editor: + Add puts an empty box after the last (Enter in a box, after that one); pasting several lines makes a box each
+function addLine(list, after, text = "") {
+  const t = list.closest(".lines").querySelector(":scope > template");
+  after ? after.insertAdjacentHTML("afterend", t.innerHTML) : list.insertAdjacentHTML("beforeend", t.innerHTML);
+  const row = after ? after.nextElementSibling : list.lastElementChild;
+  row.querySelectorAll(".moves button").forEach((b) => { b.hidden = false; });
+  const box = row.querySelector("input"); box.value = text;
+  const f = box.form; f.dataset.added = "1"; check(f);
+  return box;
+}
+document.querySelectorAll("[data-addline], .lines .moves button").forEach((b) => { b.hidden = false; });
+document.addEventListener("click", (e) => { const b = e.target.closest("[data-addline]"); if (b) addLine(b.parentElement.querySelector(".lineslist")).focus(); });
+document.addEventListener("keydown", (e) => {
+  if (e.key !== "Enter" || !e.target.matches(".lines input")) return;
+  e.preventDefault(); addLine(e.target.closest(".lineslist"), e.target.closest("[data-row]")).focus();
+});
+document.addEventListener("paste", (e) => {
+  if (!e.target.matches(".lines input")) return;
+  const parts = e.clipboardData.getData("text").split(/\r?\n/).map((x) => x.trim()).filter(Boolean);
+  if (parts.length < 2) return;
+  e.preventDefault();
+  const box = e.target; box.setRangeText(parts[0], box.selectionStart, box.selectionEnd, "end");
+  let row = box.closest("[data-row]");
+  for (const x of parts.slice(1)) row = addLine(row.parentElement, row, x).closest("[data-row]");
+  row.querySelector("input").focus(); check(box.form);
+});
+// ✕ in a list editor: focus moves to a neighbour (or + Add), before the row goes
+document.addEventListener("click", (e) => {
+  const b = e.target.closest(".lines [data-drop]");
+  if (!b) return;
+  const row = b.closest("[data-row]"), next = (row.nextElementSibling || row.previousElementSibling)?.querySelector("input");
+  (next || row.closest(".lines").querySelector("[data-addline]")).focus();
+}, true);
+</script>{% endif %}
+{% if tab in ('agenda', 'membership', 'club', 'privacy') %}<script nonce="{{ csp_nonce }}">
+// ▲ ▼ move a row (an agenda section, a question) one place; the hidden place numbers follow the page's order
+document.querySelectorAll("[data-move], .moves [data-drop], [data-open]").forEach((b) => { b.hidden = false; });
+// a box Save finds wrong inside a folded section: open the section, so the browser can show what's wrong there
+document.addEventListener("invalid", (e) => { for (let d = e.target.closest("details"); d; d = d.parentElement.closest("details")) d.open = true; }, true);
+// Membership's folded sections stay as they were across a Save (the page comes back folded otherwise)
+const secs = [...document.querySelectorAll("form.sitemembership > details.sitesec")], kept = sessionStorage.getItem("membership-open");
+if (secs.length && kept) { const o = JSON.parse(kept); secs.forEach((d, i) => { d.open = o.includes(i); }); }
+sessionStorage.removeItem("membership-open");
+secs[0]?.closest("form").addEventListener("submit", () => sessionStorage.setItem("membership-open", JSON.stringify(secs.flatMap((d, i) => (d.open ? [i] : [])))));
+document.addEventListener("click", (e) => { const b = e.target.closest("[data-open]"); if (b) { const d = b.closest("[data-row]").querySelector("details"); d.open = !d.open; if (d.open) d.querySelector("select, input").focus(); } });
+document.addEventListener("click", (e) => {
+  const b = e.target.closest("[data-move]");
+  if (!b) return;
+  const row = b.closest("[data-row]"), other = b.dataset.move < 0 ? row.previousElementSibling : row.nextElementSibling;
+  if (!other?.matches("[data-row]")) return;
+  b.dataset.move < 0 ? other.before(row) : other.after(row);
+  row.parentElement.querySelectorAll("[data-place]").forEach((p, n) => { p.value = n + 1; });
+  b.form.dataset.added = "1"; check(b.form); b.focus();
+});
+</script>{% endif %}
+{% if tab in ('roles', 'membership') %}<script nonce="{{ csp_nonce }}">
 // + Add an office or a room: a row from the <template>, numbered after the others, and the row count the server reads raised
 for (const b of document.querySelectorAll("[data-add]")) {
   b.hidden = false;
@@ -458,9 +628,21 @@ for (const b of document.querySelectorAll("[data-add]")) {
     document.getElementById(b.dataset.into || "officegrid").insertAdjacentHTML("beforeend", document.getElementById(b.dataset.add).innerHTML.replaceAll("__i__", i));
     b.form.elements.rows.value = i + 1;
     b.form.dataset.added = "1"; check(b.form);
-    document.getElementById(b.dataset.into || "officegrid").querySelectorAll(".multi-filter").forEach((f) => { f.hidden = false; });
+    document.getElementById(b.dataset.into || "officegrid").querySelectorAll(".multi-filter, [data-move], .moves [data-drop], [data-addline], [data-open]").forEach((f) => { f.hidden = false; });
     b.form.elements[(b.dataset.focus || "title") + i].focus();
+    b.form.querySelectorAll("[data-for]").forEach(qboxes);
   });
 }
+// A question shows only the boxes its type uses (choices for pick one or several, rows and columns for a grid)
+function qboxes(box) { box.hidden = !box.dataset.for.split(" ").includes(box.closest("details").querySelector("select[name^=type]").value); }
+document.querySelectorAll("[data-for]").forEach(qboxes);
+// the second picture as chosen, before Save (a data: address: the security policy allows those)
+document.getElementById("m-second")?.addEventListener("change", (e) => {
+  const img = document.querySelector("#second .thumb img"), f = e.target.files[0];
+  img.dataset.was ??= img.getAttribute("src") || "";
+  if (!f) { img.src = img.dataset.was; return; }
+  const r = new FileReader(); r.onload = () => { img.src = r.result; }; r.readAsDataURL(f);
+});
+document.addEventListener("change", (e) => { if (e.target.matches("select[name^=type]")) e.target.closest("details").querySelectorAll("[data-for]").forEach(qboxes); });
 </script>{% endif %}
 {% endblock %}

@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pypdf
 
-from . import snapshot
+from . import atomic, snapshot
 from .club import MEETINGS, Club
 from .meeting import Item, Meeting
 
@@ -191,9 +191,7 @@ def import_correction(archive, day: dt.date, pdf: Path, by: str, reason: str, on
     try:  # correct() copies minutes.md as version 1, so it must hold v1 first; if it refuses or fails, put it back
         m = correct(archive, m.slug, by, reason, 1, v2, notice=False)
     except BaseException:
-        tmp = path.with_name("minutes.md.tmp")
-        tmp.write_text(before)
-        tmp.replace(path)  # as Meeting.save: never half a file
+        atomic.write(path, before)  # as Meeting.save: never half a file
         archive.reload()
         raise
     if on:

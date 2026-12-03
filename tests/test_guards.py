@@ -1,5 +1,6 @@
 """Checks on the repo itself: the screenshots match the pages they show, the docs' links lead somewhere, and nothing
 that looks like a real person's contact details is in a tracked file (the repo is public)."""
+import os
 import re
 import subprocess
 import sys
@@ -18,11 +19,16 @@ sys.path.insert(0, str(ROOT / "demo"))
 import manifest
 
 
+@pytest.mark.skipif(not os.environ.get("CHECK_SCREENSHOTS"), reason="only for a release: at the freeze and on pull requests to main")
 def test_screenshots_are_up_to_date():
-    """A template, CSS or script a screenshot's page uses has changed since the pictures were taken."""
+    """A template, CSS or script a screenshot's page uses has changed since the pictures were taken. Items don't retake
+    them as they go (each one would, then the next item would again): the release does, once."""
     stale = manifest.stale()
     assert not stale, ("out of date, retake with `uv run python demo/screenshots.py`: "
                        + "; ".join(f"{n}.png ({', '.join(f)})" for n, f in stale.items()))
+
+
+def test_every_screenshot_is_listed():
     import json
     listed = set(json.loads(manifest.MANIFEST.read_text())["shots"])
     assert listed == {p.stem for p in SHOTS.glob("*.png")}, "a picture isn't in demo/screenshots.py, or one is missing"
@@ -64,11 +70,11 @@ def test_doc_links_lead_somewhere():
 # Public repo: examples are fictional (docs/developers.md). Allowed: the copyright holder's callsign, the app's earlier
 # name, callsigns with a four-letter suffix (never issued, like N0CALL), reserved addresses (RFC 2606) and 555-01xx.
 CALLSIGN = re.compile(r"(?<!-)\b[AKNW][A-Z]?[0-9][A-Z]{1,3}\b(?!-)", re.IGNORECASE)  # either case (ids are lowercase); not a piece of a uuid
-OK_CALLS = {"KO4CGQ", "W8LBZ", "W3PD", "NL2BR"}  # W3PD: a group in an example backup passphrase; NL2BR: Markdown's nl2br extension
+OK_CALLS = {"KO4CGQ", "W3PD", "NL2BR"}  # W3PD: a group in an example backup passphrase; NL2BR: Markdown's nl2br extension
 EMAIL = re.compile(r"[\w.%+-]+@([\w-]+(?:\.[\w-]+)+)")
 OK_DOMAINS = re.compile(r"(?:.*\.)?(example(\.(org|com|net))?|test|invalid|localhost)$|google\.com$", re.IGNORECASE)  # google.com: calendar ids in .ics tests
 PHONE = re.compile(r"(?:\(\d{3}\) ?|\b\d{3}[-.])(\d{3})[-.](\d{4})\b")
-SKIP = re.compile(r"\.(png|ico|jpe?g|gif|webp|woff2?|pdf|xlsx)$|^uv\.lock$|simple_icons\.json$")
+SKIP = re.compile(r"\.(png|ico|jpe?g|gif|webp|woff2?|pdf|xlsx)$|^uv\.lock$|simple_icons\.json$|^src/club_minutes/static/fonts/[\w-]+-OFL\.txt$")  # the fonts' license texts ship as they came, their designers' addresses included
 
 
 def test_no_real_looking_contact_details():
@@ -116,6 +122,13 @@ TEMPLATES = ROOT / "src/club_minutes/templates"
 CSS = (ROOT / "src/club_minutes/static/style.css").read_text()
 
 
+def test_date_boxes_keep_their_width_on_iphones():
+    """iPhones and iPads only (no browser here takes that branch): an empty date or time box let to shrink to nothing
+    became a sliver, form after form; only the side-by-side pair (.pairgrid) may."""
+    ios = CSS.split("@supports (-webkit-touch-callout: none)")[1].split("\n}")[0]
+    assert not re.search(r"^\s*input:is\(\[type=date\], \[type=time\]\) \{[^}]*min-width: 0", ios, re.MULTILINE), ios
+
+
 def test_destructive_forms_ask_first():
     """A form whose button or address says remove, delete, ban... carries data-confirm (on the form or a button)."""
     risky = re.compile(r"\b(remov\w*|delet\w*|lift|suspend\w*|accept|object|call off|ban|unban|discard|revoke|end-all|sign ?out|withdraw|forget)\b", re.IGNORECASE)
@@ -127,7 +140,6 @@ def test_destructive_forms_ask_first():
         'action="/admin/security/unban"': "Unban gives an address its access back",
         'action="/profile/photo/remove"': "a member's own picture: uploading again undoes it",
         'action="/chow/requests/{{ r.id }}/answer"': "cancelling a chow request can be asked again",
-        'action="/business/suggestions/{{ g.id }}/accept"': "adds a card that can be edited or deleted",
     }
     bad = []
     for t in sorted(TEMPLATES.glob("*.html")):

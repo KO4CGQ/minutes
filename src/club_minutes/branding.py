@@ -13,13 +13,14 @@ import json
 import time
 from pathlib import Path
 
-from . import limits
+from . import atomic, limits
 from .club import DATA
 
 HERE = Path(__file__).parent
-FILES = {"logo": "logo.png", "favicon": "favicon.png", "icon": "apple-touch-icon.png"}
+FILES = {"logo": "logo.png", "favicon": "favicon.png", "icon": "apple-touch-icon.png", "second": "second.png"}  # second: the application PDF's other picture; none comes with the app
 FORMATS = {"JPEG", "PNG", "WEBP", "MPO"}
 LOGO_MAX = 512  # the logo's longest side; it keeps its shape (round, wide or tall)
+SECOND_MAX = 256  # the second picture's: printed 0.6 inch tall, and kept inside every application's PDF
 
 
 def _dir() -> Path:
@@ -44,9 +45,7 @@ def name(club) -> str:
 def set_name(text: str, by: str) -> None:
     text = " ".join((text or "").split())[:60]
     s = _settings() | {"name": text, "by": by, "at": int(time.time())}
-    tmp = DATA / "branding.json.tmp"
-    tmp.write_text(json.dumps(s))
-    tmp.replace(DATA / "branding.json")
+    atomic.write(DATA / "branding.json", json.dumps(s))
 
 
 def colours() -> dict:
@@ -63,17 +62,13 @@ def set_colours(main: str, bar: str | None, by: str) -> None:
         raise ValueError("Pick colours with the colour boxes (they're #rrggbb).")
     s = _settings()
     s["theme"] = {"main": theme.valid(main), "bar": theme.valid(bar), "by": by, "at": int(time.time())}
-    tmp = DATA / "branding.json.tmp"
-    tmp.write_text(json.dumps(s))
-    tmp.replace(DATA / "branding.json")
+    atomic.write(DATA / "branding.json", json.dumps(s))
 
 
 def reset_colours() -> None:
     s = _settings()
     s.pop("theme", None)
-    tmp = DATA / "branding.json.tmp"
-    tmp.write_text(json.dumps(s))
-    tmp.replace(DATA / "branding.json")
+    atomic.write(DATA / "branding.json", json.dumps(s))
 
 
 def path(kind: str) -> Path:
@@ -86,7 +81,7 @@ def source(kind: str) -> str:
     """Where a picture comes from: "own" (uploaded for this use), "logo" (an icon made from the logo) or "plain"."""
     if not (_dir() / FILES[kind]).exists():
         return "plain"
-    return "own" if kind == "logo" or _settings().get("own", {}).get(kind) else "logo"
+    return "own" if kind in ("logo", "second") or _settings().get("own", {}).get(kind) else "logo"
 
 
 BACKINGS = {"auto": "Automatic", "circle": "A white circle", "square": "A white rounded square", "none": "Nothing"}
@@ -133,25 +128,22 @@ def _pick(p: Path) -> str:
 def set_backing(value: str) -> None:
     s = _settings()
     s["backing"] = value if value in BACKINGS else "auto"
-    tmp = DATA / "branding.json.tmp"
-    tmp.write_text(json.dumps(s))
-    tmp.replace(DATA / "branding.json")
+    atomic.write(DATA / "branding.json", json.dumps(s))
     _icons_from_logo()  # a tab icon made from the logo gets the same "behind it"
 
 
-def keep_logo() -> str:
-    """A copy of today's logo for minutes being published (branding/kept/<id>.png, by its content, so one per logo):
-    its id, or "" for the app's plain logo. Old minutes keep their logo after a new one is uploaded."""
+def keep_logo(kind: str = "logo") -> str:
+    """A copy of today's logo (or second picture) for minutes being published or an application being signed
+    (branding/kept/<id>.png, by its content, so one per picture): its id, or "" for the app's plain logo (no second
+    picture). Old minutes keep their logo after a new one is uploaded."""
     import hashlib
-    if not custom():
+    if not (_dir() / FILES[kind]).exists():
         return ""
-    data = (_dir() / FILES["logo"]).read_bytes()
+    data = (_dir() / FILES[kind]).read_bytes()
     kid = hashlib.sha256(data).hexdigest()[:16]
     if not (p := kept_logo(kid)).exists():
         p.parent.mkdir(exist_ok=True)
-        tmp = p.with_suffix(".tmp")
-        tmp.write_bytes(data)
-        tmp.replace(p)
+        atomic.write(p, data)
     return kid
 
 
@@ -167,6 +159,11 @@ def stamp() -> str:
     """Changes with each upload, for the pictures' addresses (?v=), so browsers fetch the new one."""
     files = [_dir() / f for f in FILES.values() if (_dir() / f).exists()]
     return str(max(int(f.stat().st_mtime_ns // 1_000_000) for f in files)) if files else "0"
+
+
+def check(data: bytes) -> None:
+    """Raises ValueError when `save` would refuse the picture."""
+    _open(data)
 
 
 def _open(data: bytes):
@@ -195,9 +192,10 @@ def _render(kind: str, img, behind: str = "none"):
     a square (a phone's on white: home screens show no see-through). behind: for a tab icon made from the logo, the
     logo's "behind it" (a white circle or rounded square), so dark line art still shows on a dark browser tab."""
     from PIL import Image, ImageDraw
-    if kind == "logo":
+    if kind in ("logo", "second"):
         out = img.copy()
-        out.thumbnail((LOGO_MAX, LOGO_MAX), Image.LANCZOS)  # only ever smaller
+        most = SECOND_MAX if kind == "second" else LOGO_MAX
+        out.thumbnail((most, most), Image.LANCZOS)  # only ever smaller
         return out
     size, background = (64, None) if kind == "favicon" else (180, (255, 255, 255, 255))
     side = max(img.size)
@@ -228,17 +226,13 @@ def _write(kind: str, img) -> None:
     d.mkdir(parents=True, exist_ok=True)
     buf = io.BytesIO()
     img.save(buf, "PNG", optimize=True)  # a fresh file: nothing from the original but the pixels
-    tmp = d / (FILES[kind] + ".tmp")
-    tmp.write_bytes(buf.getvalue())
-    tmp.replace(d / FILES[kind])
+    atomic.write(d / FILES[kind], buf.getvalue())
 
 
 def _set_own(kind: str, own: bool) -> None:
     s = _settings()
     s["own"] = {**s.get("own", {}), kind: own}
-    tmp = DATA / "branding.json.tmp"
-    tmp.write_text(json.dumps(s))
-    tmp.replace(DATA / "branding.json")
+    atomic.write(DATA / "branding.json", json.dumps(s))
 
 
 def save(kind: str, data: bytes) -> None:
@@ -249,7 +243,7 @@ def save(kind: str, data: bytes) -> None:
     _write(kind, _render(kind, img))
     if kind == "logo":
         _icons_from_logo()
-    else:
+    elif kind != "second":
         _set_own(kind, True)
 
 
@@ -263,6 +257,9 @@ def reset(kind: str) -> None:
         for icon in ("favicon", "icon"):
             if source(icon) == "logo":
                 (_dir() / FILES[icon]).unlink(missing_ok=True)
+        return
+    if kind == "second":
+        (_dir() / FILES[kind]).unlink(missing_ok=True)
         return
     _set_own(kind, False)
     (_dir() / FILES[kind]).unlink(missing_ok=True)

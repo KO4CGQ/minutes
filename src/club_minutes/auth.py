@@ -64,13 +64,17 @@ LINK_MINUTES = 15
 CHALLENGE_SECONDS = 300
 EMAILS_PER_HOUR = 5            # sign-in links a member gets from one address in an hour...
 LINKS_PER_HOUR_ALL = 15        # ...and from all addresses together
+IP_LINKS_PER_HOUR = 20         # links one internet address gets sent, to all members together, in an hour (limit hits never ban, so this stops mailing the roster)
+KNOWN_PER_HOUR = 3             # links an hour for a member from browsers they've signed in with (the all-addresses cap doesn't apply to these)
+KNOWN_DAYS = 400               # how long a known-browser mark lasts (the longest a browser keeps a cookie)
 REPEAT_SECONDS = 120           # the same request again this soon sends nothing and counts toward nothing
 
 SCHEMA = """
 create table if not exists sessions (token_hash text primary key, member text not null,
   created integer not null, expires integer not null, agent text);
 create table if not exists links (token_hash text primary key, member text not null,
-  expires integer not null, next text, used integer default 0, created integer not null, ip text);
+  expires integer not null, next text, used integer default 0, created integer not null, ip text, source text);
+create table if not exists known_browsers (token_hash text primary key, member text not null, expires integer not null);
 create table if not exists passkeys (id text primary key, member text not null, public_key blob not null,
   sign_count integer not null, transports text, label text, created integer not null, last_used integer,
   aaguid text);
@@ -90,7 +94,16 @@ EVENT_NAMES = {"unknown_email": "Sign-in link asked for an address not on the ro
                "cross_site": "Refused: sent from another site's page", "refused": "Refused: not allowed for this member",
                "too_big": "Refused: upload over the size limit"}
 UNKNOWN_LOGGED = 20  # requests of each NOT_COUNTED kind recorded per address an hour (the reply is the same either way)
-NOT_COUNTED = ("cross_site", "refused", "too_big", "unknown_email")  # logged, never toward a ban: a cross-site request carries the victim's address; an unknown address must count like a member's (nothing), or a ban tells them apart
+NOT_COUNTED = ("cross_site", "refused", "too_big", "unknown_email", "link_limit")  # logged, never toward a ban: a cross-site request carries the victim's address; an unknown address and a member's at its link cap must count the same (nothing), or a ban tells them apart
+
+
+def _add_column(db: sqlite3.Connection, table: str, column: str) -> None:
+    """alter table … add column; a second process starting at the same instant may have just added it."""
+    try:
+        db.execute(f"alter table {table} add column {column}")
+    except sqlite3.OperationalError as e:
+        if "duplicate column" not in str(e):
+            raise
 
 
 def _public(ip: str) -> bool:
@@ -132,23 +145,25 @@ class Auth:
         self.db.executescript(SCHEMA)
         cols = {r["name"] for r in self.db.execute("pragma table_info(passkeys)")}
         if "aaguid" not in cols:  # added after the first release
-            self.db.execute("alter table passkeys add column aaguid text")
+            _add_column(self.db, "passkeys", "aaguid text")
         session_cols = {r["name"] for r in self.db.execute("pragma table_info(sessions)")}
         if "admin_until" not in session_cols:
-            self.db.execute("alter table sessions add column admin_until integer")
+            _add_column(self.db, "sessions", "admin_until integer")
         if "view_as" not in session_cols:
-            self.db.execute("alter table sessions add column view_as text")
+            _add_column(self.db, "sessions", "view_as text")
         if "view_as_acts" not in session_cols:  # 1.1: acting as the member (test servers only)
-            self.db.execute("alter table sessions add column view_as_acts integer")
+            _add_column(self.db, "sessions", "view_as_acts integer")
         for col in ("ip", "method"):
             if col not in session_cols:
-                self.db.execute(f"alter table sessions add column {col} text")
+                _add_column(self.db, "sessions", f"{col} text")
         if "agent" not in {r["name"] for r in self.db.execute("pragma table_info(events)")}:  # added in 1.0.0
-            self.db.execute("alter table events add column agent text")
+            _add_column(self.db, "events", "agent text")
         if "ip" not in {r["name"] for r in self.db.execute("pragma table_info(links)")}:  # added in 1.1.0
-            self.db.execute("alter table links add column ip text")
+            _add_column(self.db, "links", "ip text")
+        if "source" not in {r["name"] for r in self.db.execute("pragma table_info(links)")}:  # 1.2: web / known / cli
+            _add_column(self.db, "links", "source text")
         if "by" not in {r["name"] for r in self.db.execute("pragma table_info(email_changes)")}:  # added in 1.1.0
-            self.db.execute("alter table email_changes add column by text")
+            _add_column(self.db, "email_changes", "by text")
         os.chmod(path, 0o600)
 
     # ---------------- sessions ----------------
@@ -277,6 +292,22 @@ class Auth:
 
     def end_all_sessions(self, member: str) -> None:
         self.db.execute("delete from sessions where member=?", (member,))
+        self.db.execute("delete from known_browsers where member=?", (member,))  # a lost device stops lifting the cap too
+
+    # ---------------- known browsers ----------------
+    def is_known(self, member: str, token: str | None) -> bool:
+        """A cookie this app gave this member's browser at a sign-in. It never signs anyone in; it only lifts a cap."""
+        return bool(token) and bool(self.db.execute("select 1 from known_browsers where token_hash=? and member=? and expires>?",
+                                                    (_hash(token), member, time.time())).fetchone())
+
+    def mark_known(self, member: str, old: str | None) -> str:
+        """A new cookie value for this browser at each sign-in (its old one, if any, is dropped). Returns the value."""
+        if old:
+            self.db.execute("delete from known_browsers where token_hash=?", (_hash(old),))
+        token = secrets.token_urlsafe(32)
+        self.db.execute("insert into known_browsers (token_hash, member, expires) values (?,?,?)",
+                        (_hash(token), member, int(time.time()) + KNOWN_DAYS * 86400))
+        return token
 
     # ---------------- email links ----------------
     def member_by_email(self, email: str) -> str | None:
@@ -286,7 +317,8 @@ class Auth:
                 return m.id
         return None
 
-    def send_link(self, email: str, next_url: str = "/", base_url: str | None = None, ip: str | None = None, agent: str = "") -> None:
+    def send_link(self, email: str, next_url: str = "/", base_url: str | None = None, ip: str | None = None, agent: str = "",
+                  browser: str | None = None) -> None:
         """Email a one-time login link. Silent if the address isn't on the roster (no account probing)."""
         member = self.member_by_email(email)
         if not member:
@@ -295,26 +327,35 @@ class Auth:
             return
         now = int(time.time())
 
-        def count(since: int, same_ip: bool) -> int:
-            return self.db.execute("select count(*) from links where member=? and created>?" + (" and ip is ?" if same_ip else ""),
-                                   (member, now - since, *((ip,) if same_ip else ()))).fetchone()[0]
+        known = self.is_known(member, browser)
+
+        def count(since: int, same_ip: bool = False, source: str | None = None) -> int:  # CLI links count toward nothing
+            return self.db.execute("select count(*) from links where member=? and created>? and coalesce(source,'web')" + ("=?" if source else "!='cli'")
+                                   + (" and ip is ?" if same_ip else ""),
+                                   (member, now - since, *((source,) if source else ()), *((ip,) if same_ip else ()))).fetchone()[0]
         if count(REPEAT_SECONDS, True):  # a second click while the email is on its way
             return
-        if count(3600, True) >= EMAILS_PER_HOUR or count(3600, False) >= LINKS_PER_HOUR_ALL:
+        # strangers get 5 an hour per address and share 15; a known browser has its own 3 (not the address's, which a
+        # stranger on the same network could use up), so a stranger can't use up a member's
+        if (count(3600, source="known") >= KNOWN_PER_HOUR if known
+                else count(3600, True, "web") >= EMAILS_PER_HOUR or count(3600, source="web") >= LINKS_PER_HOUR_ALL
+                or ip and self.db.execute("select count(*) from links where ip is ? and created>? and source='web'",
+                                          (ip, now - 3600)).fetchone()[0] >= IP_LINKS_PER_HOUR):
             log.warning("login link rate limit hit for %s", member)
             self.event("link_limit", ip, member, agent=agent)
             return
-        url = self.create_link(member, next_url, base_url, ip)
+        url = self.create_link(member, next_url, base_url, ip, source="known" if known else "web")
         send_email(self.club.members[member].email, f"Your {branding.name(self.club)} sign-in link", only_to=self.club.email_only_to(), to_self=True,
                    body=f"Hi {self.club.members[member].first},\n\n"
                    f"Use this link to sign in to {branding.name(self.club)}. It works once, for {LINK_MINUTES} minutes:\n\n"
-                   f"{url}\n\nIf you didn't ask for this, you can ignore this email.\n\n73,\n{branding.name(self.club)}")
+                   f"{url}\n\nIf you didn't ask for this, you can ignore this email.\n\n{self.club.sign_off}\n{branding.name(self.club)}")
 
-    def create_link(self, member: str, next_url: str = "/", base_url: str | None = None, ip: str | None = None) -> str:
+    def create_link(self, member: str, next_url: str = "/", base_url: str | None = None, ip: str | None = None, source: str = "cli") -> str:
+        """source: 'cli' (the login-link command: counts toward no cap), or what send_link says: 'web' or 'known'."""
         now = int(time.time())
         token = secrets.token_urlsafe(32)
-        self.db.execute("insert into links (token_hash, member, expires, next, used, created, ip) values (?,?,?,?,0,?,?)",
-                        (_hash(token), member, now + LINK_MINUTES * 60, _safe_next(next_url), now, ip))
+        self.db.execute("insert into links (token_hash, member, expires, next, used, created, ip, source) values (?,?,?,?,0,?,?,?)",
+                        (_hash(token), member, now + LINK_MINUTES * 60, _safe_next(next_url), now, ip, source))
         return f"{(base_url or self.base_url or '').rstrip('/')}/login/link?t={token}"
 
     def use_link(self, token: str) -> tuple[str, str] | None:
@@ -356,7 +397,7 @@ class Auth:
             later(send_email, email, f"Confirm your new {app} email", only_to=self.club.email_only_to(), to_self=by == member,
                        body=f"Hello,\n\nSomeone asked to use this address for a {app} account. If that's you, open this "
                        f"link within {LINK_MINUTES} minutes:\n\n{base}/email/confirm?t={token}\n\n"
-                       f"If you don't know what this is, ignore this email and nothing changes.\n\n73,\n{app}")
+                       f"If you don't know what this is, ignore this email and nothing changes.\n\n{self.club.sign_off}\n{app}")
         if by == member:
             return None
         who = self.club.name(by)
@@ -364,7 +405,7 @@ class Auth:
             later(send_email, m.email, f"Your {app} email is being changed", only_to=self.club.email_only_to(),
                        body=f"Hi {m.first},\n\n{who} asked to change your email on the club roster from this address to "
                        f"{email}. It changes only when that address confirms it, and then you're signed out everywhere.\n\n"
-                       f"If that's wrong, tell an officer or reply to this email.\n\n73,\n{app}")
+                       f"If that's wrong, tell an officer or reply to this email.\n\n{self.club.sign_off}\n{app}")
         return None
 
     def email_change(self, token: str) -> tuple[str, str, str] | None:
@@ -407,7 +448,7 @@ class Auth:
                     for r in self.db.execute("select id from passkeys where member=?", (member,))]
         opts = generate_registration_options(
             rp_id=self.rp_id, rp_name=self._rp_name or branding.name(self.club),
-            user_id=member.encode(), user_name=m.callsign or m.email or m.name, user_display_name=m.name,
+            user_id=member.encode(), user_name=(m.callsign if self.club.ham else None) or m.email or m.name, user_display_name=m.name,
             exclude_credentials=existing,
             authenticator_selection=AuthenticatorSelectionCriteria(
                 resident_key=ResidentKeyRequirement.REQUIRED,  # so sign-in needs no username
@@ -456,7 +497,7 @@ class Auth:
         now = time.time()
         old = now - days * 86400
         gone = sum(self.db.execute(f"delete from {t} where {c}<?", (now,)).rowcount
-                   for t, c in (("sessions", "expires"), ("email_changes", "expires"), ("bans", "until")))  # a ban with no end stays
+                   for t, c in (("sessions", "expires"), ("known_browsers", "expires"), ("email_changes", "expires"), ("bans", "until")))  # a ban with no end stays
         gone += sum(self.db.execute(f"delete from {t} where {c}<?", (old,)).rowcount
                     for t, c in (("links", "created"), ("events", "at"), ("challenges", "expires")))
         return gone + self.db.execute(
@@ -465,14 +506,14 @@ class Auth:
 
     def known_ids(self) -> set[str]:
         """Every member forget_removed looks at (anyone with sign-in data)."""
-        return {r[0] for t in ("passkeys", "sessions", "links", "challenges", "email_changes", "signins")
+        return {r[0] for t in ("passkeys", "sessions", "known_browsers", "links", "challenges", "email_changes", "signins")
                 for r in self.db.execute(f"select distinct member from {t} where member is not null")}
 
     def forget_removed(self, keep: set[str]) -> set[str]:
         """A member not in `keep` (Inactive, a Silent Key, or off the roster): their passkeys, sessions, sign-in links, address changes and sign-in records go
         (the daily job, inside prefs.locked() so a callsign change isn't taken for leaving). Security events stay their 90 days."""
         gone: set[str] = set()
-        for t in ("passkeys", "sessions", "links", "challenges", "email_changes", "signins"):
+        for t in ("passkeys", "sessions", "known_browsers", "links", "challenges", "email_changes", "signins"):
             ids = {r[0] for r in self.db.execute(f"select distinct member from {t} where member is not null")} - keep
             for mid in ids:
                 self.db.execute(f"delete from {t} where member=?", (mid,))
@@ -530,12 +571,15 @@ def _preview_outbox(recipients, subject, body, attachments, only_to, reply_to) -
 EMAIL_LOG_KEEP = 1000  # entries kept in email-log.jsonl
 EMAIL_LOG_DAYS = 90  # and none older
 LOG_DAYS = 90  # admin-log.jsonl and api-log.jsonl
+AUDIT_LOG_DAYS = 730  # chow-log, calendar-log and profile-changes: 2 years (the treasurer-log's is a Site setting)
+LOG_MAX_LINES = 20000  # about 2 MB at ~100 bytes a line: a busy add-on can't fill the disk inside the 90 days
 
 
 def hide_tokens(text: str) -> str:
-    """A sign-in, email-confirm or admin-mode link with its one-time token blanked (`t=[hidden]`), for the copies an
+    """A sign-in, email-confirm, admin-mode or application link with its one-time token blanked (`t=[hidden]`), for the copies an
     admin or the server's log can read: the email itself still carries the working link."""
-    return re.sub(r"([?&]t=)[\w-]+", r"\1[hidden]", text)
+    text = re.sub(r"(Your code is )\d+", r"\1[hidden]", text)  # an application's, for a changed email
+    return re.sub(r"(/apply/)[\w-]+", r"\1[hidden]", re.sub(r"([?&]t=)[\w-]+", r"\1[hidden]", text))
 
 
 def read_log(p: Path, last: int | None = None) -> list[dict]:
@@ -553,9 +597,10 @@ def read_log(p: Path, last: int | None = None) -> list[dict]:
 
 def _logged_at(line: str) -> float:
     try:
-        return json.loads(line).get("at", 0)
+        at = json.loads(line).get("at", 0)
     except (ValueError, AttributeError):
         return 0  # a torn line: dropped at the next prune
+    return at if isinstance(at, int | float) else 0  # a date that isn't a number: dropped too, not a crash in the comparison
 
 
 @contextlib.contextmanager
@@ -605,15 +650,23 @@ def prune_email_log() -> None:
             _rewrite_email_log(p, [line for line in lines[-EMAIL_LOG_KEEP:] if _logged_at(line) >= cutoff])
 
 
-def prune_old_lines(name: str) -> None:
-    """Drop lines older than LOG_DAYS from a log that only grows (admin-log.jsonl, api-log.jsonl), in the daily job."""
+def prune_old_lines(name: str, days: int | None = None, max_lines: int | None = None, keep_unreadable: bool = False) -> None:
+    """Drop lines older than `days` (default LOG_DAYS), and all but the newest `max_lines` (default LOG_MAX_LINES; 0: no cap), from a log that only grows, in the
+    daily job: admin-log.jsonl, api-log.jsonl, plugin-calls.jsonl, and the audit logs (`keep_unreadable`: a line with no
+    readable time is kept, never lost). Under the log lock, which every append to these logs also takes."""
     p = DATA / name
-    if not p.exists():
-        return
-    lines, cutoff = p.read_text().splitlines(), time.time() - LOG_DAYS * 86400
-    if any(_logged_at(line) < cutoff for line in lines):
-        # shortcut: an append during this rewrite could be lost; rare in a daily job, lock like the email log if it matters
-        _rewrite_email_log(p, [line for line in lines if _logged_at(line) >= cutoff])
+    with _log_locked():
+        if not p.exists():
+            return
+        lines, cutoff = p.read_text().splitlines(), time.time() - (days or LOG_DAYS) * 86400
+        cap = LOG_MAX_LINES if max_lines is None else max_lines
+
+        def old(line: str) -> bool:
+            at = _logged_at(line)
+            return at < cutoff and not (keep_unreadable and at == 0)
+        if (cap and len(lines) > cap) or any(old(line) for line in lines):
+            kept = [line for line in lines if not old(line)]
+            _rewrite_email_log(p, kept[-cap:] if cap else kept)
 
 
 def forget_email_log(addresses: set[str]) -> None:
