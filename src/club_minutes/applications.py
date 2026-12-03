@@ -134,6 +134,11 @@ def step(a: dict | None, now: float | None = None) -> str:
     candidate or a member), in the Guests page's words; "" otherwise (none, expired, declined, ended)."""
     if not a or a["state"] == "sent" and a["expires"] <= (now or time.time()) or a["state"] not in ("sent", "submitted", "candidate", "member"):
         return ""
+    return state_label(a)
+
+
+def state_label(a: dict) -> str:
+    """An application's state in the Guests page's words, ended ones included."""
     return "Application received, no sponsor yet" if a["state"] == "submitted" and not a["sponsor"]["id"] else SHOWN[a["state"]]
 
 

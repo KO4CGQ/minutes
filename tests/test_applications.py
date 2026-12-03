@@ -717,6 +717,13 @@ def test_a_paper_application_can_wait_for_a_sponsor(env):
     assert "a%20candidate" in r.headers["location"] and a["state"] == "candidate" and a["sponsor"]["signed_on"] == YESTERDAY and len(sent) == n
 
 
+def test_guests_names_an_ended_application(env):
+    as_ = env[1]
+    as_("n0aaaa").post("/applications/paper", data={"guest": "Pat Visitor", "sponsor": ""})
+    applications.withdraw(applications.load()["items"][0]["id"])
+    assert "Withdrawn&nbsp;›" in as_("n0aaaa").get("/guests").text  # its step, not an empty badge
+
+
 def test_paper_keeps_a_declined_online_application(env):
     club, as_, sent, _ = env
     _, token = send_link(as_, sent)
