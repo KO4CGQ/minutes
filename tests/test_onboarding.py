@@ -14,6 +14,21 @@ keep_pillow = ta._keep_pillow_strict
 good, send_link = ta.good, ta.send_link
 
 
+def test_sponsored_late_on_meeting_night_is_voted_on_that_night_on_a_server_in_another_zone(with_env, monkeypatch):
+    from zoneinfo import ZoneInfo
+    club = with_env[0]
+    monkeypatch.setenv("TZ", "UTC")  # 23:30 in New York is tomorrow in UTC
+    time.tzset()
+    try:
+        club.save_site_settings({("membership", "listed_days"): 0})
+        night = dt.datetime(2026, 11, 12, 23, 30, tzinfo=ZoneInfo(club.timezone))
+        a = {"state": "candidate", "club": {}, "sponsor": {"at": night.timestamp()}}
+        assert applications.listed(club, [a], night.date(), []) == [(a, None)]
+    finally:
+        monkeypatch.undo()
+        time.tzset()
+
+
 def test_the_three_rules_and_their_edges():
     p = applications.passed
     assert [p("unanimous", *v) for v in ((12, 0), (12, 1), (0, 0), (1, 0))] == [True, False, False, True]

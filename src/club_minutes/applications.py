@@ -877,7 +877,7 @@ def listed(club: Club, items: list[dict], date: dt.date, dates: list[dt.date]) -
     out, n = [], club.membership["listed_days"]
     same_day = n == 0 and club.membership["listed_by"] == "days"
     for a in items:
-        if a["state"] != "candidate" or a["club"].get("voted") or date < (since := dt.date.fromtimestamp(a["sponsor"]["at"])) or (date == since and not same_day):
+        if a["state"] != "candidate" or a["club"].get("voted") or date < (since := dt.datetime.fromtimestamp(a["sponsor"]["at"], ZoneInfo(club.timezone)).date()) or (date == since and not same_day):
             continue
         ms = sorted(d for d in {*dates, date} if d > since or same_day and d == since)
         if club.membership["listed_by"] == "meetings":
