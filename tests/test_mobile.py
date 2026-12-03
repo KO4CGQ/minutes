@@ -1145,7 +1145,9 @@ def test_the_console_records_the_sponsor_of_a_waiting_application(tmp_path, monk
         page.once("dialog", lambda d: d.accept())  # "Tick how they confirmed"
         page.get_by_role("button", name="Record the sponsor").click()
         page.get_by_label("They confirmed it here, at the meeting").check()
-        page.get_by_label("They signed the paper form on").fill(dt.date.today().isoformat())
+        from zoneinfo import ZoneInfo
+        club_today = dt.datetime.now(ZoneInfo(club.timezone)).date()  # not the runner's: in UTC it can be tomorrow, which the form refuses
+        page.get_by_label("They signed the paper form on").fill(club_today.isoformat())
         page.get_by_role("button", name="Record the sponsor").click()
         sync_api.expect(page.get_by_text("Sponsored by Bob Member (signed")).to_be_visible()
         browser.close()
