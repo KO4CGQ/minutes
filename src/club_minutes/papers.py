@@ -53,7 +53,7 @@ def read(club: Club, aid: str, rp_id: str | None = None) -> bytes | None:
         on = pdf.inked(data)  # what the PDF itself says is on it: a crash, or an older applications.json restored, adds nothing twice
         try:
             if todo := [i for i in a.get("ink") or [] if i["slot"] not in on]:
-                data = pdf.stamp(data, a["slots"], todo)
+                data = pdf.stamp(data, a["slots"], todo, x=not a.get("paper"))
                 atomic.write(p, data)
             for i in a.get("ink") or []:
                 i["done"] = True

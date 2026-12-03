@@ -655,6 +655,7 @@ def test_paper_dates_are_checked_and_shown(env):
     assert a["ink"][0]["text"] == f"Bob Member signed the paper form on {dt.date.fromisoformat(YESTERDAY).strftime(a['doc']['dates'])} (as recorded by Jane Doe)"  # the PDF's own date style
     text = "".join(p.extract_text() for p in pypdf.PdfReader(io.BytesIO(pdfmod.application(club, a))).pages)
     assert f"Handed in on paper on {dt.date.fromisoformat(TWO_DAYS_AGO).strftime(a['doc']['dates'])}; recorded by Jane Doe" in " ".join(text.split())
+    assert "Signature of the sponsor" not in text and "✗" not in text and "Bob Member signed the paper form on" in text  # a plain record: the signatures are on the paper
     view = applications.console_view(club, [a], dt.date.today().isoformat(), [])
     assert applications.received_text(club, a).startswith(f"Handed in on paper on {clubmod.show_date(TWO_DAYS_AGO, 'day')} (recorded ") and applications.received_text(club, a).endswith(" by Jane Doe)")
     assert applications.received_text(club, a | {"paper": False}).startswith("Applied online on ") and view["waiting"] == []

@@ -88,7 +88,7 @@ def render_pdf(archive, m, rp_id: str | None) -> tuple[str, bytes]:
 def application(club, rec: dict, rp_id: str | None = None, preview: bool = False) -> bytes:
     """A membership application as a PDF with its ink (the previews'; a real one is papers.read's, kept)."""
     data, slots = application_base(club, rec, rp_id, preview)
-    return stamp(data, slots, rec.get("ink") or [])
+    return stamp(data, slots, rec.get("ink") or [], x=not rec.get("paper"))
 
 
 INKED = "/ClubMinutesInk"  # in the PDF's own details: the places already written on
@@ -101,9 +101,10 @@ def inked(data: bytes) -> set[str]:
     return {s for s in str((PdfReader(io.BytesIO(data)).metadata or {}).get(INKED) or "").split(",") if s}
 
 
-def stamp(data: bytes, slots: dict, inks: list[dict]) -> bytes:
+def stamp(data: bytes, slots: dict, inks: list[dict], x: bool = True) -> bytes:
     """The PDF with each ink on top, in its place: {slot, text} for plain words, plus font (a signature, in that style)
-    and who (the printed name at the line's end). Nothing already on the page is drawn again."""
+    and who (the printed name at the line's end). Nothing already on the page is drawn again. x: the sponsor's line
+    starts with an ✗ to write after (a paper application's has none)."""
     import io
 
     from pypdf import PdfReader, PdfWriter
@@ -119,7 +120,7 @@ def stamp(data: bytes, slots: dict, inks: list[dict]) -> bytes:
         words = (f'<span class="name sf-{escape(i["font"])}" style="font-size:{size * k:.1f}pt">{escape(i["text"])}</span>'
                  f'<span class="who" style="font-size:{print_size * k:.1f}pt">{escape(who)}</span>'
                  if sign else f"<span>{escape(i['text'])}</span>")
-        pages.setdefault(n, []).append(f'<div class="ink {"sign" if sign else "when" if small else "text"}{" x" if i["slot"] == "sponsor" else ""}" '
+        pages.setdefault(n, []).append(f'<div class="ink {"sign" if sign else "when" if small else "text"}{" x" if x and i["slot"] == "sponsor" else ""}" '
                                        f'style="left:{x1:.2f}px;top:{y1:.2f}px;width:{x2 - x1:.2f}px;height:{y2 - y1:.2f}px">{words}</div>')
     if not pages:
         return data

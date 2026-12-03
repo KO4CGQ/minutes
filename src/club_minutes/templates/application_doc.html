@@ -26,7 +26,7 @@ table.grid th:first-child { text-align: left; }
 .sig { display: flex; align-items: baseline; gap: 8pt; width: 60%; border-bottom: 0.75pt solid #333; margin-top: 10pt; padding: 0 4pt 1pt; break-inside: avoid; }
 .sig .x { font-size: 12pt; color: #333; } .sig .name { color: #1f3a93; }
 {{ sig_css }}
-#ink-sponsor { min-height: 26pt; align-items: flex-end; } .sponsorlabel { display: flex; gap: 8pt; } #ink-sponsor-when { flex: 1; }  /* places for ink: pdf.stamp */
+#ink-sponsor { min-height: 26pt; align-items: flex-end; } .record { display: flex; height: 26pt; margin-top: 4pt; }  /* empty until the ink: a height of its own */ .sponsorlabel { display: flex; gap: 8pt; } #ink-sponsor-when { flex: 1; }  /* places for ink: pdf.stamp */
 .siglabel { margin: 1pt 0 0; font-size: 8pt; color: #333; font-weight: 600; break-before: avoid; }
 /* the sponsor's part, and "For the club": a box of label-and-line pairs, two to a line, tall enough to sign or write in */
 .office { border: 1pt solid #999; border-radius: 6pt; padding: 8pt 10pt 8pt; margin-top: 12pt; break-inside: avoid; }
@@ -109,7 +109,8 @@ header .title { flex: 1; } .requirements { margin-top: 6pt; }
 <div class="sponsor office"><h2>{{ doc.headings.sponsor }}</h2>
 {% if a.sponsor.get('typed') %}<p>Named by the applicant: {{ a.sponsor.typed }}</p>{% endif %}
 {% if confirms %}<div class="statement"><b>What the sponsor confirms:</b> {{ confirms }}</div>{% endif %}
-{% if blank %}{{ sign('sponsor', True) }}{% else %}<div class="sig" id="ink-sponsor"><span class="x">✗</span></div>
+{% if blank %}{{ sign('sponsor', True) }}{% elif a.paper %}<div class="record" id="ink-sponsor"></div><p class="siglabel"><span id="ink-sponsor-when">&nbsp;</span></p>{# the signatures are on the paper: a plain record here #}
+{% else %}<div class="sig" id="ink-sponsor"><span class="x">✗</span></div>
 <p class="siglabel sponsorlabel">Signature of the sponsor <span id="ink-sponsor-when">&nbsp;</span></p>{% endif %}</div>
 
 {% if doc.order == 'after' %}{{ questions() }}{% endif %}
