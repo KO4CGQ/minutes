@@ -122,6 +122,13 @@ TEMPLATES = ROOT / "src/club_minutes/templates"
 CSS = (ROOT / "src/club_minutes/static/style.css").read_text()
 
 
+def test_date_boxes_keep_their_width_on_iphones():
+    """iPhones and iPads only (no browser here takes that branch): an empty date or time box let to shrink to nothing
+    became a sliver, form after form; only the side-by-side pair (.pairgrid) may."""
+    ios = CSS.split("@supports (-webkit-touch-callout: none)")[1].split("\n}")[0]
+    assert not re.search(r"^\s*input:is\(\[type=date\], \[type=time\]\) \{[^}]*min-width: 0", ios, re.MULTILINE), ios
+
+
 def test_destructive_forms_ask_first():
     """A form whose button or address says remove, delete, ban... carries data-confirm (on the form or a button)."""
     risky = re.compile(r"\b(remov\w*|delet\w*|lift|suspend\w*|accept|object|call off|ban|unban|discard|revoke|end-all|sign ?out|withdraw|forget)\b", re.IGNORECASE)

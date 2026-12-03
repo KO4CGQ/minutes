@@ -773,8 +773,9 @@ input:is([type=date], [type=time]) { min-height: 2.4rem; min-width: 8.5rem; }
 .pairgrid .clearwrap { display: flex; }
 /* iPhones and iPads (the only browsers with -webkit-touch-callout): their own date and time box won't shrink to fit
    its space (it spilled into the next box) and centres its value; plain boxes size like the rest and read from the left */
-@supports (-webkit-touch-callout: none) {
-  input:is([type=date], [type=time]) { -webkit-appearance: none; appearance: none; min-width: 0; }
+@supports (-webkit-touch-callout: none) {  /* min-width: 0 only where two share a line: elsewhere an empty one shrank to a sliver (Guests' paper form, 2026-12-03) */
+  input:is([type=date], [type=time]) { -webkit-appearance: none; appearance: none; }
+  .pairgrid input:is([type=date], [type=time]) { min-width: 0; }
   input:is([type=date], [type=time])::-webkit-date-and-time-value { text-align: left; }
 }
 /* The Business forms' date boxes (Due, Hold): a real width on iPhones too, where the rule above lets an empty one
