@@ -101,7 +101,7 @@ header .title { flex: 1; } .requirements { margin-top: 6pt; }
 <div{% if (a.statement or '').count('\n') + (a.statement or '')|length // 100 <= 25 %} class="keep"{% endif %}>
 {% if a.statement %}<h2>{{ doc.headings.statement }}</h2><div class="statement">{{ statement }}</div>{% endif %}
 {% if blank %}{{ boxes([blank.accept]) }}{{ sign('applicant') }}
-{% elif a.paper %}<p><b>Handed in on paper; recorded by {{ recorder }} on {{ when(a.signed.at) }}. The details are on the paper form.</b></p>
+{% elif a.paper %}<p><b>{% if received %}Handed in on paper on {{ received }}; recorded by {{ recorder }} on {{ when(a.signed.at) }}.{% else %}Handed in on paper; recorded by {{ recorder }} on {{ when(a.signed.at) }}.{% endif %} The details are on the paper form.</b></p>
 {% else %}{% if a.accepted %}<p class="statement agreed"><b>Agreed to:</b> {{ a.accepted }}</p>{% endif %}<div class="sig"><span class="x">✗</span><span class="name sf-{{ a.signed.font or 'plain' }}">{{ a.signed.name }}</span></div>
 <p class="siglabel">Signature of the applicant, signed electronically on {{ when(a.signed.at) }}</p>{% endif %}
 </div>

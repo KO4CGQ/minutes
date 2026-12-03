@@ -7,7 +7,13 @@ Each sync replaces what was changed here, except sign-ins and passkeys, the emai
   <div class="card-text">{% if last %}Last sync: <b>{{ 'done' if last.ok else 'failed' }}</b> {{ last.finished|ts }}{% if last.by %}, asked for by {{ club.name(last.by) if last.by in club.members else last.by }}{% endif %}{% else %}No sync yet.{% endif %}</div>
   {% if last and not last.ok %}<details open><summary class="muted">Output</summary><pre class="relnotes">{{ last.output or '(nothing: see journalctl -u club-stage-sync)' }}</pre></details>{% endif %}
   <form method="post" action="/admin/stage" class="inline">
-    {% if waiting %}<p class="muted">A sync was asked for and starts within seconds; reload to see it.</p>
+    {% if waiting %}<p class="muted" id="syncwait" role="status">Syncing. When the live app's data is copied, this app restarts: for a short while every page shows an error (502 Bad Gateway). This page reloads by itself when it's done.</p>
+    <script nonce="{{ csp_nonce }}">(() => {  // reload once the sync is over: the app is back and no longer says it's waiting
+      const check = () => fetch(location.href, { cache: "no-store", credentials: "same-origin" })
+        .then((r) => r.ok ? r.text() : "").then((t) => t && !t.includes('id="syncwait"') ? location.reload() : setTimeout(check, 3000))
+        .catch(() => setTimeout(check, 3000));
+      setTimeout(check, 3000);
+    })();</script>
     {% else %}<button class="btn" name="action" value="sync">Sync now</button>{% endif %}
   </form>
 </article>

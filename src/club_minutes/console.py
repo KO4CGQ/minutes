@@ -12,6 +12,7 @@ import re
 import shutil
 import threading
 import time
+from zoneinfo import ZoneInfo
 
 from . import (
     applications,
@@ -165,6 +166,17 @@ def vote(archive: Archive, slug: str, aid: str, yes, no) -> None:
     archive.reload()
 
 
+def sponsor(archive: Archive, slug: str, aid: str, mid: str, at_meeting: bool, signed_on: str, by: str) -> None:
+    """Record the sponsor of an application at this meeting: a candidate at once (and up for a vote tonight when the club
+    has no waiting period); ValueError says why not."""
+    m = archive.by_slug[slug]
+    _draft(m)
+    applications.sponsor_at_meeting(archive.club, aid, mid, at_meeting, signed_on, by)
+    sync_applications(archive, m)
+    m.save(archive.root)
+    archive.reload()
+
+
 def business_state(archive: Archive) -> dict:
     s = business.load()
     if not s["seeded"]:
@@ -227,17 +239,21 @@ def context(archive: Archive, m: Meeting) -> dict:
         history[x.id] = past
     guests = {}
     past = []  # earlier guests who aren't members, most recent first (for the quick-pick buttons)
+    apps = _applications(archive)
     for g in archive.guests():
         call = g["callsign"] if club.ham else None  # not an amateur radio club: callsigns aren't shown or matched
+        step = applications.step(applications.for_guest(apps, g["name"]))  # no invite for a guest who has applied
         if not g.get("member") and g["visits"][-1][0] < m.date:
             past.append({"name": g["name"], "callsign": call, "visits": len(g["visits"]),
-                         "last": g["visits"][-1][0].isoformat()})
+                         "last": g["visits"][-1][0].isoformat(), "app": step})
         info = {"name": g["name"], "callsign": call, "visits": len(g["visits"]),
-                "last": g["visits"][-1][0].isoformat(), "member": g.get("member")}
+                "last": g["visits"][-1][0].isoformat(), "member": g.get("member"), "app": step}
         for n in g["names"]:  # as first listed, and as they spelled it on their application
             guests[_key(n)] = info
         if call:
             guests[_key(call)] = info
+    people = applicants(archive, m.slug)
+    waiting = people["waiting"]
     return {
         "meeting": {
             "slug": m.slug, "date": m.slug, "status": m.status, "leader": m.leader,
@@ -252,15 +268,17 @@ def context(archive: Archive, m: Meeting) -> dict:
         "history": history,
         "guest_history": guests,
         "past_guests": sorted(past, key=lambda g: (g["last"], g["visits"]), reverse=True),
-        "sections": m.section_order(club.sections()),  # the console's steps, between Attendance and Review
+        # the console's steps, between Attendance and Review; Membership Applications too when one waits for a sponsor
+        "sections": [*(order := m.section_order(club.sections())), *([applications.SECTION] if applications.SECTION not in order and waiting else [])],
         "hints": club.section_hints(),  # for the club's own sections
         "quorum": quorum_rule(club),
         "invite_after": int(club.info.get("invite_after_visits", 3)),
+        "today": dt.datetime.now(ZoneInfo(club.timezone)).date().isoformat(),  # the club's, for date boxes' limits
         "events_public": "events" in (club.info.get("public_calendars") or []),  # Club events shown to anyone
         "email": {"roster": len(recipients(archive)), "only_to": club.email.get("only_to")},
         "chow": chow_tonight(archive, m) if club.has("chow") else None,
         "business": business_items(archive, m.slug),
-        "applicants": applicants(archive, m.slug),
+        "applicants": people,
         "celebrations": celebrations(club, m.date),
         "paid_since": paid_since(archive, m.date),
         "video_guests": plugins.console_attendance(club),

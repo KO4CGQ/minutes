@@ -129,6 +129,14 @@ def for_guest(items: list[dict], name: str) -> dict | None:
     return max(reversed(mine), key=lambda a: a["sent"], default=None)  # a tie (the same second): the one added last
 
 
+def step(a: dict | None, now: float | None = None) -> str:
+    """Where a guest's application stands when no new link should be offered (a link out and still working, sent in, a
+    candidate or a member), in the Guests page's words; "" otherwise (none, expired, declined, ended)."""
+    if not a or a["state"] == "sent" and a["expires"] <= (now or time.time()) or a["state"] not in ("sent", "submitted", "candidate", "member"):
+        return ""
+    return "Application received, no sponsor yet" if a["state"] == "submitted" and not a["sponsor"]["id"] else SHOWN[a["state"]]
+
+
 def turned_down_recently(club: Club, name: str, email: str, now: float | None = None) -> bool:
     """Someone turned down less than `reapply_months` ago, by a name or an email they were invited with or wrote."""
     window = club.membership["reapply_months"] * MONTH
@@ -587,16 +595,41 @@ def notify_submitted(club: Club, a: dict, url: str) -> None:
         log.exception("couldn't send the emails for application %s", a["id"])
 
 
-def record_paper(club: Club, guest: str, mid: str, signed: bool, url: str, by: str, now: float | None = None) -> dict:
+def _typed_day(raw: str, today: dt.date, what: str) -> dt.date:
+    """A typed ISO date (empty: today), not in the future and not over a year back; ValueError says why not."""
+    try:
+        d = dt.date.fromisoformat(raw) if raw else today
+    except ValueError:
+        raise ValueError(f"Pick the date {what}.") from None
+    if d > today or d < today - dt.timedelta(days=365):
+        raise ValueError(f"The date {what} can't be in the future or more than a year ago.")
+    return d
+
+
+def _paper_ink(club: Club, mid: str, on_paper: bool, at_meeting: bool, signed_on: dt.date | None, by: str) -> str:
+    how = [*([f"signed the paper form on {show_date(signed_on, 'document')}"] if on_paper else []), *(["confirmed at the meeting"] if at_meeting else [])]
+    return f"{club.name(mid)} {' and '.join(how)} (as recorded by {club.name(by)})"
+
+
+def record_paper(club: Club, guest: str, mid: str, signed_on: str, url: str, by: str, now: float | None = None, received: str = "") -> dict:
     """A paper application handed in at a meeting: from here it follows the online path (the sponsor asked, or already
     confirmed when they signed the paper; then listed, voted on, added). The details stay on the paper until Add a
-    member. `by`: who recorded it (kept, and on the PDF: no one confirmed a signed one in the app). ValueError says why not."""
+    member. `by`: who recorded it (kept, and on the PDF: no one confirmed a signed one in the app). No `mid`: no sponsor
+    yet; it waits, submitted, as an online one whose sponsor matched no one does, until Ask this sponsor picks one.
+    signed_on: the day the sponsor signed the paper ("": they didn't); received: the day it was handed in (default today). Both are
+    checked by `_typed_day`. ValueError says why not."""
     now = int(now or time.time())
-    if mid not in club.members or club.members[mid].status.lower() != "active":
+    today = dt.datetime.fromtimestamp(now, ZoneInfo(club.timezone)).date()
+    day = _typed_day(received, today, "they handed it in")
+    signed = bool(signed_on)
+    signed_day = _typed_day(signed_on, today, "the sponsor signed it") if signed else None
+    if not mid and signed:
+        raise ValueError("Pick the sponsor who signed the paper, or clear the date they signed it.")
+    if mid and (mid not in club.members or club.members[mid].status.lower() != "active"):
         raise ValueError("Pick an Active member as the sponsor.")
     if signed and mid == by:
         raise ValueError("Someone else records a paper application you signed as the sponsor.")
-    if not signed and not club.members[mid].email:
+    if mid and not signed and not club.members[mid].email:
         raise ValueError(f"{club.name(mid)} has no email address to be asked: tick that they signed the paper, or pick another sponsor.")
     if turned_down_recently(club, guest, "", now):
         raise ValueError(f"They applied before, and the club turned them down less than {club.membership['reapply_months']} months ago.")
@@ -610,14 +643,14 @@ def record_paper(club: Club, guest: str, mid: str, signed: bool, url: str, by: s
         if not a or a["state"] != "sent":  # an unfilled link is replaced; one filled in online (declined, ended) is kept as it was
             a = {"id": "a" + secrets.token_hex(5), "guest": form["name"], "club": dict.fromkeys(("voted", "initiated", "fee_paid", "bond_paid"), "")}
             items.append(a)
-        a.update(paper=True, paper_by=by, paper_by_name=club.name(by), doc=_doc(club, now), email="", state="candidate" if signed else "submitted", token_hash=None, sent=now, used=now, updated=now,
+        a.update(paper=True, received=day.isoformat(), paper_by=by, paper_by_name=club.name(by), doc=_doc(club, now), email="", state="candidate" if signed else "submitted", token_hash=None, sent=now, used=now, updated=now,
                  expires=now, form=form, answers=[], statement="", signed={"name": form["name"], "at": now},
-                 sponsor={"typed": "", "id": mid, "asked": now, "answer": "yes" if signed else None, "at": now if signed else None, "on_paper": signed,
-                          **({"name": club.name(mid)} if signed else {})}, ink=[], slots=None)
+                 sponsor={"typed": "", "id": mid or None, "asked": now if mid else None, "answer": "yes" if signed else None, "at": now if signed else None, "on_paper": signed,
+                          **({"name": club.name(mid), "signed_on": signed_day.isoformat()} if signed else {})}, ink=[], slots=None)
         if signed:
-            ink(a, "sponsor", f"{club.name(mid)} signed the paper form (as recorded by {club.name(by)})")
+            ink(a, "sponsor", _paper_ink(club, mid, True, False, signed_day, by))
         a = json.loads(json.dumps(a))
-    if not signed:
+    if mid and not signed:  # no sponsor yet: whoever recorded it picks one later (Ask this sponsor)
         try:
             _ask(club, a, url)
         except Exception:
@@ -673,6 +706,33 @@ def sponsor_answer(club: Club, aid: str, mid: str, yes: bool, now: float | None 
         else:  # nothing on the paper: the place stays open for another sponsor (ask_sponsor)
             a["sponsor"].setdefault("declined", []).append(mid)
         a.update(state="candidate" if yes else "declined", updated=now)
+        return json.loads(json.dumps(a))
+
+
+def sponsor_at_meeting(club: Club, aid: str, mid: str, at_meeting: bool, signed_on: str, by: str, now: float | None = None) -> dict:
+    """A leader records the sponsor at the meeting for an application waiting for one (sent in and not answered, or
+    declined): they confirmed it there (`at_meeting`), signed the paper form on `signed_on` ("": no), or both.
+    It's a candidate at once. ValueError says why not."""
+    now = int(now or time.time())
+    if not (at_meeting or signed_on):
+        raise ValueError("Tick that they confirmed here, or give the day they signed the paper form.")
+    signed_day = _typed_day(signed_on, dt.datetime.fromtimestamp(now, ZoneInfo(club.timezone)).date(), "the sponsor signed it") if signed_on else None
+    on_paper = bool(signed_day)
+    if mid not in club.members or club.members[mid].status.lower() != "active":
+        raise ValueError("Pick an Active member as the sponsor.")
+    if mid == by:
+        raise ValueError("Someone else records a sponsor who is you.")
+    with edit() as items:
+        a = next((x for x in items if x["id"] == aid), None)
+        if not a or a["state"] not in ("submitted", "declined"):
+            raise ValueError("That application isn't waiting for a sponsor.")
+        if mid in a["sponsor"].get("declined", []):
+            raise ValueError("They've said they can't sponsor this applicant: pick someone else.")
+        a["sponsor"].update(id=mid, asked=now, answer="yes", at=now, on_paper=on_paper, at_meeting=at_meeting, name=club.name(mid),
+                           **({"signed_on": signed_day.isoformat()} if signed_day else {}))
+        a["sponsor"].pop("likely", None)
+        a.update(state="candidate", updated=now)
+        ink(a, "sponsor", _paper_ink(club, mid, on_paper, at_meeting, signed_day, by))
         return json.loads(json.dumps(a))
 
 
@@ -813,12 +873,14 @@ def passed(rule: str, yes: int, no: int) -> bool:
 def listed(club: Club, items: list[dict], date: dt.date, dates: list[dt.date]) -> list[tuple[dict, str | None]]:
     """[(application, None if the vote may be recorded at `date`, else when it may be)] for candidates not yet voted on,
     listed at a meeting on `date`: every meeting after the day they became a candidate (`dates`: the meetings). The vote
-    waits `listed_days` days after the first of those, or with `listed_by: meetings`, that many meetings listed."""
+    waits `listed_days` days after the first of those, or with `listed_by: meetings`, that many meetings listed. With
+    no wait (0 days), the meeting of the day they became a candidate counts too: one sponsored there is voted on there."""
     out, n = [], club.membership["listed_days"]
+    same_day = n == 0 and club.membership["listed_by"] == "days"
     for a in items:
-        if a["state"] != "candidate" or a["club"].get("voted") or date <= (since := dt.date.fromtimestamp(a["sponsor"]["at"])):
+        if a["state"] != "candidate" or a["club"].get("voted") or date < (since := dt.date.fromtimestamp(a["sponsor"]["at"])) or (date == since and not same_day):
             continue
-        ms = sorted(d for d in {*dates, date} if d > since)
+        ms = sorted(d for d in {*dates, date} if d > since or same_day and d == since)
         if club.membership["listed_by"] == "meetings":
             left = n - ms.index(date)
             out.append((a, None if left <= 0 else "at the next meeting" if left == 1 else f"{left} meetings from now"))
@@ -847,11 +909,23 @@ def section_lines(club: Club, items: list[dict], slug: str, dates: list[dt.date]
     return out
 
 
+def received_text(club: Club, a: dict) -> str:
+    """How and when it came in, for the console: "Applied online on Tue Dec 1" or "Handed in on paper on Thu Nov 26 (recorded Dec 2 by Jane Doe)"."""
+    at = dt.datetime.fromtimestamp((a.get("signed") or {}).get("at") or a.get("updated") or 0, ZoneInfo(club.timezone)).date()
+    if not a.get("paper"):
+        return f"Applied online on {show_date(at, 'day')}"
+    on = f" on {show_date(a['received'], 'day')}" if a.get("received") else ""
+    return f"Handed in on paper{on} (recorded {show_date(at, 'short')} by {a.get('paper_by_name') or club.name(a.get('paper_by'))})"
+
+
 def console_view(club: Club, items: list[dict], slug: str, dates: list[dt.date]) -> dict:
     """What the console shows for this meeting: each candidate, when their vote may be recorded, and what was recorded."""
     date = dt.date.fromisoformat(slug)
-    return {"vote": club.membership["vote"], "rule": VOTE_PASSES[club.membership["vote_passes"]], "lines": section_lines(club, items, slug, dates),
-            "people": [{"id": a["id"], "name": _who(club, a), "sponsor": club.name(a["sponsor"]["id"]), "can_vote": not when, "due": when,
+    waiting = [{"id": a["id"], "name": _who(club, a), "asked": club.name(a["sponsor"]["id"]) if a["sponsor"]["id"] else "", "asked_id": a["sponsor"]["id"] or "",
+                "declined": a["sponsor"].get("declined", []), "received": received_text(club, a)}
+               for a in items if a["state"] in ("submitted", "declined") and a.get("form")]
+    return {"waiting": waiting, "vote": club.membership["vote"], "rule": VOTE_PASSES[club.membership["vote_passes"]], "lines": section_lines(club, items, slug, dates),
+            "people": [{"id": a["id"], "name": _who(club, a), "sponsor": club.name(a["sponsor"]["id"]) + (f" (signed {show_date(s, 'short')})" if (s := a["sponsor"].get("signed_on")) else ""), "can_vote": not when, "due": when, "received": received_text(club, a),
                         "ballot": b if (b := a["club"].get("ballot") or {}).get("meeting") == slug else None}
                        for a, when in listed(club, items, date, dates)]}
 

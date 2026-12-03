@@ -264,6 +264,10 @@ form.profile input, form.profile textarea { display: block; margin-top: .25rem; 
 form.profile input[name=motion], form.profile input[type=email], form.profile input[type=tel], form.profile input[type=url], form.profile textarea { width: 100%; }
 form.profile input[type=checkbox] { display: inline-block; margin: 0 .3rem 0 0; }
 form.profile .hint { display: block; font-weight: normal; }
+/* Guests: a paper application's two dates, each in its own box so they aren't mixed up */
+fieldset.datebox { border: 1px solid var(--border); border-radius: var(--radius-sm); margin: .6rem 0; padding: .5rem .9rem .7rem; }
+fieldset.datebox legend { font-weight: 600; padding: 0 .3rem; }
+fieldset.datebox label { display: block; margin-top: .3rem; }
 form.profile fieldset { border: 1px solid var(--border); border-radius: var(--radius-sm); margin: 1rem 0; padding: .7rem 1rem; background: var(--surface); }
 form.profile legend { font-weight: 600; float: left; width: 100%; padding: 0; margin-bottom: .4rem; }  /* inside the box, so a long one wraps cleanly */
 form.profile legend + * { clear: both; } form.profile label.check { display: inline-flex; align-items: center; margin-right: 1.2rem; font-weight: normal; }

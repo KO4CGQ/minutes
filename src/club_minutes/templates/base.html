@@ -1,6 +1,6 @@
 {% from "_avatar.html" import avatar %}{% from "_icons.html" import icon, emoji %}<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>{% block title %}{{ app_name() }}{% endblock %}</title>
+<title>{{ '🧪 ' if STAGE }}{% block title %}{{ app_name() }}{% endblock %}</title>
 <script nonce="{{ csp_nonce }}">/* theme before first paint: "light", "dark", or follow the device */
 try { const t = localStorage.getItem("theme"); if (t === "light" || t === "dark") document.documentElement.dataset.theme = t; } catch (e) {}
 /* Safari (Mac): an empty date or time box shows today in grey (style.css blanks it); other browsers keep their mm/dd/yyyy hint */

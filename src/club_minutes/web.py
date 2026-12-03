@@ -16,6 +16,7 @@ from importlib.metadata import metadata, requires, version
 from pathlib import Path
 from typing import Annotated
 from urllib.parse import quote, urlsplit
+from zoneinfo import ZoneInfo
 
 from fastapi import (
     BackgroundTasks,
@@ -4191,7 +4192,7 @@ def guests(request: Request, note: str = "", error: str = ""):
     gs, sends = archive.guests(), _sends_applications(request)
     ready = {g["name"] for g in membership.ready_guests(gs, int(archive.club.info.get("invite_after_visits", 3)))} if sends else set()
     items = applications.load()["items"] if sends else []
-    return page(request, "guests.html", guests=gs, note=note, error=error, sends=sends, sees=_sees_applications(request), prints=_prints_applications(request), ready=ready,
+    return page(request, "guests.html", today=dt.datetime.now(ZoneInfo(archive.club.timezone)).date().isoformat(), guests=gs, note=note, error=error, sends=sends, sees=_sees_applications(request), prints=_prints_applications(request), ready=ready,
                 adds=archive.club.keeps_roster(request.state.member) or admin_mode(request),
                 apps=(apps := {g["name"]: a for g in gs if (a := applications.for_guest(items, g["name"]))}), app_states=applications.SHOWN, signable=applications.signable, invited=applications.invited, now=time.time(),
                 likely={a["id"]: applications.likely_sponsors(archive.club, a["sponsor"]["typed"], a["sponsor"].get("not_me", ""))
@@ -4221,13 +4222,14 @@ async def application_paper(request: Request):
     try:
         if guest not in {g["name"] for g in membership.ready_guests(archive.guests(), int(archive.club.info.get("invite_after_visits", 3)))}:
             raise ValueError("That guest hasn't visited enough yet.")
-        a = await run_in_threadpool(applications.record_paper, archive.club, guest, str(form.get("sponsor") or ""), bool(form.get("signed")),
-                                     base_url(request), request.state.member)
+        a = await run_in_threadpool(applications.record_paper, archive.club, guest, str(form.get("sponsor") or ""), str(form.get("signed_on") or ""),
+                                     base_url(request), request.state.member, received=str(form.get("received") or ""))
         await run_in_threadpool(_make_paper, a["id"])
     except ValueError as e:
         return RedirectResponse("/guests?error=" + quote(str(e)), status_code=303)
     return RedirectResponse("/guests?note=" + quote(f"{guest}'s paper application is recorded: "
-                            + ("a candidate." if a["state"] == "candidate" else f"{archive.club.name(a['sponsor']['id'])} has been asked to confirm.")), status_code=303)
+                            + ("a candidate." if a["state"] == "candidate" else f"{archive.club.name(a['sponsor']['id'])} has been asked to confirm."
+                               if a["sponsor"]["id"] else "no sponsor yet. When they have one, pick them under Their sponsor.")), status_code=303)
 
 
 @app.post("/applications/{aid}/withdraw")
@@ -4527,6 +4529,22 @@ async def console_vote(request: Request, slug: str, mid: str = Depends(leader)):
         raise HTTPException(400, "That request wasn't readable.")
     try:
         console.vote(archive, slug, str(d.get("id")), d.get("yes"), d.get("no"))
+    except ValueError as e:
+        return JSONResponse({"error": str(e)}, 422)
+    return console.applicants(archive, slug)
+
+
+@app.post("/api/meetings/{slug}/sponsor")
+async def console_sponsor(request: Request, slug: str, mid: str = Depends(leader)):
+    """The sponsor of a waiting application, recorded at the meeting ({id, member, how: "meeting" or "paper"}): it's a
+    candidate at once. Answers with what the console shows."""
+    get_meeting(slug)
+    _held_by_other(slug, None, mid)
+    d = await _json(request)
+    if not isinstance(d, dict):
+        raise HTTPException(400, "That request wasn't readable.")
+    try:
+        console.sponsor(archive, slug, str(d.get("id")), str(d.get("member")), d.get("at_meeting") is True, str(d.get("signed_on") or ""), mid)
     except ValueError as e:
         return JSONResponse({"error": str(e)}, 422)
     return console.applicants(archive, slug)

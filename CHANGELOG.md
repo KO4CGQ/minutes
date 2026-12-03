@@ -15,6 +15,7 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 - **Plugins (experimental):** add-ons, each off until an admin turns it on, with what member data each uses and what it shares with outside services.
 - **A web proxy on another machine** can be trusted for visitors' addresses (Site → Connections), so sign-in records and bans are about the visitor, not the proxy.
 - Admins can see how much space pictures take and how much the disk has free, with a warning when it's nearly full.
+- A staging server keeps its own colours through its sync from the live app, and its tab titles start with 🧪, so the two can't be mistaken for each other.
 - After a correction that removes private details from minutes, the business items from that meeting are listed, to check for the same details.
 
 ### Changed
