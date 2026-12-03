@@ -4194,7 +4194,7 @@ def guests(request: Request, note: str = "", error: str = ""):
     items = applications.load()["items"] if sends else []
     return page(request, "guests.html", today=dt.datetime.now(ZoneInfo(archive.club.timezone)).date().isoformat(), guests=gs, note=note, error=error, sends=sends, sees=_sees_applications(request), prints=_prints_applications(request), ready=ready,
                 adds=archive.club.keeps_roster(request.state.member) or admin_mode(request),
-                apps=(apps := {g["name"]: a for g in gs if (a := applications.for_guest(items, g["name"]))}), app_states=applications.SHOWN, signable=applications.signable, invited=applications.invited, now=time.time(),
+                apps=(apps := {g["name"]: a for g in gs if (a := applications.for_guest(items, g["name"]))}), app_step=applications.step, signable=applications.signable, invited=applications.invited, now=time.time(),
                 likely={a["id"]: applications.likely_sponsors(archive.club, a["sponsor"]["typed"], a["sponsor"].get("not_me", ""))
                         for a in apps.values() if a["state"] == "submitted" and not a["sponsor"]["id"] and a["sponsor"]["typed"]},
                 actives=sorted(((m.id, m.name) for m in archive.club.members.values() if m.status.lower() == "active"), key=lambda c: c[1].lower()))
@@ -4544,7 +4544,8 @@ async def console_sponsor(request: Request, slug: str, mid: str = Depends(leader
     if not isinstance(d, dict):
         raise HTTPException(400, "That request wasn't readable.")
     try:
-        console.sponsor(archive, slug, str(d.get("id")), str(d.get("member")), d.get("at_meeting") is True, str(d.get("signed_on") or ""), mid)
+        console.sponsor(archive, slug, str(d.get("id")), str(d.get("member")), d.get("at_meeting") is True, str(d.get("signed_on") or ""), mid,
+                        _sees_applications(request))
     except ValueError as e:
         return JSONResponse({"error": str(e)}, 422)
     return console.applicants(archive, slug)

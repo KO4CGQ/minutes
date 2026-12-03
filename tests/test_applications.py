@@ -652,7 +652,7 @@ def test_paper_dates_are_checked_and_shown(env):
     as_("n0aaaa").post("/applications/paper", data={"guest": "Pat Visitor", "sponsor": "n0cccc", "signed_on": YESTERDAY, "received": TWO_DAYS_AGO})
     a = applications.load()["items"][0]
     assert a["received"] == TWO_DAYS_AGO and a["sponsor"]["signed_on"] == YESTERDAY
-    assert a["ink"][0]["text"] == f"Bob Member signed the paper form on {clubmod.show_date(YESTERDAY, 'document')} (as recorded by Jane Doe)"
+    assert a["ink"][0]["text"] == f"Bob Member signed the paper form on {dt.date.fromisoformat(YESTERDAY).strftime(a['doc']['dates'])} (as recorded by Jane Doe)"  # the PDF's own date style
     text = "".join(p.extract_text() for p in pypdf.PdfReader(io.BytesIO(pdfmod.application(club, a))).pages)
     assert f"Handed in on paper on {dt.date.fromisoformat(TWO_DAYS_AGO).strftime(a['doc']['dates'])}; recorded by Jane Doe" in " ".join(text.split())
     view = applications.console_view(club, [a], dt.date.today().isoformat(), [])
@@ -669,7 +669,6 @@ def test_a_paper_application_follows_the_online_path(env):
     r = as_("n0aaaa").post("/applications/paper", data={"guest": "New Face", "sponsor": "n0cccc"}, follow_redirects=False)
     assert "visited%20enough" in r.headers["location"]
     assert "Active%20member" in as_("n0aaaa").post("/applications/paper", data={"guest": "Pat Visitor", "sponsor": "n0dddd"}, follow_redirects=False).headers["location"]
-    assert "signed%20as%20the%20sponsor" in as_("n0aaaa").post("/applications/paper", data={"guest": "Pat Visitor", "sponsor": "n0aaaa", "signed_on": YESTERDAY}, follow_redirects=False).headers["location"]
     r = as_("n0aaaa").post("/applications/paper", data={"guest": "Pat Visitor", "sponsor": "n0cccc"}, follow_redirects=False)
     assert "asked%20to%20confirm" in r.headers["location"] and sent[-1]["to"] == "bob@example.org" and "Will you sponsor Pat Visitor?" == sent[-1]["subject"]
     a = applications.for_guest(applications.load()["items"], "Pat Visitor")
@@ -690,6 +689,13 @@ def test_a_paper_application_follows_the_online_path(env):
     assert "applied%20already" in as_("n0aaaa").post("/guests/apply", data={"guest": "Pat Visitor", "email": "p@example.org"}, follow_redirects=False).headers["location"]
 
 
+def test_who_receives_applications_can_record_their_own_signature_as_the_sponsor(env):
+    _club, as_, _sent, _ = env
+    r = as_("n0aaaa").post("/applications/paper", data={"guest": "Pat Visitor", "sponsor": "n0aaaa", "signed_on": YESTERDAY}, follow_redirects=False)
+    a = applications.load()["items"][0]
+    assert "a%20candidate" in r.headers["location"] and a["state"] == "candidate" and a["ink"][0]["text"].startswith("Jane Doe signed the paper form on ")
+
+
 def test_a_paper_application_can_wait_for_a_sponsor(env):
     club, as_, sent, _ = env
     form = as_("n0aaaa").get("/guests").text  # the paper form asks for both dates, each in its own box
@@ -702,8 +708,9 @@ def test_a_paper_application_can_wait_for_a_sponsor(env):
     a = applications.load()["items"][0]
     assert a["state"] == "submitted" and a["paper"] and a["sponsor"]["id"] is None
     page = as_("n0aaaa").get("/guests").text
-    assert "Ask this sponsor" in page  # waits on Guests for one to be picked
+    assert "Ask this sponsor" in page and "Application received, no sponsor yet" in page  # waits on Guests for one to be picked; worded as the console words it
     applications.ask_sponsor(club, a["id"], "n0cccc", "http://testserver")
+    assert "Waiting for the sponsor" in as_("n0aaaa").get("/guests").text  # once one is asked
     a = applications.load()["items"][0]
     assert a["sponsor"]["id"] == "n0cccc" and a["state"] == "submitted" and len(sent) > n  # asked, as for an online one
 

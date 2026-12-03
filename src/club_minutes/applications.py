@@ -606,8 +606,8 @@ def _typed_day(raw: str, today: dt.date, what: str) -> dt.date:
     return d
 
 
-def _paper_ink(club: Club, mid: str, on_paper: bool, at_meeting: bool, signed_on: dt.date | None, by: str) -> str:
-    how = [*([f"signed the paper form on {show_date(signed_on, 'document')}"] if on_paper else []), *(["confirmed at the meeting"] if at_meeting else [])]
+def _paper_ink(club: Club, a: dict, mid: str, on_paper: bool, at_meeting: bool, signed_on: dt.date | None, by: str) -> str:
+    how = [*([f"signed the paper form on {_day(a, signed_on.isoformat())}"] if on_paper else []), *(["confirmed at the meeting"] if at_meeting else [])]
     return f"{club.name(mid)} {' and '.join(how)} (as recorded by {club.name(by)})"
 
 
@@ -627,8 +627,6 @@ def record_paper(club: Club, guest: str, mid: str, signed_on: str, url: str, by:
         raise ValueError("Pick the sponsor who signed the paper, or clear the date they signed it.")
     if mid and (mid not in club.members or club.members[mid].status.lower() != "active"):
         raise ValueError("Pick an Active member as the sponsor.")
-    if signed and mid == by:
-        raise ValueError("Someone else records a paper application you signed as the sponsor.")
     if mid and not signed and not club.members[mid].email:
         raise ValueError(f"{club.name(mid)} has no email address to be asked: tick that they signed the paper, or pick another sponsor.")
     if turned_down_recently(club, guest, "", now):
@@ -648,7 +646,7 @@ def record_paper(club: Club, guest: str, mid: str, signed_on: str, url: str, by:
                  sponsor={"typed": "", "id": mid or None, "asked": now if mid else None, "answer": "yes" if signed else None, "at": now if signed else None, "on_paper": signed,
                           **({"name": club.name(mid), "signed_on": signed_day.isoformat()} if signed else {})}, ink=[], slots=None)
         if signed:
-            ink(a, "sponsor", _paper_ink(club, mid, True, False, signed_day, by))
+            ink(a, "sponsor", _paper_ink(club, a, mid, True, False, signed_day, by))
         a = json.loads(json.dumps(a))
     if mid and not signed:  # no sponsor yet: whoever recorded it picks one later (Ask this sponsor)
         try:
@@ -709,10 +707,11 @@ def sponsor_answer(club: Club, aid: str, mid: str, yes: bool, now: float | None 
         return json.loads(json.dumps(a))
 
 
-def sponsor_at_meeting(club: Club, aid: str, mid: str, at_meeting: bool, signed_on: str, by: str, now: float | None = None) -> dict:
+def sponsor_at_meeting(club: Club, aid: str, mid: str, at_meeting: bool, signed_on: str, by: str, now: float | None = None, *, handles: bool = False) -> dict:
     """A leader records the sponsor at the meeting for an application waiting for one (sent in and not answered, or
     declined): they confirmed it there (`at_meeting`), signed the paper form on `signed_on` ("": no), or both.
-    It's a candidate at once. ValueError says why not."""
+    It's a candidate at once. The leader is the sponsor only if they handle applications (`handles`) or the
+    application already names them (the sponsor typed matched them, or they were asked). ValueError says why not."""
     now = int(now or time.time())
     if not (at_meeting or signed_on):
         raise ValueError("Tick that they confirmed here, or give the day they signed the paper form.")
@@ -720,19 +719,19 @@ def sponsor_at_meeting(club: Club, aid: str, mid: str, at_meeting: bool, signed_
     on_paper = bool(signed_day)
     if mid not in club.members or club.members[mid].status.lower() != "active":
         raise ValueError("Pick an Active member as the sponsor.")
-    if mid == by:
-        raise ValueError("Someone else records a sponsor who is you.")
     with edit() as items:
         a = next((x for x in items if x["id"] == aid), None)
         if not a or a["state"] not in ("submitted", "declined"):
             raise ValueError("That application isn't waiting for a sponsor.")
+        if mid == by and not handles and mid not in (a["sponsor"].get("id"), a["sponsor"].get("likely")):
+            raise ValueError("The application doesn't name you as the sponsor: someone who receives applications records it.")
         if mid in a["sponsor"].get("declined", []):
             raise ValueError("They've said they can't sponsor this applicant: pick someone else.")
         a["sponsor"].update(id=mid, asked=now, answer="yes", at=now, on_paper=on_paper, at_meeting=at_meeting, name=club.name(mid),
                            **({"signed_on": signed_day.isoformat()} if signed_day else {}))
         a["sponsor"].pop("likely", None)
         a.update(state="candidate", updated=now)
-        ink(a, "sponsor", _paper_ink(club, mid, on_paper, at_meeting, signed_day, by))
+        ink(a, "sponsor", _paper_ink(club, a, mid, on_paper, at_meeting, signed_day, by))
         return json.loads(json.dumps(a))
 
 
