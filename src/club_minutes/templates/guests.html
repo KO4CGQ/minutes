@@ -10,7 +10,7 @@
 <td class="opt nw" data-sort="{{ g.visits[0][0] }}"><a href="/meetings/{{ g.visits[0][0] }}?from=guests">{{ g.visits[0][0]|listdate }}</a></td><td class="nw" data-sort="{{ g.visits[-1][0] }}"><a href="/meetings/{{ g.visits[-1][0] }}?from=guests">{{ g.visits[-1][0]|listdate }}</a></td>
 {% if not sends %}<td>{% if g.visits|length >= (club.info.invite_after_visits or 3) %}<span class="badge">Regular</span>{% endif %}</td>{% endif %}
 {% if sends %}{% set a = apps.get(g.name) %}{% set i = loop.index %}<td>
-{% set step = ('Link expired' if a.state == 'sent' and a.expires < now else app_states[a.state]) if a else '' %}
+{% set step = ('Link expired' if a.state == 'sent' and a.expires < now else app_step(a)) if a else '' %}
 {% set ask = a and (a.state == 'declined' or a.state == 'submitted' and not a.sponsor.id) %}{% set send = g.name in ready and not (a and a.state in ('submitted', 'candidate', 'member')) %}
 {% set paper = sees and send %}{% set withdraw = sees and a and a.state in ('sent', 'submitted', 'declined', 'candidate') %}{% set add = adds and a and a.state == 'candidate' and a.club.voted %}
 {% set pdf = sees and a and a.form %}

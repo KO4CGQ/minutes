@@ -652,7 +652,7 @@ def test_paper_dates_are_checked_and_shown(env):
     as_("n0aaaa").post("/applications/paper", data={"guest": "Pat Visitor", "sponsor": "n0cccc", "signed_on": YESTERDAY, "received": TWO_DAYS_AGO})
     a = applications.load()["items"][0]
     assert a["received"] == TWO_DAYS_AGO and a["sponsor"]["signed_on"] == YESTERDAY
-    assert a["ink"][0]["text"] == f"Bob Member signed the paper form on {clubmod.show_date(YESTERDAY, 'document')} (as recorded by Jane Doe)"
+    assert a["ink"][0]["text"] == f"Bob Member signed the paper form on {dt.date.fromisoformat(YESTERDAY).strftime(a['doc']['dates'])} (as recorded by Jane Doe)"  # the PDF's own date style
     text = "".join(p.extract_text() for p in pypdf.PdfReader(io.BytesIO(pdfmod.application(club, a))).pages)
     assert f"Handed in on paper on {dt.date.fromisoformat(TWO_DAYS_AGO).strftime(a['doc']['dates'])}; recorded by Jane Doe" in " ".join(text.split())
     view = applications.console_view(club, [a], dt.date.today().isoformat(), [])
@@ -702,8 +702,9 @@ def test_a_paper_application_can_wait_for_a_sponsor(env):
     a = applications.load()["items"][0]
     assert a["state"] == "submitted" and a["paper"] and a["sponsor"]["id"] is None
     page = as_("n0aaaa").get("/guests").text
-    assert "Ask this sponsor" in page  # waits on Guests for one to be picked
+    assert "Ask this sponsor" in page and "Application received, no sponsor yet" in page  # waits on Guests for one to be picked; worded as the console words it
     applications.ask_sponsor(club, a["id"], "n0cccc", "http://testserver")
+    assert "Waiting for the sponsor" in as_("n0aaaa").get("/guests").text  # once one is asked
     a = applications.load()["items"][0]
     assert a["sponsor"]["id"] == "n0cccc" and a["state"] == "submitted" and len(sent) > n  # asked, as for an online one
 

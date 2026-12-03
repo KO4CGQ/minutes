@@ -606,8 +606,8 @@ def _typed_day(raw: str, today: dt.date, what: str) -> dt.date:
     return d
 
 
-def _paper_ink(club: Club, mid: str, on_paper: bool, at_meeting: bool, signed_on: dt.date | None, by: str) -> str:
-    how = [*([f"signed the paper form on {show_date(signed_on, 'document')}"] if on_paper else []), *(["confirmed at the meeting"] if at_meeting else [])]
+def _paper_ink(club: Club, a: dict, mid: str, on_paper: bool, at_meeting: bool, signed_on: dt.date | None, by: str) -> str:
+    how = [*([f"signed the paper form on {_day(a, signed_on.isoformat())}"] if on_paper else []), *(["confirmed at the meeting"] if at_meeting else [])]
     return f"{club.name(mid)} {' and '.join(how)} (as recorded by {club.name(by)})"
 
 
@@ -648,7 +648,7 @@ def record_paper(club: Club, guest: str, mid: str, signed_on: str, url: str, by:
                  sponsor={"typed": "", "id": mid or None, "asked": now if mid else None, "answer": "yes" if signed else None, "at": now if signed else None, "on_paper": signed,
                           **({"name": club.name(mid), "signed_on": signed_day.isoformat()} if signed else {})}, ink=[], slots=None)
         if signed:
-            ink(a, "sponsor", _paper_ink(club, mid, True, False, signed_day, by))
+            ink(a, "sponsor", _paper_ink(club, a, mid, True, False, signed_day, by))
         a = json.loads(json.dumps(a))
     if mid and not signed:  # no sponsor yet: whoever recorded it picks one later (Ask this sponsor)
         try:
@@ -732,7 +732,7 @@ def sponsor_at_meeting(club: Club, aid: str, mid: str, at_meeting: bool, signed_
                            **({"signed_on": signed_day.isoformat()} if signed_day else {}))
         a["sponsor"].pop("likely", None)
         a.update(state="candidate", updated=now)
-        ink(a, "sponsor", _paper_ink(club, mid, on_paper, at_meeting, signed_day, by))
+        ink(a, "sponsor", _paper_ink(club, a, mid, on_paper, at_meeting, signed_day, by))
         return json.loads(json.dumps(a))
 
 

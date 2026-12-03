@@ -219,7 +219,7 @@ def test_a_sponsor_recorded_at_the_meeting_makes_a_candidate_voted_on_that_night
     applications.sponsor_at_meeting(club, aid, "n0cccc", True, "2026-11-10", "n0aaaa", night)
     item = applications.load()["items"][0]
     assert item["state"] == "candidate" and item["sponsor"]["on_paper"] and item["sponsor"]["at_meeting"] and item["sponsor"]["signed_on"] == "2026-11-10"
-    assert item["ink"][0]["text"] == "Bob Member signed the paper form on November 10, 2026 and confirmed at the meeting (as recorded by Jane Doe)"
+    assert item["ink"][0]["text"] == "Bob Member signed the paper form on Nov 10, 2026 and confirmed at the meeting (as recorded by Jane Doe)"
     with pytest.raises(ValueError, match="isn't waiting"):
         applications.sponsor_at_meeting(club, aid, "n0cccc", True, "", "n0aaaa", night)
     assert [w for _, w in applications.listed(club, applications.load()["items"], day, [])] == [None]  # no wait: voted on that night
