@@ -4,16 +4,16 @@ What changed in each version of Club Minutes. Ideas and requests: the repository
 
 The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/). Versions follow [semantic versioning](https://semver.org): the first number goes up for a change to settings, folders or command names that a club has to act on (a 2.0), the middle for new features, the last for fixes. Each version is a git tag (`v1.0.0`), and the app's footer shows the version that's running.
 
-## Unreleased
+## 1.3.0 (2026-12-03)
 
 ### Added
-- **Guests apply to join:** a regular guest can be sent a private link to the club's membership application, or hand in a paper one. The club writes its own questions, statement and emails, which can include the dues and fees. The sponsor confirms in the app, the candidate is listed in the minutes, the vote is recorded at the meeting, and the new member's details come from the application. Each application has a PDF, kept as the club was when it was signed. Applications are handled by the Secretary role from the update (Site → Roles can give them to another office, or take them away).
+- **Guests apply to join:** a regular guest can be sent a private link to the club's membership application, or hand in a paper one. The club writes its own questions, statement and emails, which can include the dues and fees. The sponsor confirms in the app (or on the paper form), the candidate is listed in the minutes, the vote is recorded at the meeting, and the new member's details come from the application. Each application has a PDF, kept as the club was when it was signed. Applications are handled by the Secretary role from the update; an admin can give them to another office.
 - **Meetings on any schedule, cancelled or moved with a click:** every other week, the first Tuesday of the month, twice a week. When a meeting is cancelled or moved, members get an email (unless they've turned it off) and the chow night follows.
 - **Clubs that aren't amateur radio clubs:** callsigns and license classes can be left out everywhere, and emails end "Thanks," instead of "73,". Members no longer need a callsign to join the roster.
 - **Dues by the week, the month or the year**, with "behind" counted in that period. Meetings, cancellations and schedule changes never change what anyone owes.
 - **Event webhooks:** the app can tell another service (a chat bot, say) when a meeting starts, is cancelled, moved or back on, and when minutes are published.
 - **Plugins (experimental):** add-ons, each off until an admin turns it on, with what member data each uses and what it shares with outside services.
-- **A web proxy on another machine** can be trusted for visitors' addresses (Site → Connections), so sign-in records and bans are about the visitor, not the proxy.
+- **A web proxy on another machine** can be trusted for visitors' addresses, so sign-in records and bans are about the visitor, not the proxy.
 - Admins can see how much space pictures take and how much the disk has free, with a warning when it's nearly full.
 - A staging server keeps its own colours through its sync from the live app, and its tab titles start with 🧪, so the two can't be mistaken for each other.
 - After a correction that removes private details from minutes, the business items from that meeting are listed, to check for the same details.
@@ -25,7 +25,7 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 - **The leader console:** starting a meeting marks you present (in person or online), the minutes can only be submitted once they're on screen, members' comments on a business item open in a window from its **Comments** button, and the other reports stay folded away until needed.
 - A member who changes callsign keeps everything: links to their page use the new callsign, and old links still work.
 - A meeting's leader and recorder can correct its minutes while they still lead meetings, not for good.
-- **The app's change logs no longer grow forever:** changes to the roster, the calendars and the chow list are kept 2 years, and the Treasurer's log 7 years unless an admin sets another time (at least 3, or for good) on Site → Privacy. Older lines go the night after the update.
+- **The app's change logs no longer grow forever:** changes to the roster, the calendars and the chow list are kept 2 years, and the Treasurer's log 7 years unless an admin sets another time (at least 3, or for good). Older lines go the night after the update.
 
 ### Fixed
 - Emoji show in the PDFs.
