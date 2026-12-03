@@ -249,7 +249,7 @@ def sponsor_match(club: Club, typed: str) -> str | None:
 
 def to_answer(items: list[dict], mid: str) -> list[dict]:
     """Applications waiting for this member's answer as sponsor: named and asked, or the one member it may be."""
-    return [a for a in items if a["state"] == "submitted" and mid and mid == (a["sponsor"]["id"] or a["sponsor"].get("likely"))]
+    return [a for a in items if a["state"] == "submitted" and not a.get("paper") and mid and mid == (a["sponsor"]["id"] or a["sponsor"].get("likely"))]
 
 
 def likely_sponsors(club: Club, typed: str, skip: str = "") -> list[str]:
@@ -454,8 +454,8 @@ def ink_fees(club: Club) -> None:
 
 def signable(a: dict) -> list[tuple[int, str]]:
     """The club's own lines on the application an officer may sign: not written on yet, and not a Date line (filled in by
-    signing the line before it). [(number, label)], once the club has voted."""
-    if not a.get("doc") or not (a["state"] == "member" or a["state"] == "candidate" and a["club"].get("voted")):
+    signing the line before it). [(number, label)], once the club has voted. None on a paper application: they sign the paper."""
+    if a.get("paper") or not a.get("doc") or not (a["state"] == "member" or a["state"] == "candidate" and a["club"].get("voted")):
         return []
     taken = {i["slot"] for i in a.get("ink") or []}
     return [(n, x) for n, x in enumerate(a["doc"]["club_lines"]) if f"line-{n}" not in taken and x.strip().lower() != "date"]
@@ -612,10 +612,10 @@ def _paper_ink(club: Club, a: dict, mid: str, on_paper: bool, at_meeting: bool, 
 
 
 def record_paper(club: Club, guest: str, mid: str, signed_on: str, url: str, by: str, now: float | None = None, received: str = "") -> dict:
-    """A paper application handed in at a meeting: from here it follows the online path (the sponsor asked, or already
-    confirmed when they signed the paper; then listed, voted on, added). The details stay on the paper until Add a
+    """A paper application handed in at a meeting: from here it follows the online path once its sponsor has signed the
+    paper (then listed, voted on, added); nobody is asked or signs in the app, as its details are on the paper. The details stay on the paper until Add a
     member. `by`: who recorded it (kept, and on the PDF: no one confirmed a signed one in the app). No `mid`: no sponsor
-    yet; it waits, submitted, as an online one whose sponsor matched no one does, until Ask this sponsor picks one.
+    yet; it waits, submitted, until the sponsor is recorded: signed on paper (Guests), or in person (the console).
     signed_on: the day the sponsor signed the paper ("": they didn't); received: the day it was handed in (default today). Both are
     checked by `_typed_day`. ValueError says why not."""
     now = int(now or time.time())
@@ -627,8 +627,8 @@ def record_paper(club: Club, guest: str, mid: str, signed_on: str, url: str, by:
         raise ValueError("Pick the sponsor who signed the paper, or clear the date they signed it.")
     if mid and (mid not in club.members or club.members[mid].status.lower() != "active"):
         raise ValueError("Pick an Active member as the sponsor.")
-    if mid and not signed and not club.members[mid].email:
-        raise ValueError(f"{club.name(mid)} has no email address to be asked: tick that they signed the paper, or pick another sponsor.")
+    if mid and not signed:  # nobody signs a paper application in the app: its details are on the paper
+        raise ValueError("Give the day the sponsor signed the paper form, or leave the sponsor empty: one who hasn't signed confirms in person, at a meeting (the console).")
     if turned_down_recently(club, guest, "", now):
         raise ValueError(f"They applied before, and the club turned them down less than {club.membership['reapply_months']} months ago.")
     form = dict.fromkeys(("name", "email", "street", "city", "state", "zip", "phone", "occupation"), "") | {"name": " ".join(guest.split())[:100]}
@@ -648,11 +648,6 @@ def record_paper(club: Club, guest: str, mid: str, signed_on: str, url: str, by:
         if signed:
             ink(a, "sponsor", _paper_ink(club, a, mid, True, False, signed_day, by))
         a = json.loads(json.dumps(a))
-    if mid and not signed:  # no sponsor yet: whoever recorded it picks one later (Ask this sponsor)
-        try:
-            _ask(club, a, url)
-        except Exception:
-            log.exception("couldn't send the emails for application %s", a["id"])
     return a
 
 
@@ -664,6 +659,8 @@ def ask_sponsor(club: Club, aid: str, mid: str, url: str, now: float | None = No
         a = next((x for x in items if x["id"] == aid), None)
         if not a or not (a["state"] == "declined" or a["state"] == "submitted" and not a["sponsor"].get("id")):
             raise ValueError("That application isn't waiting for a sponsor to be picked.")
+        if a.get("paper"):
+            raise ValueError("A paper application's sponsor signs the paper form or confirms in person: record it under Their sponsor, or in the console.")
         if mid in a["sponsor"].get("declined", []):
             raise ValueError("They've said they can't sponsor this applicant: pick someone else.")
         if mid not in club.members or club.members[mid].status.lower() != "active":
@@ -686,7 +683,7 @@ def sponsor_answer(club: Club, aid: str, mid: str, yes: bool, now: float | None 
     with edit() as items:
         a = next((x for x in items if x["id"] == aid), None)
         claim = bool(a) and not a["sponsor"]["id"] and a["sponsor"].get("likely") == mid
-        if not a or a["state"] != "submitted" or (a["sponsor"]["id"] != mid and not claim):
+        if not a or a["state"] != "submitted" or a.get("paper") or (a["sponsor"]["id"] != mid and not claim):
             raise ValueError("This application doesn't need your answer.")
         if claim:
             a["sponsor"].pop("likely")

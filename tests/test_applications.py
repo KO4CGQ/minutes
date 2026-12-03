@@ -670,18 +670,16 @@ def test_a_paper_application_follows_the_online_path(env):
     r = as_("n0aaaa").post("/applications/paper", data={"guest": "New Face", "sponsor": "n0cccc"}, follow_redirects=False)
     assert "visited%20enough" in r.headers["location"]
     assert "Active%20member" in as_("n0aaaa").post("/applications/paper", data={"guest": "Pat Visitor", "sponsor": "n0dddd"}, follow_redirects=False).headers["location"]
-    r = as_("n0aaaa").post("/applications/paper", data={"guest": "Pat Visitor", "sponsor": "n0cccc"}, follow_redirects=False)
-    assert "asked%20to%20confirm" in r.headers["location"] and sent[-1]["to"] == "bob@example.org" and "Will you sponsor Pat Visitor?" == sent[-1]["subject"]
-    a = applications.for_guest(applications.load()["items"], "Pat Visitor")
-    assert a["paper"] and a["paper_by"] == "n0aaaa" and a["state"] == "submitted" and a["form"]["name"] == "Pat Visitor" and a["form"]["email"] == "" and a["answers"] == []
-    assert "already" in as_("n0aaaa").post("/applications/paper", data={"guest": "Pat Visitor", "sponsor": "n0cccc"}, follow_redirects=False).headers["location"]
     n = len(sent)
-    applications.notify_sponsor_answered(club, applications.sponsor_answer(club, a["id"], "n0cccc", False), "http://testserver")
-    assert all(m["to"] != "" for m in sent[n:])  # no email to the applicant: there's none
+    r = as_("n0aaaa").post("/applications/paper", data={"guest": "Pat Visitor", "sponsor": "n0cccc"}, follow_redirects=False)
+    assert "Give%20the%20day" in r.headers["location"] and not applications.load()["items"] and len(sent) == n  # nobody asked in the app: the details are on the paper
     r = as_("n0aaaa").post("/applications/paper", data={"guest": "Pat Visitor", "sponsor": "n0cccc", "signed_on": YESTERDAY, "received": TWO_DAYS_AGO}, follow_redirects=False)
-    assert "a%20candidate" in r.headers["location"]
+    assert "a%20candidate" in r.headers["location"] and len(sent) == n
     a = applications.for_guest(applications.load()["items"], "Pat Visitor")
+    assert a["paper"] and a["paper_by"] == "n0aaaa" and a["form"]["name"] == "Pat Visitor" and a["form"]["email"] == "" and a["answers"] == []
     assert a["state"] == "candidate" and a["sponsor"]["answer"] == "yes" and "On paper" in as_("n0aaaa").get("/guests").text
+    assert "already" in as_("n0aaaa").post("/applications/paper", data={"guest": "Pat Visitor", "sponsor": "n0cccc", "signed_on": YESTERDAY}, follow_redirects=False).headers["location"]
+    assert applications.signable(a | {"club": {"voted": "2026-12-01"}}) == []  # officers sign the paper form, not the app
     from club_minutes import pdf
     text = "".join(p.extract_text() for p in pypdf.PdfReader(io.BytesIO(pdf.application(club, a))).pages)
     assert "Handed in on paper on" in text and "recorded by Jane Doe" in text and "signed the paper form on" in text and "Signed electronically" not in text and "Agreed to" not in text
@@ -709,28 +707,27 @@ def test_a_paper_application_can_wait_for_a_sponsor(env):
     a = applications.load()["items"][0]
     assert a["state"] == "submitted" and a["paper"] and a["sponsor"]["id"] is None
     page = as_("n0aaaa").get("/guests").text
-    assert "Ask this sponsor" in page and "Application received, no sponsor yet" in page  # waits on Guests for one to be picked; worded as the console words it
-    applications.ask_sponsor(club, a["id"], "n0cccc", "http://testserver")
-    assert "Waiting for the sponsor" in as_("n0aaaa").get("/guests").text  # once one is asked
+    assert "Record the sponsor" in page and "Ask this sponsor" not in page and "Application received, no sponsor yet" in page  # worded as the console words it
+    with pytest.raises(ValueError, match="paper application"):  # nobody is asked in the app
+        applications.ask_sponsor(club, a["id"], "n0cccc", "http://testserver")
+    signed = {"member": "n0cccc", "signed_on": YESTERDAY}
+    assert as_("n0bbbb").post(f"/applications/{a['id']}/paper-sponsor", data=signed).status_code == 403  # the Treasurer doesn't receive them
+    r = as_("n0aaaa").post(f"/applications/{a['id']}/paper-sponsor", data=signed, follow_redirects=False)
     a = applications.load()["items"][0]
-    assert a["sponsor"]["id"] == "n0cccc" and a["state"] == "submitted" and len(sent) > n  # asked, as for an online one
+    assert "a%20candidate" in r.headers["location"] and a["state"] == "candidate" and a["sponsor"]["signed_on"] == YESTERDAY and len(sent) == n
 
 
-def test_paper_keeps_a_declined_online_application_and_needs_a_sponsor_to_ask(env, monkeypatch):
+def test_paper_keeps_a_declined_online_application(env):
     club, as_, sent, _ = env
     _, token = send_link(as_, sent)
     as_(None).post(f"/apply/{token}", data=good(club, token))
     online = applications.find(token)
     applications.sponsor_answer(club, online["id"], "n0cccc", False)  # declined
-    r = as_("n0aaaa").post("/applications/paper", data={"guest": "Pat Visitor", "sponsor": "n0bbbb"}, follow_redirects=False)
-    assert "asked%20to%20confirm" in r.headers["location"]
+    r = as_("n0aaaa").post("/applications/paper", data={"guest": "Pat Visitor", "sponsor": "n0bbbb", "signed_on": YESTERDAY}, follow_redirects=False)
+    assert "a%20candidate" in r.headers["location"]
     items = applications.load()["items"]
     kept = next(x for x in items if x["id"] == online["id"])
     assert kept["form"]["street"] == "123 Main St" and kept["state"] == "declined" and len(items) == 2  # the online one untouched
-    applications.withdraw(applications.for_guest(items, "Pat Visitor")["id"])
-    monkeypatch.setattr(club.members["n0bbbb"], "email", "")
-    assert "no%20email" in as_("n0aaaa").post("/applications/paper", data={"guest": "Pat Visitor", "sponsor": "n0bbbb"}, follow_redirects=False).headers["location"]
-    assert "a%20candidate" in as_("n0aaaa").post("/applications/paper", data={"guest": "Pat Visitor", "sponsor": "n0bbbb", "signed_on": YESTERDAY}, follow_redirects=False).headers["location"]
 
 
 def test_leader_sends_from_the_console_counting_tonight(env, monkeypatch):
