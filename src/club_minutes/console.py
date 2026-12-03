@@ -166,12 +166,12 @@ def vote(archive: Archive, slug: str, aid: str, yes, no) -> None:
     archive.reload()
 
 
-def sponsor(archive: Archive, slug: str, aid: str, mid: str, at_meeting: bool, signed_on: str, by: str) -> None:
+def sponsor(archive: Archive, slug: str, aid: str, mid: str, at_meeting: bool, signed_on: str, by: str, handles: bool = False) -> None:
     """Record the sponsor of an application at this meeting: a candidate at once (and up for a vote tonight when the club
     has no waiting period); ValueError says why not."""
     m = archive.by_slug[slug]
     _draft(m)
-    applications.sponsor_at_meeting(archive.club, aid, mid, at_meeting, signed_on, by)
+    applications.sponsor_at_meeting(archive.club, aid, mid, at_meeting, signed_on, by, handles=handles)
     sync_applications(archive, m)
     m.save(archive.root)
     archive.reload()

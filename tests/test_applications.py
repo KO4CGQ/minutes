@@ -669,7 +669,6 @@ def test_a_paper_application_follows_the_online_path(env):
     r = as_("n0aaaa").post("/applications/paper", data={"guest": "New Face", "sponsor": "n0cccc"}, follow_redirects=False)
     assert "visited%20enough" in r.headers["location"]
     assert "Active%20member" in as_("n0aaaa").post("/applications/paper", data={"guest": "Pat Visitor", "sponsor": "n0dddd"}, follow_redirects=False).headers["location"]
-    assert "signed%20as%20the%20sponsor" in as_("n0aaaa").post("/applications/paper", data={"guest": "Pat Visitor", "sponsor": "n0aaaa", "signed_on": YESTERDAY}, follow_redirects=False).headers["location"]
     r = as_("n0aaaa").post("/applications/paper", data={"guest": "Pat Visitor", "sponsor": "n0cccc"}, follow_redirects=False)
     assert "asked%20to%20confirm" in r.headers["location"] and sent[-1]["to"] == "bob@example.org" and "Will you sponsor Pat Visitor?" == sent[-1]["subject"]
     a = applications.for_guest(applications.load()["items"], "Pat Visitor")
@@ -688,6 +687,13 @@ def test_a_paper_application_follows_the_online_path(env):
     assert applications.prefill(a)["address"] == "" and applications.prefill(a)["first"] == "Pat"  # typed in from the paper at Add a member
     send_link(as_, sent)  # a candidate: no new link
     assert "applied%20already" in as_("n0aaaa").post("/guests/apply", data={"guest": "Pat Visitor", "email": "p@example.org"}, follow_redirects=False).headers["location"]
+
+
+def test_who_receives_applications_can_record_their_own_signature_as_the_sponsor(env):
+    _club, as_, _sent, _ = env
+    r = as_("n0aaaa").post("/applications/paper", data={"guest": "Pat Visitor", "sponsor": "n0aaaa", "signed_on": YESTERDAY}, follow_redirects=False)
+    a = applications.load()["items"][0]
+    assert "a%20candidate" in r.headers["location"] and a["state"] == "candidate" and a["ink"][0]["text"].startswith("Jane Doe signed the paper form on ")
 
 
 def test_a_paper_application_can_wait_for_a_sponsor(env):

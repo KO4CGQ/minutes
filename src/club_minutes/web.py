@@ -4544,7 +4544,8 @@ async def console_sponsor(request: Request, slug: str, mid: str = Depends(leader
     if not isinstance(d, dict):
         raise HTTPException(400, "That request wasn't readable.")
     try:
-        console.sponsor(archive, slug, str(d.get("id")), str(d.get("member")), d.get("at_meeting") is True, str(d.get("signed_on") or ""), mid)
+        console.sponsor(archive, slug, str(d.get("id")), str(d.get("member")), d.get("at_meeting") is True, str(d.get("signed_on") or ""), mid,
+                        _sees_applications(request))
     except ValueError as e:
         return JSONResponse({"error": str(e)}, 422)
     return console.applicants(archive, slug)

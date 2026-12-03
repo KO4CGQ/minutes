@@ -203,6 +203,22 @@ def test_a_voted_candidate_already_on_the_roster_becomes_a_member_at_the_daily_r
     assert item["club"]["initiated"] == "2026-12-03"  # the day they joined, not the day the job linked it
 
 
+def test_a_leader_records_themselves_as_sponsor_only_if_they_receive_applications_or_the_application_names_them(with_env):
+    club, as_, sent, _ = with_env
+    _, token = send_link(as_, sent)
+    as_(None).post(f"/apply/{token}", data=good(club, token, sponsor=""))
+    aid, night = applications.find(token)["id"], dt.datetime(2026, 11, 12, 20).timestamp()
+    with pytest.raises(ValueError, match="doesn't name you"):
+        applications.sponsor_at_meeting(club, aid, "n0cccc", True, "", "n0cccc", night)
+    applications.sponsor_at_meeting(club, aid, "n0cccc", True, "", "n0cccc", night, handles=True)
+    assert applications.load()["items"][0]["state"] == "candidate"
+    with applications.edit() as items:  # back to waiting, the sponsor they typed matching Bob
+        items[0]["state"] = "submitted"
+        items[0]["sponsor"].update(id=None, likely="n0cccc")
+    applications.sponsor_at_meeting(club, aid, "n0cccc", True, "", "n0cccc", night)
+    assert applications.load()["items"][0]["state"] == "candidate"
+
+
 def test_a_sponsor_recorded_at_the_meeting_makes_a_candidate_voted_on_that_night_only_without_a_waiting_period(with_env):
     club, as_, sent, tmp = with_env
     _, token = send_link(as_, sent)
@@ -212,7 +228,7 @@ def test_a_sponsor_recorded_at_the_meeting_makes_a_candidate_voted_on_that_night
     club.save_site_settings({("membership", "listed_days"): 0})
     assert [w["id"] for w in console.applicants(a, "2026-11-12")["waiting"]] == [aid]
     assert applications.step(applications.load()["items"][0]) == "Application received, no sponsor yet"  # the console invites no one who has applied
-    for who, at, on, why in (("n0aaaa", True, "", "who is you"), ("n0dddd", True, "", "Active member"), ("n0cccc", False, "", "Tick that they confirmed"),
+    for who, at, on, why in (("n0aaaa", True, "", "doesn't name you"), ("n0dddd", True, "", "Active member"), ("n0cccc", False, "", "Tick that they confirmed"),
                              ("n0cccc", False, "2026-11-13", "future"), ("n0cccc", False, "2025-11-11", "year ago")):
         with pytest.raises(ValueError, match=why):
             applications.sponsor_at_meeting(club, aid, who, at, on, "n0aaaa", night)
