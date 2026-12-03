@@ -4194,7 +4194,11 @@ def guests(request: Request, note: str = "", error: str = ""):
     items = applications.load()["items"] if sends else []
     return page(request, "guests.html", today=dt.datetime.now(ZoneInfo(archive.club.timezone)).date().isoformat(), guests=gs, note=note, error=error, sends=sends, sees=_sees_applications(request), prints=_prints_applications(request), ready=ready,
                 adds=archive.club.keeps_roster(request.state.member) or admin_mode(request),
-                apps=(apps := {g["name"]: a for g in gs if (a := applications.for_guest(items, g["name"]))}), app_step=applications.state_label, signable=applications.signable, invited=applications.invited, now=time.time(),
+                apps=(apps := {g["name"]: a for g in gs if (a := applications.for_guest(items, g["name"]))}), app_step=applications.state_label,
+                earlier={g["name"]: [(x["id"], applications.state_label(x), dt.datetime.fromtimestamp(x.get("ended") or x.get("updated") or x["sent"], ZoneInfo(archive.club.timezone)).date().isoformat())
+                                     for x in sorted(items, key=lambda x: x["sent"], reverse=True) if x is not apps.get(g["name"]) and x.get("form") and applications._same(x["guest"], g["name"])]
+                         for g in gs},  # a guest's earlier rounds, newest first, while they're kept
+                signable=applications.signable, invited=applications.invited, now=time.time(),
                 likely={a["id"]: applications.likely_sponsors(archive.club, a["sponsor"]["typed"], a["sponsor"].get("not_me", ""))
                         for a in apps.values() if a["state"] == "submitted" and not a["sponsor"]["id"] and a["sponsor"]["typed"]},
                 actives=sorted(((m.id, m.name) for m in archive.club.members.values() if m.status.lower() == "active"), key=lambda c: c[1].lower()))
@@ -4253,7 +4257,7 @@ def application_withdraw(request: Request, aid: str):
     a = next((x for x in applications.load()["items"] if x["id"] == aid), None)
     if not a or a["state"] not in ("sent", "submitted", "declined", "candidate"):
         return RedirectResponse("/guests?error=" + quote("That application can't be withdrawn."), status_code=303)
-    applications.withdraw(aid)
+    applications.withdraw(aid, club=archive.club, by=request.state.member)
     return RedirectResponse("/guests?note=" + quote("Withdrawn."), status_code=303)
 
 

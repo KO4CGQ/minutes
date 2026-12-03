@@ -763,12 +763,15 @@ def notify_sponsor_answered(club: Club, a: dict, url: str) -> None:
         log.exception("couldn't send the emails for application %s", a["id"])
 
 
-def _end(aid: str, state: str, now: float | None) -> None:
+def _end(aid: str, state: str, now: float | None, note=None) -> None:
+    """note(a): a line for its PDF (the status place in its header), if it has one."""
     with edit() as items:
         a = next((x for x in items if x["id"] == aid), None)
         if not a:
             raise ValueError("No such application.")
         a.update(state=state, ended=int(now or time.time()), updated=int(now or time.time()))
+        if note and a.get("doc"):
+            ink(a, "status", note(a))
 
 
 def turn_down(aid: str, now: float | None = None) -> None:
@@ -776,9 +779,12 @@ def turn_down(aid: str, now: float | None = None) -> None:
     _end(aid, "turned_down", now)
 
 
-def withdraw(aid: str, now: float | None = None) -> None:
-    """They withdrew, or the club set it aside without turning them down."""
-    _end(aid, "withdrawn", now)
+def withdraw(aid: str, now: float | None = None, club: Club | None = None, by: str = "") -> None:
+    """They withdrew, or the club set it aside without turning them down. With `club` and `by` (who withdrew it), its
+    PDF says so, so a copy downloaded later can't pass for a live application."""
+    now = now or time.time()
+    day = (dt.datetime.fromtimestamp(now, ZoneInfo(club.timezone)).date().isoformat()) if club else ""
+    _end(aid, "withdrawn", now, (lambda a: f"Withdrawn on {_day(a, day)} (by {club.name(by)})") if club and by else None)
 
 
 def _since(a: dict) -> float:

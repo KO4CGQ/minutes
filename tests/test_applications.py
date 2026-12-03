@@ -717,11 +717,18 @@ def test_a_paper_application_can_wait_for_a_sponsor(env):
     assert "a%20candidate" in r.headers["location"] and a["state"] == "candidate" and a["sponsor"]["signed_on"] == YESTERDAY and len(sent) == n
 
 
-def test_guests_names_an_ended_application(env):
-    as_ = env[1]
+def test_a_withdrawn_application_says_so_on_its_pdf_and_stays_listed_after_a_new_round(env):
+    club, as_ = env[0], env[1]
     as_("n0aaaa").post("/applications/paper", data={"guest": "Pat Visitor", "sponsor": ""})
-    applications.withdraw(applications.load()["items"][0]["id"])
+    first = applications.load()["items"][0]
+    as_("n0aaaa").post(f"/applications/{first['id']}/withdraw")
     assert "Withdrawn&nbsp;›" in as_("n0aaaa").get("/guests").text  # its step, not an empty badge
+    a = applications.load()["items"][0]
+    text = " ".join("".join(p.extract_text() for p in pypdf.PdfReader(io.BytesIO(pdfmod.application(club, a))).pages).split())
+    assert a["ink"][-1]["slot"] == "status" and "Withdrawn on " in text and "(by Jane Doe)" in text
+    as_("n0aaaa").post("/applications/paper", data={"guest": "Pat Visitor", "sponsor": "n0cccc", "signed_on": YESTERDAY})  # a second round
+    page = as_("n0aaaa").get("/guests").text
+    assert "Earlier applications" in page and f"/applications/{first['id']}/pdf" in page and "Earlier applications" not in as_("n0bbbb").get("/guests").text
 
 
 def test_paper_keeps_a_declined_online_application(env):

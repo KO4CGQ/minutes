@@ -34,7 +34,7 @@ table.grid th:first-child { text-align: left; }
 .lines { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); column-gap: 20pt; row-gap: 8pt; }
 .line span { display: block; border-bottom: 0.5pt solid #333; min-height: 20pt; padding: 0 3pt; line-height: 26pt; }  /* room to write or sign */
 .line b { display: block; font-size: 8pt; font-weight: 600; color: #333; padding-top: 1pt; }
-header .title { flex: 1; } .requirements { margin-top: 6pt; }
+header .title { flex: 1; } header .status { width: 190pt; height: 30pt; }  /* a place for 'Withdrawn on …' (pdf.stamp) */ .requirements { margin-top: 6pt; }
 /* two half-width questions side by side, kept together */
 .two { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); column-gap: 16pt; break-inside: avoid; }
 .two table.grid th, .two table.grid td { padding: 1pt 4pt; overflow-wrap: anywhere; }
@@ -60,7 +60,7 @@ header .title { flex: 1; } .requirements { margin-top: 6pt; }
 {% include "_pdf_credit.html" %}
 <header><img src="{{ logo }}" alt="">
 <div class="title"><div class="club">{{ doc.club }}</div><h1>Membership application</h1>
-{% if doc.contact %}<div class="contact">{{ doc.contact|join(' · ') }}</div>{% endif %}</div>{% if second %}<img src="{{ second }}" alt="">{% endif %}</header>
+{% if doc.contact %}<div class="contact">{{ doc.contact|join(' · ') }}</div>{% endif %}</div>{% if not blank and not preview %}<div class="status" id="ink-status"></div>{% endif %}{% if second %}<img src="{{ second }}" alt="">{% endif %}</header>
 {% if requirements %}<div class="statement requirements">{{ requirements }}</div>{% endif %}
 
 <h2>{% if blank %}<span class="online">Prefer to apply online? Ask a club officer for a link.</span>{% endif %}{{ doc.headings.applicant }}</h2>

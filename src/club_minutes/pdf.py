@@ -120,7 +120,7 @@ def stamp(data: bytes, slots: dict, inks: list[dict], x: bool = True) -> bytes:
         words = (f'<span class="name sf-{escape(i["font"])}" style="font-size:{size * k:.1f}pt">{escape(i["text"])}</span>'
                  f'<span class="who" style="font-size:{print_size * k:.1f}pt">{escape(who)}</span>'
                  if sign else f"<span>{escape(i['text'])}</span>")
-        pages.setdefault(n, []).append(f'<div class="ink {"sign" if sign else "when" if small else "text"}{" x" if x and i["slot"] == "sponsor" else ""}" '
+        pages.setdefault(n, []).append(f'<div class="ink {"sign" if sign else "when" if small else "text"}{" x" if x and i["slot"] == "sponsor" else ""}{" status" if i["slot"] == "status" else ""}" '
                                        f'style="left:{x1:.2f}px;top:{y1:.2f}px;width:{x2 - x1:.2f}px;height:{y2 - y1:.2f}px">{words}</div>')
     if not pages:
         return data
@@ -132,6 +132,7 @@ def stamp(data: bytes, slots: dict, inks: list[dict], x: bool = True) -> bytes:
                 ".ink { position: absolute; box-sizing: border-box; display: flex; align-items: flex-end; padding: 0 4pt 1pt; overflow: visible; white-space: nowrap; }\n"
                 ".ink.x { padding-left: 24pt; } .ink .name { color: #1f3a93; } .ink .who { margin-left: auto; padding-left: 8pt; }\n"
                 ".ink.when { padding: 0; font-size: 8pt; line-height: 1.35; font-weight: 600; color: #333; }\n"
+                ".ink.status { justify-content: flex-end; padding: 0; font-weight: 700; color: #a11; }\n"
                 f"{fonts}</style>{''.join(divs)}")
         writer.pages[n].merge_page(PdfReader(io.BytesIO(_layout(html, False).write_pdf())).pages[0])
     writer.add_metadata({INKED: ",".join(sorted(inked(data) | {i["slot"] for i in inks}))})
