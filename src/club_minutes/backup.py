@@ -18,16 +18,19 @@
 from __future__ import annotations
 
 import datetime as dt
+import fcntl
 import hashlib
 import hmac
 import io
 import json
 import logging
 import os
+import re
 import sqlite3
 import tarfile
 import tempfile
 import time
+from contextlib import contextmanager
 from pathlib import Path
 
 from . import atomic, branding
@@ -49,6 +52,29 @@ SKIP_FILES = ("backup-settings.json",  # holds the S3 secret: re-enter it after 
 
 class BackupError(Exception):
     pass
+
+
+BUSY = "A backup is already being made; reload the page in a minute or two to see it."
+
+
+@contextmanager
+def one_at_a_time():
+    """Held while a backup is made and sent: a click, a download and the hourly timer (another process) never overlap,
+    so two never build the data folder at once or write the same file name."""
+    with open(DATA / "backup.lock", "w") as f:  # *.lock: left out of the backups
+        try:
+            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise BackupError(BUSY) from None
+        yield
+
+
+def running() -> bool:
+    try:
+        with one_at_a_time():
+            return False
+    except BackupError:
+        return True
 
 
 def passphrase() -> str:
@@ -339,6 +365,13 @@ def save_settings(form: dict) -> dict:
     from urllib.parse import urlparse
     old = settings()
     s3 = {k: " ".join(str(form.get(f"s3_{k}", "")).split()) for k in ("endpoint", "region", "bucket", "prefix", "key_id")}
+    for k in ("endpoint", "region", "bucket", "key_id"):  # none can hold a space; a pasted one broke a backup
+        s3[k] = "".join(s3[k].split())
+    if s3["endpoint"] and "://" not in s3["endpoint"]:  # Backblaze shows it without the scheme
+        s3["endpoint"] = "https://" + s3["endpoint"]
+    host = urlparse(s3["endpoint"]).hostname or ""
+    if not s3["region"] and (b2 := re.fullmatch(r"s3\.([a-z0-9-]+)\.backblazeb2\.com", host)):
+        s3["region"] = b2[1]  # blank means us-east-1, which B2 refuses
     s3["on"] = bool(form.get("s3_on"))
     # The secret is kept encrypted with the backup passphrase, never as plain text (re-enter it if that changes).
     typed = str(form.get("s3_secret") or "").strip()
@@ -354,7 +387,7 @@ def save_settings(form: dict) -> dict:
     if "/folders/" in drive["folder"]:  # a pasted folder link
         drive["folder"] = drive["folder"].split("/folders/")[1].split("?")[0].split("/")[0]
     if s3["on"]:
-        if urlparse(s3["endpoint"]).scheme != "https" or not s3["bucket"]:
+        if urlparse(s3["endpoint"]).scheme != "https" or not host or not s3["bucket"]:
             raise BackupError("S3 needs an https endpoint and a bucket.")
         s3["region"] = s3["region"] or "us-east-1"
     if drive["on"] and not drive["folder"].replace("-", "").replace("_", "").isalnum():
@@ -381,7 +414,8 @@ def s3_config(s: dict | None = None) -> dict | None:
             raise BackupError("The saved S3 secret no longer opens (the backup passphrase changed?): enter it again.") from None
     if not (key_id and secret):
         raise BackupError("S3 is on, but its key ID or secret is missing.")
-    return {"endpoint": s3["endpoint"].rstrip("/"), "bucket": s3["bucket"], "region": s3.get("region") or "us-east-1",
+    # the join: an endpoint saved with a space before 1.3.1 works too
+    return {"endpoint": "".join(s3["endpoint"].split()).rstrip("/"), "bucket": s3["bucket"], "region": s3.get("region") or "us-east-1",
             "prefix": s3.get("prefix", ""), "key_id": key_id, "secret": secret}
 
 
@@ -499,7 +533,16 @@ def local_copies() -> list[Path]:
 
 
 def run(club: Club, url: str = "") -> dict:
-    """Make, check, keep and send a backup. Records the outcome; emails the admins if it failed."""
+    """Make, check, keep and send a backup. Records the outcome; emails the admins if it failed. While another is
+    being made: not ok, and nothing recorded or emailed (that one reports itself)."""
+    try:
+        with one_at_a_time():
+            return _run(club, url)
+    except BackupError as e:  # only the lock: _run catches everything else
+        return {"at": int(time.time()), "ok": False, "busy": True, "error": str(e)}
+
+
+def _run(club: Club, url: str) -> dict:
     st = {"at": int(time.time())}
     try:
         name, blob, n = make()

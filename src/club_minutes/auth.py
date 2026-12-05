@@ -61,6 +61,7 @@ PROVIDERS = {
 }
 
 LINK_MINUTES = 15
+SET_BY_OFFICER_DAYS = 7       # an email an officer sets for a member waits this long for the member's click
 CHALLENGE_SECONDS = 300
 EMAILS_PER_HOUR = 5            # sign-in links a member gets from one address in an hour...
 LINKS_PER_HOUR_ALL = 15        # ...and from all addresses together
@@ -386,21 +387,31 @@ class Auth:
         if self.db.execute("select count(*) from email_changes where member=? and created>?",
                            (member, now - 3600)).fetchone()[0] >= EMAILS_PER_HOUR:
             return "Too many tries; please wait an hour."
-        token = secrets.token_urlsafe(32)
-        self.db.execute("insert into email_changes (token_hash, member, email, expires, created, by) values (?,?,?,?,?,?)",
-                        (_hash(token), member, email, now + LINK_MINUTES * 60, now, by))
+        token, own = secrets.token_urlsafe(32), by == member
+        # one statement, so a double-clicked Save can't slip a second row (and email) past the check
+        if not self.db.execute("insert into email_changes (token_hash, member, email, expires, created, by) select ?,?,?,?,?,? "
+                               "where not exists (select 1 from email_changes where member=? and lower(email)=lower(?) and expires>?)",
+                               (_hash(token), member, email, now + (LINK_MINUTES * 60 if own else SET_BY_OFFICER_DAYS * 86400),
+                                now, by, member, email, now)).rowcount:
+            return None  # a link for this address is still waiting: nothing new is sent (pending_email_change shows it)
+        # only the newest address can be confirmed (a typo fixed); expired, not deleted, so they still count toward the hour
+        self.db.execute("update email_changes set expires=? where member=? and token_hash<>? and expires>?",
+                        (now - 1, member, _hash(token), now))
         base, app, m = (base_url or self.base_url or "").rstrip("/"), branding.name(self.club), self.club.members[member]
+        who = self.club.name(by)
         other = self.member_by_email(email)
         later = later or (lambda f, *a, **k: f(*a, **k))
         if not (other and other != member):  # in use: everything as usual but this mail, so nobody can test an address
-            # no names: the new address may be a stranger's (a typo)
-            later(send_email, email, f"Confirm your new {app} email", only_to=self.club.email_only_to(), to_self=by == member,
-                       body=f"Hello,\n\nSomeone asked to use this address for a {app} account. If that's you, open this "
-                       f"link within {LINK_MINUTES} minutes:\n\n{base}/email/confirm?t={token}\n\n"
-                       f"If you don't know what this is, ignore this email and nothing changes.\n\n{self.club.sign_off}\n{app}")
-        if by == member:
+            link = f"{base}/email/confirm?t={token}"
+            body = (f"Someone asked to use this address for a {app} account. If that's you, open this link within "  # no names: may be a stranger's (a typo)
+                    f"{LINK_MINUTES} minutes:" if own else  # an officer's: named, so the member knows it's real (Jim, 2026-12-04)
+                    f"{who} added this address to your {app} account. To start using it, open this link within "
+                    f"{SET_BY_OFFICER_DAYS} days:")
+            later(send_email, email, f"Confirm your new {app} email", only_to=self.club.email_only_to(), to_self=own,
+                  body=f"Hello,\n\n{body}\n\n{link}\n\n"
+                  f"If you don't know what this is, ignore this email and nothing changes.\n\n{self.club.sign_off}\n{app}")
+        if own:
             return None
-        who = self.club.name(by)
         if m.email:
             later(send_email, m.email, f"Your {app} email is being changed", only_to=self.club.email_only_to(),
                        body=f"Hi {m.first},\n\n{who} asked to change your email on the club roster from this address to "
@@ -416,6 +427,11 @@ class Auth:
         if not row or row["expires"] < time.time():
             return None
         return row["member"], row["email"], row["by"] or row["member"]
+
+    def pending_email_change(self, member: str) -> sqlite3.Row | None:
+        """The latest change still waiting for its link (email, created, expires), for the edit page."""
+        return self.db.execute("select email, created, expires from email_changes where member=? and expires>? "
+                               "order by created desc limit 1", (member, int(time.time()))).fetchone()
 
     def use_email_change(self, token: str) -> None:
         self.db.execute("delete from email_changes where token_hash=?", (_hash(token),))

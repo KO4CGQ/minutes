@@ -4,6 +4,13 @@ What changed in each version of Club Minutes. Ideas and requests: the repository
 
 The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/). Versions follow [semantic versioning](https://semver.org): the first number goes up for a change to settings, folders or command names that a club has to act on (a 2.0), the middle for new features, the last for fixes. Each version is a git tag (`v1.0.0`), and the app's footer shows the version that's running.
 
+## 1.3.1 (2026-12-05)
+
+### Fixed
+- **An officer adding a member's email** sends one confirmation email, not one for each click of Save, and it now says which officer added the address. The link works for 7 days instead of 15 minutes, a corrected address replaces the one still waiting, and the member's edit page shows that it's waiting for their click.
+- **Backups to S3 or Backblaze B2:** an endpoint pasted with a space in it, or without `https://`, now saves correctly instead of failing every backup. With a B2 endpoint, the region is filled in for you.
+- **Back up now and Download a backup now** start nothing while a backup is already being made, and the Backups page says one is running.
+
 ## 1.3.0 (2026-12-03)
 
 ### Added
