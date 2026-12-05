@@ -116,8 +116,10 @@ def public_kinds(club: Club) -> list[str]:
 def due_dates(club: Club, lo: dt.date, hi: dt.date) -> list[Entry]:
     """Open business items' due dates, on the Planning calendar."""
     out = []
+    off = {(e["id"], d) for e in store.load() for d, c in e.get("changes", {}).items() if c.get("cancelled")}  # cancelled dates show nothing
     for x in business.load()["items"]:
-        if x["status"] == "open" and x.get("due") and not x.get("event") and lo.isoformat() <= x["due"] <= hi.isoformat():  # an attached item is listed under its event
+        ev = x.get("event")  # an attached item is listed under its event, unless that date is cancelled
+        if x["status"] == "open" and x.get("due") and (not ev or (ev["id"], ev["date"]) in off) and lo.isoformat() <= x["due"] <= hi.isoformat():
             d = dt.date.fromisoformat(x["due"])
             who = f", looked after by {club.name(x['owner'])}" if x.get("owner") else ""
             out.append(Entry(d, d, f"{plain(x['text'])[:80]}{'…' if len(plain(x['text'])) > 80 else ''} (due)", "planning", id=f"due-{x['id']}",
@@ -160,7 +162,7 @@ def entries(club: Club, archive, viewer: str | None, lo: dt.date, hi: dt.date, p
             if x.end >= lo and x.start <= hi:
                 x.key = d.isoformat()
                 if attached and not rec.get("cancelled"):
-                    x.items = [{"id": i["id"], "line": business.item_line(i, x.start.isoformat())}
+                    x.items = [{"id": i["id"], "line": business.item_line(i, x.start.isoformat()), "mine": i["owner"] == viewer}
                                for i in business.event_items(attached, club, e["id"], x.key)]
                 out.append(x)
     minutes = []  # the minutes' dated Upcoming Events, on the calendar the leader picked (Club events by default)

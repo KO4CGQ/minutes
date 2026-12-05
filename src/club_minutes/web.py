@@ -760,6 +760,19 @@ def manages_business(request: Request, meeting: str = "") -> bool:
     return moderates(request) or bool(meeting and can_lead_now(request))
 
 
+def _owns_all(request: Request, items: list[dict]) -> bool:
+    """Officers, or someone who owns every one of these business items (an item with no owner is nobody's)."""
+    return moderates(request) or all(x["owner"] == request.state.member for x in items)
+
+
+def _tied(e: dict, d: str, scope: str, items: list[dict]) -> list[dict]:
+    """The business items tied to the dates that deleting date d of event e (this date, following, all) takes away."""
+    rep = bool(e.get("repeat")) and bool(d)
+    lo = d if rep and scope != "all" and not (scope == "following" and d == e["start"][:10]) else ""
+    return [x for x in items if x.get("event") and x["event"]["id"] == e["id"] and x["event"]["date"] >= lo
+            and not (rep and scope == "this" and x["event"]["date"] != d)]
+
+
 def _may_edit_item(request: Request, s: dict, iid: str, meeting: str = "") -> None:
     """Officers (or the meeting's leader) change any item; a member can update the ones they own."""
     if not (manages_business(request, meeting) or business.get(s, iid)["owner"] == request.state.member):
@@ -799,7 +812,7 @@ def suggestion_dismiss(request: Request, sid: str, mid: str = Depends(moderator)
 
 @app.post("/business/add")
 async def business_add(request: Request, text: str = Form(...), owner: str = Form(""), due: str = Form(""),
-                       agenda: str = Form(""), meeting: str = Form(""), event: str = Form(""), back: str = Form(""),
+                       agenda: str = Form(""), meeting: str = Form(""), event: str = Form(""), due_rel: str = Form(""), back: str = Form(""),
                        files: Annotated[list[UploadFile] | None, File()] = None, mid: str = Depends(me)):
     if not manages_business(request, meeting):
         raise HTTPException(403, "Only officers, or the meeting's leader in the console, can add business items.")
@@ -814,7 +827,7 @@ async def business_add(request: Request, text: str = Form(...), owner: str = For
         return business_change(request, _refuse(e), meeting, back="/business?tab=add")
 
     def run(s):
-        x = business.add(s, text, mid, owner_id(owner), due, agenda, opened=meeting or None, event=event)
+        x = business.add(s, text, mid, owner_id(owner), due, agenda, opened=meeting or None, event=event, due_rel=due_rel)
         if pics:
             business.add_pictures(s, x["id"], pics)
     return business_change(request, run, meeting, back=back)
@@ -851,7 +864,7 @@ def business_motion_edit(request: Request, iid: str, mover: str = Form(""), seco
 async def business_edit(request: Request, iid: str, mid: str = Depends(me)):
     form = await request.form()
     meeting = form.get("meeting", "")
-    allowed = ("text", "owner", "due", "agenda", "event") if manages_business(request, meeting) else ("text", "due")  # owners
+    allowed = ("text", "owner", "due", "due_rel", "agenda", "event") if manages_business(request, meeting) else ("text", "due", "due_rel")  # owners
     fields = {k: form.get(k) for k in allowed if k in form}
     def run(s):
         _may_edit_item(request, s, iid, meeting)
@@ -4000,8 +4013,23 @@ def _calendar_editor(request: Request) -> None:
         raise HTTPException(403, "Only members whose role allows it can change the club calendars.")
 
 
+def _delete_notes(request: Request, id: str, d: str) -> list[tuple]:
+    """What Delete does to the business items tied to this event, for each scope: (scope, their titles, refused to this
+    member, they stay tied: deleting one meeting night is a cancel)."""
+    try:
+        e = events.get(events.load(), id)
+    except KeyError:
+        return []
+    rep, items, out = bool(e.get("repeat")) and bool(d), business.load()["items"], []
+    for scope, label in (events.SCOPES.items() if rep else [("all", "")]):
+        stays = bool(e.get("meeting")) and rep and scope == "this"
+        if tied := _tied(e, d, scope, items):
+            out.append((label, [richtext.title(x["text"])[:80] for x in tied], not stays and not _owns_all(request, tied), stays))
+    return out
+
+
 def _event_form(request: Request, f: dict, id: str = "", d: str = "", error: str = "", repeats: bool = False, status: int = 200):
-    r = page(request, "calendar_edit.html", f=f, id=id, d=d, cals=events.CALS, error=error, repeats=repeats, scopes=events.SCOPES,
+    r = page(request, "calendar_edit.html", f=f, id=id, d=d, del_items=_delete_notes(request, id, d) if id else [], cals=events.CALS, error=error, repeats=repeats, scopes=events.SCOPES,
              repeat_choices=_repeat_choices(f.get("date") or dt.date.today().isoformat()), zones=events.ZONES, club_tz=_club_tz(),
              plugin_links=[(label, base_url(request) + url if url.startswith("/") else url) for label, url in plugins.calendar_links(archive.club)])
     r.status_code = status
@@ -4038,6 +4066,7 @@ def calendar_edit(request: Request, id: str = "", d: str = "", date: str = "", c
         raise HTTPException(404)
 
 
+ASK_OFFICER = "Ask an officer to delete this date: it has business items tied to it."
 MEETING_LEADERS = "Meeting nights are cancelled or moved with Cancel or Move, by a meeting leader; only a leader can change a meeting series."
 
 
@@ -4096,6 +4125,8 @@ def calendar_delete(request: Request, id: str = Form(...), d: str = Form(""), sc
             return RedirectResponse(f"/calendar?start={dt.date.fromisoformat(d)}", status_code=303)  # d is a real date: cancel checked it
     with events.locked(), business.locked():  # items attached to a deleted date become ordinary business items
         evs, s = events.load(), console.business_state(archive)
+        if not _owns_all(request, _tied(series, d, scope, s["items"])):
+            return RedirectResponse(f"/calendar?error={quote(ASK_OFFICER)}", status_code=303)
         try:
             e = events.delete(evs, id, d or None, scope, s["items"])
         except KeyError:
@@ -4109,7 +4140,7 @@ def calendar_delete(request: Request, id: str = Form(...), d: str = Form(""), sc
 
 @app.post("/calendar/meeting/{what}")
 def calendar_meeting(request: Request, what: str, id: str = Form(...), d: str = Form(...), reason: str = Form(""),
-                     date: str = Form(""), time: str = Form(""), mid: str = Depends(me)):
+                     date: str = Form(""), time: str = Form(""), untie: Annotated[list[str] | None, Form()] = None, mid: str = Depends(me)):
     """Cancel a meeting date, move it to another day and time, or put it back (what: cancel, move, restore)."""
     _calendar_editor(request)
     if not can_lead_now(request):  # calendar editors edit events; calling off a meeting night is the leaders' call
@@ -4119,7 +4150,9 @@ def calendar_meeting(request: Request, what: str, id: str = Form(...), d: str = 
     club, url, notes = archive.club, base_url(request), []
     try:
         if what == "cancel":
-            meetings.cancel(club, id, d, reason, mid, url)
+            tied = [x for x in business.load()["items"] if x.get("event") == {"id": id, "date": d}]
+            # only an officer, or whoever owns every tied item, may untie them (the form hides the choice from anyone else)
+            meetings.cancel(club, id, d, reason, mid, url, [x["id"] for x in tied if x["id"] in (untie or [])] if _owns_all(request, tied) else [])
         elif what == "move":
             meetings.move(club, id, d, date, time, reason, mid, url, notes)
         else:

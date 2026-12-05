@@ -2,14 +2,16 @@
 import datetime as dt
 from pathlib import Path
 
-from club_minutes import business, calview, console, events
+import pytest
+
+from club_minutes import business, calview, console, events, meetings
 from club_minutes.club import Club
 from club_minutes.meeting import Item, Meeting
 from club_minutes.store import Archive
 
 FIX = Path(__file__).parent / "fixtures"
 PEOPLE = [{"id": "sec", "first": "Sam", "last": "Scribe", "role": "Secretary", "officer": True},
-          {"id": "jane", "first": "Jane", "last": "Doe"}]
+          {"id": "jane", "first": "Jane", "last": "Doe"}, {"id": "lee", "first": "Lee", "last": "Roe"}]
 NOV = (dt.date(2026, 11, 1), dt.date(2026, 12, 31))
 
 
@@ -105,7 +107,7 @@ def test_minutes_keep_the_items_of_an_event_and_older_minutes_read_as_they_did()
     x["opened"] = "2026-11-01"
     c = club()
     (business.DATA / "event-items-from").write_text("2026-12-01")
-    assert "for the Fox Hunt" in business.sections(s, c, "2026-12-10")["Old Business"][0][0]
+    assert "(for Fox Hunt, Tue Dec 15)" in business.sections(s, c, "2026-12-10")["Old Business"][0][0]
     (business.DATA / "event-items-from").write_text("2026-12-11")  # the update came after this meeting
     assert "for the" not in business.sections(s, c, "2026-12-10")["Old Business"][0][0]
     assert business.sections(s, c, "2026-12-10")["Old Business"][0][0] == "Hat for 2026-12-15 (Jane, due Dec 15)"  # as it always read
@@ -132,3 +134,136 @@ def test_the_console_freezes_the_items_when_the_minutes_are_submitted(tmp_path):
     m = console.submit(a, "2026-12-10")
     hunt_, typed = m.items("Upcoming Events")
     assert hunt_.frozen and hunt_.frozen[0]["text"] == "Hat for 2026-12-15" and not typed.event and not typed.frozen
+
+
+# ---------------- a cancelled or deleted date; due dates relative to the event ----------------
+
+def night(*days):
+    """hunt(), as a club meeting series; items saved."""
+    evs, e, s = hunt(*days)
+    e["meeting"] = True
+    events.save(evs)
+    business.save(s)
+    return e, s
+
+
+def signed_in(tmp_path, monkeypatch, who):
+    from fastapi.testclient import TestClient
+
+    from club_minutes import web
+    from club_minutes.auth import Auth
+    c = club()
+    a = Auth(c, tmp_path / "auth.sqlite")
+    monkeypatch.setattr(web, "authn", a)
+    monkeypatch.setattr(web.archive, "club", c)
+    monkeypatch.setattr(meetings, "_notify", lambda *a: None)
+    c.members["lee"].minutes_editor = c.members["lee"].calendar_editor = True  # a leader who isn't an officer
+    c.members["jane"].calendar_editor = True
+    t = TestClient(web.app)
+    return t, lambda who: t.cookies.set(web.COOKIE, a.new_session(who))
+
+
+def test_cancelling_unties_only_what_is_asked_and_a_kept_item_stays_on_planning(monkeypatch):
+    monkeypatch.setattr(meetings, "_notify", lambda *a: None)
+    e, s = night("2026-11-17")
+    business.add(s, "Second", "sec", owner="jane", event=f"{e['id']}@2026-11-17")
+    business.save(s)
+    keep, untie = (x["id"] for x in s["items"])
+    meetings.cancel(club(), e["id"], "2026-11-17", "", "sec", untie=[untie])
+    got = {x["id"]: x for x in business.load()["items"]}
+    assert "event" not in got[untie] and got[untie]["due"] == "2026-11-17" and got[keep]["event"]["date"] == "2026-11-17"
+    assert sorted(x.title for x in calview.due_dates(club(), *NOV)) == ["Hat for 2026-11-17 (due)", "Second (due)"]  # the kept one, while cancelled
+    meetings.restore(club(), e["id"], "2026-11-17", "sec")
+    assert [x.title for x in calview.due_dates(club(), *NOV)] == ["Second (due)"]
+    c = club()
+    hit = next(x for x in calview.entries(c, Archive(events.DATA, c), "sec", *NOV)[0] if x.id == e["id"] and x.key == "2026-11-17")
+    assert len(hit.items) == 1 and hit.items[0]["line"].startswith("☐ Hat for")  # back under the meeting
+
+
+def test_only_an_officer_or_the_owner_of_every_item_unties_or_deletes(tmp_path, monkeypatch):
+    from urllib.parse import unquote
+    t, as_ = signed_in(tmp_path, monkeypatch, "lee")
+    e, s = night("2026-11-17")
+    day = {"id": e["id"], "d": "2026-11-17"}
+    iid = s["items"][0]["id"]
+    as_("lee")  # a leader, not an officer, and not the owner: cancelling goes ahead, the item stays tied
+    page = t.get("/calendar?start=2026-11-17").text
+    assert "an officer can untie them" in page
+    t.post("/calendar/meeting/cancel", data={**day, "untie": iid})
+    assert events.load()[0]["changes"] and business.load()["items"][0]["event"]
+    t.post("/calendar/meeting/restore", data=day)
+    as_("sec")
+    assert f'name="untie" value="{iid}"' in t.get("/calendar?start=2026-11-17").text
+    t.post("/calendar/meeting/cancel", data={**day, "untie": iid})
+    assert "event" not in business.load()["items"][0] and business.load()["items"][0]["due"] == "2026-11-17"
+    _, e, s = hunt("2026-11-17")  # a plain event now: deleting it
+    one = {"id": e["id"], "scope": "all"}
+    business.save(s)
+    as_("lee")
+    assert "Ask an officer to delete this date" in t.get(f"/calendar/edit?id={e['id']}").text
+    r = t.post("/calendar/delete", data=one, follow_redirects=False)
+    assert "Ask an officer" in unquote(r.headers["location"]) and events.load()
+    as_("jane")  # owns every tied item
+    t.post("/calendar/delete", data=one)
+    assert not events.load() and "event" not in business.load()["items"][0] and business.load()["items"][0]["due"] == "2026-11-17"
+    _, e, s = hunt("2026-11-17")
+    business.save(s)
+    as_("sec")
+    t.post("/calendar/delete", data={"id": e["id"], "scope": "all"})
+    assert not events.load()
+
+
+def test_a_due_date_relative_to_the_event_follows_it():
+    evs, e, s = hunt()
+    eid = e["id"]
+    x = business.add(s, "Hats", "sec", event=f"{eid}@2026-11-17", due_rel="1 week before the event")
+    assert x["due"] == "2026-11-10" and x["due_offset"] == -7
+    events.change(evs, eid, "2026-11-10", "events", form(date="2026-11-11", repeat="weekly"), "all", s["items"])  # every date a day later
+    assert x["event"]["date"] == "2026-11-18" and x["due"] == "2026-11-11"
+    events.change(evs, eid, "2026-11-18", "events", form(date="2026-11-19", repeat="weekly"), "this", s["items"])  # just that date
+    assert x["due"] == "2026-11-12"
+    events.delete(evs, eid, "2026-11-18", "this", s["items"])
+    assert "event" not in x and "due_offset" not in x and x["due"] == "2026-11-12"  # loosened: a fixed date as it stood
+
+
+def test_a_moved_meeting_night_moves_its_relative_due_dates_and_a_typed_date_makes_one_fixed(monkeypatch):
+    monkeypatch.setattr(meetings, "_notify", lambda *a: None)
+    e, s = night()
+    x = business.add(s, "Hats", "sec", event=f"{e['id']}@2026-11-17", due_rel="2 days after the event")
+    business.save(s)
+    meetings.move(club(), e["id"], "2026-11-17", "2026-11-19", "20:00", "", "sec")
+    assert business.load()["items"][0]["due"] == "2026-11-21"
+    meetings.restore(club(), e["id"], "2026-11-17", "sec")
+    assert business.load()["items"][0]["due"] == "2026-11-19"
+    s = business.load()
+    x = s["items"][0]
+    business.edit(s, x["id"], "sec", due_rel="3 weeks before the event", due=x["due"])
+    assert x["due"] == "2026-10-27" and x["history"][-1]["changes"]["due_offset"] == ["2 days after the event", "3 weeks before the event"]
+    business.edit(s, x["id"], "sec", due_rel="3 weeks before the event", due="2026-12-01")  # a new date, offset left alone: the date wins
+    assert x["due"] == "2026-12-01" and "due_offset" not in x
+
+
+def test_a_relative_due_date_is_checked_and_detaching_drops_it():
+    _, e, s = hunt()
+    x = business.add(s, "Hats", "sec")
+    for bad in ("soon", "53 weeks before the event", "366 days after", "1.5 weeks before"):
+        with pytest.raises(ValueError, match="relative to the event|up to 52"):
+            business.add(s, "Bad", "sec", event=f"{e['id']}@2026-11-17", due_rel=bad)
+    with pytest.raises(ValueError, match="needs the item tied"):
+        business.edit(s, x["id"], "sec", due_rel="1 day before")
+    business.edit(s, x["id"], "sec", event=f"{e['id']}@2026-11-17", due_rel="1 day after")
+    assert x["due"] == "2026-11-18" and x["due_offset"] == 1
+    business.edit(s, x["id"], "sec", event="")
+    assert "due_offset" not in x and x["due"] == "2026-11-18"
+
+
+def test_an_item_due_on_its_events_day_moves_with_it_unless_given_another_date():
+    evs, e, s = hunt()
+    on_day = business.add(s, "Hats", "sec", event=f"{e['id']}@2026-11-17", due="2026-11-17")  # the form's pre-filled date
+    fixed = business.add(s, "Flags", "sec", event=f"{e['id']}@2026-11-17", due="2026-11-20")
+    attached = business.add(s, "Maps", "sec")
+    business.edit(s, attached["id"], "sec", event=f"{e['id']}@2026-11-17")  # the calendar's Attach box: no due date yet
+    assert on_day["due_offset"] == attached["due_offset"] == 0 and "due_offset" not in fixed
+    assert business.offset(business.offset_text(0)) == 0  # the edit form's pre-filled text reads back
+    events.change(evs, e["id"], "2026-11-17", "events", form(date="2026-11-18", repeat="weekly"), "this", s["items"])
+    assert on_day["due"] == attached["due"] == "2026-11-18" and fixed["due"] == "2026-11-20"

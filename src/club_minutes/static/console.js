@@ -676,8 +676,9 @@
     const add = () => {
       const ta = h("textarea", { rows: 1, "data-format": true, placeholder: "New item…", "aria-label": "New item", oninput: (e) => grow(e.target) });
       const ev = eventPick("", null, () => {});
-      const go = async () => { if (ta.value.trim() && await send("/business/add", { text: ta.value, event: ev.key() })) { ta.value = ""; ev.clear(); grow(ta); } };
-      return h("div", {}, h("div", { class: "row" }, ta), h("div", { class: "row meta" }, ev, h("button", { class: "btn small", onclick: go }, "+ Add item")));
+      const rel = h("input", { placeholder: "Due: 1 week before the event", "aria-label": "Due date relative to the event (with an event picked)", maxlength: 40, class: "ownerbox" });
+      const go = async () => { if (ta.value.trim() && await send("/business/add", { text: ta.value, event: ev.key(), due_rel: ev.key() ? rel.value : "" })) { ta.value = rel.value = ""; ev.clear(); grow(ta); } };
+      return h("div", {}, h("div", { class: "row" }, ta), h("div", { class: "row meta" }, ev, rel, h("button", { class: "btn small", onclick: go }, "+ Add item")));
     };
     // A motion: who moved it, what, who seconded, and how it went (no default: the leader picks the result).
     const motionForm = () => {

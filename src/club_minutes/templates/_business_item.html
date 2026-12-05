@@ -42,6 +42,7 @@
       <div class="formrow">
       {% if leader %}<label>Owner<input name="owner" data-combo="roster-names" placeholder="Type a name…" value="{{ club.name(x.owner) if x.owner else '' }}"></label>{% endif %}
       <label>Due<input type="date" class="datebox" name="due" value="{{ x.due or '' }}" aria-describedby="due-{{ x.id }}"><small id="due-{{ x.id }}" class="datehint">Optional. Tap to pick a date.</small></label>
+      {% if x.event_at %}<label>Or relative to the event<input name="due_rel" maxlength="40" placeholder="1 week before the event" value="{{ x.due_rel }}" aria-describedby="rel-{{ x.id }}"><small id="rel-{{ x.id }}" class="datehint">Days or weeks before or after it; it moves with the event. Empty: the date.</small></label>{% endif %}
       {% if leader %}<label>Hold for the meeting on<input type="date" class="datebox" name="agenda" value="{{ x.agenda or '' }}" aria-describedby="hold-{{ x.id }}"><small id="hold-{{ x.id }}" class="datehint">Optional: empty brings it up at the next meeting.</small></label>{% endif %}
       </div>
       {% if leader %}<p class="hint">Hold keeps it out of Old Business until that night (e.g. the President's State of the Club).</p>{% endif %}

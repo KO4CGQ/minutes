@@ -11,7 +11,8 @@ events.json in the data folder: {"events": [event, ...]}. An event:
     uid: the .ics UID it was imported from, if any,
     quiet: left out of the leader console's "From the calendar" list (default: only the weekly meeting),
     (A business item attached to one date is kept in business.json: item["event"] = {"id", "date"}, the date being the
-    occurrence's original date. change, delete and import_ics take the items, so they follow the event.)
+    occurrence's original date. change, delete and import_ics take the items, so they follow the event. An item can be due
+    `due_offset` days from the day that date is held: its `due` is recomputed whenever that day can change, by `redue`.)
     meeting: True on a Club events series that is a club meeting (meetings.py: its dates are the meeting nights, and
     `changes` can hold a date's cancel or move record), chow: chow goes with that meeting (default True).
 """
@@ -290,6 +291,21 @@ def follow(evs: list[dict], items: list[dict] | None, eid: str, to: str | None =
             x["event"] = {"id": e["id"], "date": day.isoformat()}
         else:
             del x["event"]
+            x.pop("due_offset", None)  # a fixed date from now on
+    redue(evs, items)
+
+
+def redue(evs: list[dict], items: list[dict] | None) -> bool:
+    """Items due a number of days from their event date: `due` follows the day that date is held now (moved dates count).
+    True if any changed."""
+    moved = False
+    for x in items or []:
+        ev, e = x.get("event"), None
+        if ev and x.get("due_offset") is not None and (e := next((y for y in evs if y["id"] == ev["id"]), None)):
+            due = (dt.date.fromisoformat(occurrence(e, dt.date.fromisoformat(ev["date"]))["start"][:10]) + dt.timedelta(days=x["due_offset"])).isoformat()
+            moved |= due != x["due"]
+            x["due"] = due
+    return moved
 
 
 def change(evs: list[dict], eid: str, d: str | None, cal: str, v: dict, scope: str = "all", items: list[dict] | None = None) -> None:
@@ -315,6 +331,7 @@ def change(evs: list[dict], eid: str, d: str | None, cal: str, v: dict, scope: s
         e["changes"][d] = {k: v[k] for k in FIELDS if k in v}
         e["quiet"] = v.get("quiet", quiet(e))  # the whole series: it's about the event, not one date
         e.update({k: v[k] for k in ("meeting", "chow") if k in v})
+        redue(evs, items)
         return
     # every date (or following from the first date): the series moves by as much as this date moved
     was = _dt(occurrence(e, dt.date.fromisoformat(d))["start"])

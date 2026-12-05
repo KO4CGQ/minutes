@@ -7,7 +7,7 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 ## Unreleased
 
 ### Added
-- **Business items for an event:** a business item can be tied to one date of a calendar event ("I'm making a special hat for the Fox Hunt"), from the Calendar or the leader console. It's listed under that event on the Calendar, Home, the week's email and in members' calendar apps, instead of as its own due date, and follows the event if its date moves. Minutes list an event's items under Upcoming Events as they stood that night.
+- **Business items for an event:** a business item can be tied to one date of a calendar event ("I'm making a special hat for the Fox Hunt"), from the Calendar or the leader console. It's listed under that event on the Calendar, Home, the week's email and in members' calendar apps, instead of as its own due date, and follows the event if its date moves; its due date can be the event's day or a number of days or weeks before or after it, and moves with it. Cancelling a meeting asks whether to keep each of its items or untie it. Minutes list an event's items under Upcoming Events as they stood that night.
 - **Moving the app to a new address:** the app can answer on its new address and its old one at once. Links, PDFs and calendar feeds use the new address, pages on the old one point members to the new one, and passkeys made on the old address keep working there while members add one on the new address. Admins can see who has moved. Steps in the server admin guide.
 
 ### Changed
