@@ -482,7 +482,7 @@
   // ---------- upcoming events: text plus a date and optional time ("when"), for the club calendar ----------
   function eventsSection() {
     const sec = "Upcoming Events";
-    const evs = M.sections[sec] = (M.sections[sec] || []).map((e) => ({ text: e.text, member: null, when: e.when || null, until: e.until || null, cal: e.cal || null }));
+    const evs = M.sections[sec] = (M.sections[sec] || []).map((e) => ({ text: e.text, member: null, when: e.when || null, until: e.until || null, cal: e.cal || null, event: e.event || null }));
     const wrap = h("div", {});
     const cals = h("div", {});  // the calendar list below, refreshed with the events (one removed shows there again)
     const draw = () => {
@@ -518,7 +518,7 @@
           h("div", { class: "row meta" }, cal, nodate),
           twin ? h("p", { class: "duphint" }, `Possible duplicate: "${twin.title}" is on the calendar that day. If it's the same event, `,
             h("button", { class: "btn small ghost", title: "Replace this entry with the calendar's: its title, place, date, time and calendar", onclick: () => {
-              Object.assign(e, { text: twin.title + (twin.where ? `, ${twin.where}` : ""), when: twin.when, until: twin.until, cal: twin.cal === "events" ? null : twin.cal });
+              Object.assign(e, { text: twin.title + (twin.where ? `, ${twin.where}` : ""), when: twin.when, until: twin.until, cal: twin.cal === "events" ? null : twin.cal, event: twin.event });
               draw(); save(); } }, "use the calendar's"), " (it stays in the minutes, and on the calendar once) or remove this one.") : null);
       }), h("button", { class: "btn small ghost", onclick: () => { evs.push({ text: "", member: null, when: null }); draw();
         wrap.querySelectorAll("textarea")[evs.length - 1].focus(); } }, "+ Add event"));
@@ -560,7 +560,7 @@
           c.title, c.where ? ` (${c.where})` : "", " ", h("span", { class: "muted small" }, c.kind), " ",
           dup ? h("span", { class: "duphint" }, `possibly the same as "${dup.text}" above `) : null,
           h("button", { class: "btn small ghost", title: "Add to tonight's Upcoming Events", onclick: () => {
-            evs.push({ text: c.title + (c.where ? `, ${c.where}` : ""), member: null, when: c.when, until: c.until, cal: c.cal === "events" ? null : c.cal }); redraw(); save(); } }, "+ Add"))))
+            evs.push({ text: c.title + (c.where ? `, ${c.where}` : ""), member: null, when: c.when, until: c.until, cal: c.cal === "events" ? null : c.cal, event: c.event }); redraw(); save(); } }, "+ Add"))))
           : h("p", { class: "hint" }, "Nothing on the calendar for then."),
         h("p", { class: "hint" }, "Club events, community events, Planning, holidays and shared birthdays, to read out. + Add puts one in the minutes (it stays on the calendar once, not twice). An event can be left out from its page on the calendar."));
     };
@@ -581,6 +581,11 @@
       return true;
     };
     const fmtDate = (d) => new Date(d + "T12:00").toLocaleDateString(undefined, { month: "short", day: "numeric" });
+    // The calendar's upcoming events (console.calendar_ahead): attach an item to one date of one. cur: its link now, if any.
+    const eventPick = (cur, label, onchange) => h("select", { "aria-label": "Event it's for", title: "Attach it to a date of a calendar event", onchange: (e) => onchange(e.target.value) },
+      h("option", { value: "" }, "(no event)"),
+      cur && !(D.calendar || []).some((c) => c.event === cur) ? h("option", { value: cur, selected: true }, label || "Attached event") : null,
+      (D.calendar || []).filter((c) => c.event).map((c) => h("option", { value: c.event, selected: c.event === cur }, `${fmtDate(c.start)}: ${c.title}`)));
     const row = (x) => {
       const done = x.status === "done";
       const ta = h("textarea", { rows: 1, "data-format": true, oninput: (e) => grow(e.target),
@@ -597,13 +602,14 @@
       const due = x.due ? h("label", { class: "due" }, "Due ", dateBox) : h("button", { class: "btn small ghost", type: "button",
         onclick: (e) => { const l = h("label", { class: "due" }, "Due ", dateBox); e.target.replaceWith(l); dateBox.focus();
           try { dateBox.showPicker(); } catch (_) { /* older browsers: the focused box is enough */ } } }, "+ Due date");
+      const evBox = eventPick(x.event_key, x.event_at && `${x.event_at[0]}, ${fmtDate(x.event_at[1])}`, (v) => send(`/business/${x.id}/edit`, { event: v }));
       return h("div", { class: "bizitem" + (done ? " done" : "") + (x.overdue ? " overdue" : "") },
         h("div", { class: "row" }, ta,
           h("button", { class: "btn small" + (done ? "" : " ghost"), title: done ? "Not done after all" : "Mark done",
             onclick: () => send(`/business/${x.id}/done`, { done: done ? 0 : 1 }) }, done ? [emo("✅", "check"), " Done"] : "Done"),
           isNew ? h("button", { class: "btn small ghost", title: "Delete (added by mistake)",
             onclick: () => { if (confirm("Delete this item?")) send(`/business/${x.id}/delete`, {}); } }, emo("✖️", "x")) : null),
-        h("div", { class: "row meta" }, owner, due,
+        h("div", { class: "row meta" }, owner, due, evBox,
           x.overdue ? h("span", { class: "badge warn" }, `overdue since ${fmtDate(x.due)}`) : null,
           !isNew ? h("span", { class: "hint" }, `first mentioned ${fmtDate(x.opened)}`) : null),
         comments(x),
@@ -659,8 +665,9 @@
     };
     const add = () => {
       const ta = h("textarea", { rows: 1, "data-format": true, placeholder: "New item…", "aria-label": "New item", oninput: (e) => grow(e.target) });
-      const go = async () => { if (ta.value.trim() && await send("/business/add", { text: ta.value })) { ta.value = ""; grow(ta); } };
-      return h("div", { class: "row" }, ta, h("button", { class: "btn small", onclick: go }, "+ Add item"));
+      const ev = eventPick("", null, () => {});
+      const go = async () => { if (ta.value.trim() && await send("/business/add", { text: ta.value, event: ev.value })) { ta.value = ""; ev.value = ""; grow(ta); } };
+      return h("div", { class: "row" }, ta, ev, h("button", { class: "btn small", onclick: go }, "+ Add item"));
     };
     // A motion: who moved it, what, who seconded, and how it went (no default: the leader picks the result).
     const motionForm = () => {

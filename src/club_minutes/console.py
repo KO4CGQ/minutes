@@ -34,6 +34,9 @@ log = logging.getLogger("club_minutes.console")
 CARRY_FORWARD = ("Upcoming Events",)  # copied from the previous meeting as a starting point (business is tracked)
 
 
+EVENT = business.EVENT
+
+
 def _key(s: str) -> str:
     return re.sub(r"[^a-z0-9]", "", s.lower())
 
@@ -118,7 +121,7 @@ def _start(archive: Archive, date: dt.date, leader: str | None, recorder: str | 
         m.sections[sec] = []
     if prev:
         # events already past drop off; undated ones stay until a leader removes them
-        m.sections["Upcoming Events"] = [Item(i.text, when=i.when, until=i.until, cal=i.cal) for i in prev.items("Upcoming Events")
+        m.sections["Upcoming Events"] = [Item(i.text, when=i.when, until=i.until, cal=i.cal, event=i.event) for i in prev.items("Upcoming Events")
                                          if not i.when or (i.until or i.when)[:10] >= date.isoformat()]
     # Old Business: every tracked item still open (business.py).
     m.sections.update(business_sections(archive, m.slug))
@@ -258,7 +261,7 @@ def context(archive: Archive, m: Meeting) -> dict:
         "meeting": {
             "slug": m.slug, "date": m.slug, "status": m.status, "leader": m.leader,
             "in_person": m.in_person, "remote": m.remote, "guests": m.guests, "visitors": m.visitors,
-            "sections": {s: [{"text": i.text, "member": i.member, "when": i.when, "until": i.until, "cal": i.cal, "pictures": i.pictures} for i in m.items(s)]
+            "sections": {s: [{"text": i.text, "member": i.member, "when": i.when, "until": i.until, "cal": i.cal, "event": i.event, "pictures": i.pictures} for i in m.items(s)]
                          for s in m.section_order(club.sections())},
         },
         "state": load_state(archive, m.slug),
@@ -371,6 +374,7 @@ def calendar_ahead(archive: Archive, date: dt.date, days: int = 92) -> dict:
     items, _ = calview.entries(archive.club, archive, "", date, date + dt.timedelta(days=days))  # "": no private birthdays
     out = [{"start": e.start.isoformat(), "end": e.end.isoformat(), "time": e.time, "title": e.title, "where": e.where,
             "series": e.id if e.repeats else None,  # a repeating event's dates share it: the console can show the next only
+            "event": f"{e.id}@{e.key}" if e.key else None,  # which event date (its original date), for attaching business items
             "kind": calview.KINDS[e.kind], "cal": e.kind if e.kind in store.CALS else "events",
             # for "Add to the minutes": the same form as an Upcoming Event's when/until
             "when": f"{e.starts:%Y-%m-%dT%H:%M}" if e.starts else e.start.isoformat(),
@@ -460,7 +464,8 @@ def _apply(archive: Archive, slug: str, data: dict) -> Meeting:
             raise TypeError
         sec = d.get("sections") or {}
         sections = {s: [Item(text(i["text"], True), i.get("member") if isinstance(i.get("member"), str) and i.get("member") else None, *_span(i.get("when"), i.get("until")),
-                             i.get("cal") if i.get("cal") in ("community", "planning") else None, pictures.ids(i.get("pictures")))
+                             i.get("cal") if i.get("cal") in ("community", "planning") else None, pictures.ids(i.get("pictures")),
+                             i["event"] if isinstance(i.get("event"), str) and EVENT.fullmatch(i["event"]) else None)
                         for i in sec.get(s) or [] if text(i.get("text", ""), True)]
                     for s in m.section_order(club.sections())}  # only sections these minutes have: no others from the browser
     except (TypeError, AttributeError, KeyError):
@@ -496,6 +501,12 @@ def submit(archive: Archive, slug: str, by: str | None = None) -> Meeting:
     if archive.club.has("chow"):
         m.sections["Upcoming Chow"] = [Item(t) for t in chow.minutes_section(archive.club, chow.load(), chow.history(), slug)]
     m.sections.update(business_sections(archive, slug))
+    s = business_state(archive)
+    for i in m.items("Upcoming Events"):  # an event added from the calendar keeps the items attached to it as they stand tonight
+        if i.event and i.when:
+            eid, _, day = i.event.partition("@")
+            i.frozen = [{"text": one_line(x["text"]), "who": one_line(x["who"] or "") or None, "due": x["due"], "done": x["done"]}
+                        for x in business.event_items(s, archive.club, eid, day)]
     sync_applications(archive, m)
     m.status = "published"
     m.shown = snapshot.take(archive.club, m)  # the minutes keep what they show from today (snapshot.py)

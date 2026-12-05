@@ -173,7 +173,8 @@ def digest(club: Club, archive, today: dt.date, url: str) -> list[tuple[str, str
                 f"  - {plain(x['text'])}" + (f" (due {show_date(x['due'], 'short')})" if x["due"] else "") for x in due)
                 + f"\n  Mark them done at {url}/business")
         week, _ = calview.entries(club, archive, m.id, today + dt.timedelta(days=1), today + dt.timedelta(days=6))
-        events = [f"{show_date(e.start, 'day')}{f' {e.time}' if e.time else ''}: {e.title}" for e in week if e.kind != "chow"][:10] + undated
+        events = [f"{show_date(e.start, 'day')}{f' {e.time}' if e.time else ''}: {e.title}" + "".join(f"\n      {i['line']}" for i in e.items)
+                  for e in week if e.kind != "chow"][:10] + undated
         if events:
             lines.append("Coming up this week:\n" + "\n".join(f"  - {e}" for e in events) + f"\n  The calendar: {url}/calendar")
         if latest:

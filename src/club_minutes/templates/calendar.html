@@ -47,6 +47,16 @@
 {% if e.where %}<p><b>Where</b><br>{{ e.where|linkify }}</p>{% endif %}
 {% if e.online %}<p><a class="btn small" href="{{ e.online }}" target="_blank" rel="noopener" aria-label="Join online (opens in a new tab)">Join online ↗</a></p>{% endif %}
 {% if e.notes %}<p class="calnotes">{{ e.notes|linkify }}</p>{% endif %}
+{% if e.items or (can_attach and e.key and e.change != 'cancelled') %}{% set back = '/calendar?start=' ~ e.start %}<h3>Business items</h3>
+{% if e.items %}<ul class="evitems">{% for i in e.items %}<li class="row">{{ i.line }}{% if can_attach %}<form method="post" action="/business/{{ i.id }}/edit"><input type="hidden" name="event" value=""><input type="hidden" name="back" value="{{ back }}"><button class="btn small ghost" title="Take it off this event; it stays a business item">Detach</button></form>{% endif %}</li>{% endfor %}</ul>{% endif %}
+{% if can_attach and e.key and e.change != 'cancelled' %}<details class="edit"><summary>Add an item to this event</summary>
+<form method="post" action="/business/add"><input type="hidden" name="event" value="{{ e.id }}@{{ e.key }}"><input type="hidden" name="back" value="{{ back }}">
+  <label>Item <textarea name="text" rows="2" maxlength="5000" required placeholder="I'm making a special hat"></textarea></label>
+  <div class="pairgrid"><label>Owner <input name="owner" list="memnames" autocomplete="off"></label><label>Due <input type="date" name="due" value="{{ e.start }}"></label></div>
+  <button class="btn small">Add it to the event</button></form>
+{% if open_items %}<form method="post" action="/business/attach"><input type="hidden" name="event" value="{{ e.id }}@{{ e.key }}"><input type="hidden" name="back" value="{{ back }}">
+  <label>Or attach an open business item <select name="item" required><option value="">Pick one</option>{% for i, t in open_items %}<option value="{{ i }}">{{ t }}</option>{% endfor %}</select></label>
+  <button class="btn small ghost">Attach it</button></form>{% endif %}</details>{% endif %}{% endif %}
 {% if e.from_minutes %}<p class="muted small">From the last meeting's Upcoming Events{% if can_edit %}; change it in the leader console{% endif %}.</p>{% endif %}
 {% if can_edit and e.id and not e.id.startswith(('due-', 'election-')) %}<p class="row"><a class="btn small" href="/calendar/edit?id={{ e.id }}{% if e.occ %}&d={{ e.occ }}{% endif %}">{{ emoji('✏️', 'pencil') }} Edit</a></p>{% endif %}
 {% if can_edit and can_lead and e.meeting and e.id and e.occ %}
@@ -62,6 +72,7 @@
   <button class="btn small" data-confirm="Send the new date by email?">Move it and email members</button></form></details>
 {% endif %}
 </template>{% endfor %}
+{% if can_attach %}<datalist id="memnames">{% for n in member_names %}<option value="{{ n }}">{% endfor %}</datalist>{% endif %}
 <dialog id="calmodal" aria-labelledby="calmodal-title"><form method="dialog"><button class="calclose" aria-label="Close">{{ emoji('✖️', 'x') }}</button></form><div class="body"></div></dialog>
 
 <script nonce="{{ csp_nonce }}">

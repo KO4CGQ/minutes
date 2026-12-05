@@ -21,6 +21,7 @@
 {% macro chips(x, full=False) %}{# full: in the dialog, with links and when it was first mentioned #}
     {% if x.owner %}<span class="chip">{{ avatar(x.owner, 'xs') }}{% if full %}<a href="{{ club.member_url(x.owner) }}{{ from_item(x) }}">{{ x.owner_name }}</a>{% else %}{{ x.owner_name }}{% endif %}</span>{% else %}<span class="chip muted">No owner</span>{% endif %}
     {% if x.due %}<span class="chip{{ ' late' if x.overdue }}">{{ emoji('⏰', 'clock') }} due {{ fmt(x.due) }}{% if x.overdue %} · overdue{% endif %}</span>{% endif %}
+    {% if x.event_at %}<span class="chip">{{ emoji('📅', 'calendar') }} for {{ x.event_at[0] }}, {{ fmt(x.event_at[1]) }}</span>{% endif %}
     {% if x.agenda and x.agenda > today|string %}<span class="chip">{{ emoji('⏸️', 'pause') }} on the agenda for {{ fmt(x.agenda) }}</span>{% endif %}
     {% if x.quiet %}<span class="chip warn" title="Nothing has changed on it for weeks">quiet for a while: still on?</span>{% endif %}
     {% if full %}<span class="chip">{{ emoji('📅', 'calendar') }} {% if is_meeting(x.opened) %}first mentioned <a href="/meetings/{{ x.opened }}{{ from_item(x) }}">{{ fmt(x.opened) }}</a>{% else %}added {{ fmt(x.opened) }}{% endif %}</span>{% endif %}
