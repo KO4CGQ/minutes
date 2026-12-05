@@ -545,6 +545,10 @@ dialog#calmodal .body, dialog.modal .body, .modal[popover] .body { padding: 1.1r
 dialog#calmodal > form[method=dialog], dialog.modal form.x { position: absolute; top: .5rem; right: .5rem; margin: 0; }
 dialog#calmodal { width: min(38rem, calc(100vw - 2rem)); }  /* an event's details, notes and items: wider than the other windows */
 dialog#calmodal details.edit label { display: block; } dialog#calmodal details.edit textarea { display: block; width: 100%; box-sizing: border-box; }
+/* an event's Add box: a new item, then (below a line) attaching an open one, each with room between its boxes */
+.evadd form { display: grid; gap: .7rem; margin: .6rem 0 0; } .evadd form > p { margin: .1rem 0 0; }
+.evadd form + form { border-top: 1px solid var(--border); margin-top: 1rem; padding-top: 1rem; }
+.evadd h4 { margin: 0; font-size: 1rem; } .evadd select { width: 100%; box-sizing: border-box; }
 button.calclose { font: inherit; background: none; border: 0; cursor: pointer; min-width: 2.5rem; min-height: 2.5rem; border-radius: 50%; color: var(--muted); }
 button.calclose:hover { background: var(--accent-soft); }
 .modal[popover] > .calclose { position: absolute; top: .5rem; right: .5rem; }  /* popover dialogs: no script needed */
