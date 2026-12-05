@@ -222,6 +222,12 @@ def _v8(data: Path) -> None:
     op.unlink(missing_ok=True)
 
 
+def _v9(data: Path) -> None:
+    """9 (1.4.0): passkeys.rp_id, the name each passkey was made on (auth.sqlite; the app adds the column itself at start).
+    Nothing to reshape and no old row is filled in: NULL means made before, on whatever the name was then. 1.3 would
+    insert passkeys without it, so it must refuse this data."""
+
+
 STEPS: list[tuple[int, str, Callable[[Path], None]]] = [
     (2, "the Minutes editor and Calendar editor ticks moved to Admin → Site → Roles (roles.json)", _roles_file),
     (3, "1.1.0's data (custom roles, corrected minutes' versions, suspended admins, new sign-in columns): 1.0 can't read it", _v3),
@@ -230,6 +236,7 @@ STEPS: list[tuple[int, str, Callable[[Path], None]]] = [
     (6, "each member's id is stored in the roster's id column, so a callsign change keeps it: 1.2 would misread a changed callsign", _v6),
     (7, "a cancelled or rescheduled meeting is a record on its calendar series, not a deleted date or a \"No meeting\" entry: 1.2 can't read it", _v7),
     (8, "video meetings moved to the meet plugin (plugins/meet.json, the plugin ticked on, meet.host): 1.2 can't read it", _v8),
+    (9, "each passkey records the name it was made on (passkeys.rp_id), for a club that has moved to a new address: 1.3 would not record it", _v9),
 ]
 CURRENT = 1 + len(STEPS)  # 1: the shape of 1.0.0's data (and 0.x's, which is the same)
 COPY = "before-upgrade"

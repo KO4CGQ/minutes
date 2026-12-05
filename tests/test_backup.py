@@ -154,6 +154,35 @@ def test_schedule_and_page(data, tmp_path, monkeypatch):
     assert r.status_code == 200 and r.content.startswith(backup.MAGIC) and "attachment" in r.headers["content-disposition"]
     c.post("/admin/backups/settings", data={"every": "daily", "hour": "2", "keep_local": "7", "drive_on": "1", "drive_folder": "bad folder!"})
     assert backup.settings()["schedule"]["every"] == "off"  # refused: nothing saved
+    # one backup at a time: while one is being made, a click, a download and a run start nothing, and say so
+    sent = []
+    monkeypatch.setattr(backup, "_tell_admins", lambda *a: sent.append(a))
+    with backup.one_at_a_time():
+        page = c.get("/admin/backups").text
+        assert "A backup is being made now." in page and '<button class="btn small" disabled>Back up now' in page
+        assert "already%20being%20made" in c.post("/admin/backups/now", follow_redirects=False).headers["location"]
+        assert "already%20being%20made" in c.post("/admin/backups/download", follow_redirects=False).headers["location"]
+        before = backup.status()
+        st = backup.run(club)
+        assert not st["ok"] and st["busy"] and backup.status() == before and not sent  # nothing recorded, nobody emailed
+    assert not backup.running() and backup.run(club)["ok"]
+
+
+def test_s3_fields_pasted_with_spaces_or_no_scheme_are_cleaned(data, monkeypatch):
+    """1.3.0: an endpoint pasted as 'https:// s3…' saved, then every backup failed to connect. Backblaze shows it with
+    no scheme, and a blank region means us-east-1, which B2 refuses."""
+    s = backup.save_settings({"s3_on": "1", "s3_endpoint": " s3.us-east-005.backblazeb2.com ", "s3_bucket": "club-backups ",
+                              "s3_key_id": " 0050abc ", "s3_secret": "x" * 20})["s3"]
+    assert (s["endpoint"], s["region"], s["bucket"], s["key_id"]) == ("https://s3.us-east-005.backblazeb2.com", "us-east-005", "club-backups", "0050abc")
+    s = backup.save_settings({"s3_on": "1", "s3_endpoint": "https:// s3.example.org", "s3_bucket": "b"})["s3"]
+    assert (s["endpoint"], s["region"]) == ("https://s3.example.org", "us-east-1")
+    for bad in ("http://s3.example.org", "https://"):
+        with pytest.raises(backup.BackupError):
+            backup.save_settings({"s3_on": "1", "s3_endpoint": bad, "s3_bucket": "b"})
+    # one saved with the space before this fix still connects
+    (data / backup.SETTINGS).write_text('{"s3": {"on": true, "endpoint": "https:// s3.example.org", "bucket": "b", "key_id": "k"}}')
+    monkeypatch.setenv("CLUB_MINUTES_S3_SECRET", "s")
+    assert backup.s3_config()["endpoint"] == "https://s3.example.org"
 
 
 def test_passphrase_suggest_strength_and_leaks(monkeypatch):

@@ -503,8 +503,8 @@ def test_holidays_due_dates_editors_and_the_change_log(tmp_path, monkeypatch):
     business.add(s, "Order the Field Day banner", "n0aaaa", owner="n0bbbb", due="2026-11-20")
     business.add(s, "No date on this one", "n0aaaa")
     business.save(s)
-    due = [e for e in calview.entries(c, Archive(tmp_path, c), "n0bbbb", *NOV)[0] if e.title.startswith("Due:")]
-    assert [(e.start.isoformat(), e.kind, e.title) for e in due] == [("2026-11-20", "planning", "Due: Order the Field Day banner")]
+    due = [e for e in calview.entries(c, Archive(tmp_path, c), "n0bbbb", *NOV)[0] if (e.id or "").startswith("due-")]
+    assert [(e.start.isoformat(), e.kind, e.title) for e in due] == [("2026-11-20", "planning", "Order the Field Day banner (due)")]
     assert "Bob Bloggs" in due[0].notes
     # calendar editors: a member ticked calendar_editor may change events; others may not
     m, c2, _ = signed_in(tmp_path, monkeypatch, "n0bbbb")

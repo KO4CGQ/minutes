@@ -541,8 +541,9 @@ def _page(request: Request, name: str, **ctx) -> HTMLResponse:
         "update_available": _update_badge(request),
         # the menu's Support link: off when the club supports the app (Site → Features) or the member hid it
         "show_support": bool(mid) and not archive.club.info.get("supports_app") and prefs.settings(mid)["support_link"] == "show",
-        "pk_offer": bool(mid and request.cookies.get(PK_OFFER) and request.url.hostname == authn.rp_id and not has_passkey_here(request, mid)),
-        "rp_id": authn.rp_id, "csp_nonce": getattr(request.state, "nonce", ""), **ctx})
+        "pk_offer": bool(mid and request.cookies.get(PK_OFFER) and our_name(request) and not has_passkey_here(request, mid)),
+        "rp_id": our_name(request) or authn.rp_id,  # the passkey page's script and links use the name this page came from
+        "moving_to": authn.rp_id if authn.other_names and our_name(request) not in (None, authn.rp_id) else None, "csp_nonce": getattr(request.state, "nonce", ""), **ctx})
 
 
 def _meeting_at() -> str:
@@ -570,9 +571,15 @@ def _update_badge(request: Request) -> str | None:
     return rel["version"] if rel else None
 
 
+def our_name(request: Request) -> str | None:
+    """The hostname this request came to, if it is one of the app's own (club.yaml auth: rp_id and other_names)."""
+    host = (request.url.hostname or "").lower()
+    return host if host in authn.names else None
+
+
 def is_https(request: Request) -> bool:
-    # Behind `tailscale serve` the app itself sees plain HTTP; the passkey host is always HTTPS.
-    return request.url.scheme == "https" or request.url.hostname == authn.rp_id
+    # Behind `tailscale serve` the app itself sees plain HTTP; the app's own names are always HTTPS.
+    return request.url.scheme == "https" or our_name(request) is not None
 
 
 def base_url(request: Request) -> str:
@@ -581,7 +588,7 @@ def base_url(request: Request) -> str:
     pointing at someone else's server into a member's inbox."""
     host = request.headers.get("host", "")
     ip, port = request.scope.get("server") or ("", 0)  # the address this connection actually reached
-    if host in (authn.rp_id, f"{ip}:{port}") or (host == ip and port in (80, 443)):
+    if host.lower() in authn.names or host == f"{ip}:{port}" or (host == ip and port in (80, 443)):
         return f"{'https' if is_https(request) else 'http'}://{host}"
     return (authn.base_url or f"http://{ip}:{port}").rstrip("/")
 
@@ -681,7 +688,7 @@ def login_link(request: Request, t: str = ""):
         return RedirectResponse("/login?error=link", status_code=303)
     member, next_url = used
     response = start_session(request, RedirectResponse(next_url, status_code=303), member, "email link")
-    if request.url.hostname == authn.rp_id and not has_passkey_here(request, member):  # passkeys only work there: offer one (base.html, if this device can make one)
+    if our_name(request) and not has_passkey_here(request, member):  # passkeys only work there: offer one (base.html, if this device can make one)
         response.set_cookie(PK_OFFER, "1", samesite="lax", secure=True)  # until the browser closes, Not now, or one is added
     return response
 
@@ -697,7 +704,7 @@ def logout(request: Request):
 @app.get("/account", response_class=HTMLResponse)
 def account(request: Request, mid: str = Depends(me)):
     return page(request, "account.html", passkeys=authn.passkeys(mid), sessions=authn.sessions(mid),
-                passkey_host=request.url.hostname == authn.rp_id)
+                passkey_host=our_name(request) is not None, names_shown=bool(authn.other_names))
 
 
 # ---------------- tracked business items ----------------
@@ -1485,15 +1492,15 @@ def admin_mode_switch(request: Request, on: int = Form(0), next: str = Form("/")
 def admin_confirm(request: Request, next: str = "/", sent: int = 0, error: str = "", mid: str = Depends(real_me)):
     """Step-up check before admin mode: a passkey where we can, else a one-time link emailed to the admin."""
     _admin(mid)
-    passkey = request.url.hostname == authn.rp_id and bool(authn.passkeys(mid))
+    passkey = (name := our_name(request)) is not None and authn.has_passkey_on(mid, name)
     return page(request, "admin_confirm.html", next=_safe_next(next), passkey=passkey, sent=sent, error=error,
                 email=archive.club.members[mid].email)
 
 
 @app.post("/admin/confirm/options")
-def admin_confirm_options(mid: str = Depends(real_me)):
+def admin_confirm_options(request: Request, mid: str = Depends(real_me)):
     _admin(mid)
-    cid, options = authn.step_up_options(mid)
+    cid, options = authn.step_up_options(mid, our_name(request))
     response = Response(options, media_type="application/json")
     response.set_cookie(CHALLENGE_COOKIE, cid, max_age=300, httponly=True, samesite="strict", secure=True)
     return response
@@ -1504,7 +1511,7 @@ async def admin_confirm_verify(request: Request, mid: str = Depends(real_me)):
     _admin(mid)
     body = await _json(request)
     try:
-        authn.authenticate(request.cookies.get(CHALLENGE_COOKIE), body["credential"], kind="step-up", member=mid)
+        authn.authenticate(request.cookies.get(CHALLENGE_COOKIE), body["credential"], kind="step-up", member=mid, rp_id=our_name(request))
     except Exception as e:  # noqa: BLE001
         raise HTTPException(400, str(e))
     _admin_on(request, mid, "passkey")
@@ -1597,15 +1604,15 @@ async def recover_act(request: Request, mid: str = Depends(real_me)):
 
 @app.get("/recover/confirm", response_class=HTMLResponse)
 def recover_confirm(request: Request, sent: int = 0, error: str = "", mid: str = Depends(real_me)):
-    passkey = request.url.hostname == authn.rp_id and bool(authn.passkeys(mid))
+    passkey = (name := our_name(request)) is not None and authn.has_passkey_on(mid, name)
     return page(request, "admin_confirm.html", next="/recover", passkey=passkey, sent=sent, error=error, base="/recover/confirm",
                 heading="Confirm it's you", why="Starting, approving or accepting a recovery of admin access needs you "
                 "to confirm it's really you, as admins do for admin mode. It lasts 5 minutes.", email=archive.club.members[mid].email)
 
 
 @app.post("/recover/confirm/options")
-def recover_confirm_options(mid: str = Depends(real_me)):
-    cid, options = authn.step_up_options(mid)
+def recover_confirm_options(request: Request, mid: str = Depends(real_me)):
+    cid, options = authn.step_up_options(mid, our_name(request))
     response = Response(options, media_type="application/json")
     response.set_cookie(CHALLENGE_COOKIE, cid, max_age=300, httponly=True, samesite="strict", secure=True)
     return response
@@ -1615,7 +1622,7 @@ def recover_confirm_options(mid: str = Depends(real_me)):
 async def recover_confirm_verify(request: Request, mid: str = Depends(real_me)):
     body = await _json(request)
     try:
-        authn.authenticate(request.cookies.get(CHALLENGE_COOKIE), body["credential"], kind="step-up", member=mid)
+        authn.authenticate(request.cookies.get(CHALLENGE_COOKIE), body["credential"], kind="step-up", member=mid, rp_id=our_name(request))
     except Exception as e:  # noqa: BLE001
         raise HTTPException(400, str(e))
     _recover_mark(request)
@@ -1899,7 +1906,7 @@ def email_confirm(request: Request, t: str = Form("")):
     other = authn.member_by_email(email)
     err = ("Another member uses that address now." if other and other != mid else
            None if by == mid or archive.club.is_admin(by) else why_not_change(archive.club, by, mid, "emails", "email"))
-    if err:  # things changed in the 15 minutes since it was asked for
+    if err:  # things changed since it was asked for
         return page(request, "email_confirm.html", t="", error=f"{err} Nothing was changed.")
     try:
         profile.change(archive.club, mid, {"email": email}, by=by, url=base_url(request))
@@ -2031,7 +2038,7 @@ def end_all_sessions(mid: str = Depends(me)):
 
 @app.post("/auth/passkey/register/options")
 def passkey_register_options(request: Request, mid: str = Depends(me)):
-    cid, options = authn.registration_options(mid)
+    cid, options = authn.registration_options(mid, our_name(request))
     response = Response(options, media_type="application/json")
     response.set_cookie(CHALLENGE_COOKIE, cid, max_age=300, httponly=True, samesite="strict", secure=True)
     return response
@@ -2041,15 +2048,15 @@ def passkey_register_options(request: Request, mid: str = Depends(me)):
 async def passkey_register_verify(request: Request, mid: str = Depends(me)):
     body = await _json(request)
     try:
-        authn.register(mid, request.cookies.get(CHALLENGE_COOKIE), body["credential"], body.get("label", ""))
+        authn.register(mid, request.cookies.get(CHALLENGE_COOKIE), body["credential"], body.get("label", ""), our_name(request))
     except Exception as e:  # verification errors come from several exception types  # noqa: BLE001
         raise HTTPException(400, f"Couldn't add the passkey: {e}")
     return passkey_here(request, JSONResponse({"ok": True}), mid)
 
 
 @app.post("/auth/passkey/login/options")
-def passkey_login_options():
-    cid, options = authn.authentication_options()
+def passkey_login_options(request: Request):
+    cid, options = authn.authentication_options(our_name(request))
     response = Response(options, media_type="application/json")
     response.set_cookie(CHALLENGE_COOKIE, cid, max_age=300, httponly=True, samesite="strict", secure=True)
     return response
@@ -2059,7 +2066,7 @@ def passkey_login_options():
 async def passkey_login_verify(request: Request):
     body = await _json(request)
     try:
-        member = authn.authenticate(request.cookies.get(CHALLENGE_COOKIE), body["credential"])
+        member = authn.authenticate(request.cookies.get(CHALLENGE_COOKIE), body["credential"], rp_id=our_name(request))
     except Exception as e:  # noqa: BLE001
         authn.event("passkey_failed", client_ip(request), detail=str(e)[:120], agent=request.headers.get("user-agent", ""))
         raise HTTPException(400, str(e))
@@ -2401,6 +2408,7 @@ def member_edit_page(request: Request, who: str, error: str = "", saved: int = 0
     held = [t for t in offices.titles(m.role) if t in office_titles]  # shown, changed only on the Offices page
     in_use = {t for x in club.members.values() for t in offices.titles(x.role)} - office_titles
     return page(request, "member_edit.html", member=m, error=error, saved=saved, email_sent=email_sent[:200], classes=archive.club.license_classes,
+                pending=authn.pending_email_change(who),
                 tab=tab if tab in EDIT_TABS and (club.ham or tab != "callsign") else "details",
                 tabs={t: n for t, n in EDIT_TABS.items() if club.ham or t != "callsign"}, held=held, mine=[t for t in offices.titles(m.role) if t not in office_titles], choices=sorted(in_use, key=str.lower),
                 statuses=list(STATUSES) + ([m.status] if m.status not in STATUSES else []),
@@ -2587,7 +2595,7 @@ templates.env.filters["link_icon"] = link_icon
 
 def link_host(url: str) -> str:
     host = re.sub(r"^(https?://(www\.)?|mailto:|tel:)", "", url).split("/")[0]
-    return "on this site" if url.startswith("/") or host == authn.rp_id else host
+    return "on this site" if url.startswith("/") or host.lower() in authn.names else host
 
 
 def abs_url(url: str) -> str:
@@ -2883,13 +2891,14 @@ def security_page(request: Request, tab: str = "signins", member: str = "", erro
     events = authn.events(100)
     bs = backup.settings()
     bs["s3"] = {k: v for k, v in bs["s3"].items() if k != "secret_enc"} | {"secret": bool(bs["s3"].get("secret_enc"))}  # never sent back
-    return page(request, "security.html", tab=tab, tabs=SECURITY_TABS, backup_status=backup.status(), bs=bs, error=error, note=note,
+    return page(request, "security.html", tab=tab, tabs=SECURITY_TABS, backup_status=backup.status(), backup_running=backup.running(), bs=bs, error=error, note=note,
                 local_backups=[(p.name, p.stat().st_size) for p in backup.local_copies()], env_s3=bool(os.environ.get("CLUB_MINUTES_S3_SECRET")),
                 passphrase_set=len(os.environ.get("CLUB_MINUTES_BACKUP_PASSPHRASE", "")) >= 12, drive_key=KEY_FILE.exists(),
                 data_size=backup.data_size() if tab == "backups" else 0, rec=backup.RECOMMENDED,
                 suggestion=backup.suggest() if tab == "backups" else "",
                 failed_today=sum(e["at"] > time.time() - 86400 for e in events), signins=authn.signins(100), events=events, bans=authn.bans(),
                 by_member=authn.by_member() if tab == "members" else {},
+                moved=authn.moved() if tab == "members" and authn.other_names else None, public_name=authn.rp_id,
                 sessions=authn.all_sessions(), who=member, admin_log=admin_log,
                 add=request.query_params.get("add", ""), event_names=authmod.EVENT_NAMES,
                 my_ip=client_ip(request), session_days=authn.session_days, ban_after=authmod.BAN_AFTER, ban_hours=authmod.BAN_HOURS,
@@ -3004,7 +3013,8 @@ def security_backup_download_now(request: Request):
     """A fresh backup straight to the admin's computer: compressed and encrypted, like the others."""
     _security_admin(request)
     try:
-        name, blob, _ = backup.make()
+        with backup.one_at_a_time():
+            name, blob, _ = backup.make()
     except backup.BackupError as e:
         return RedirectResponse("/admin/backups?error=" + quote(str(e)), status_code=303)
     _admin_log(request, backup_downloaded=name)
@@ -3015,6 +3025,8 @@ def security_backup_download_now(request: Request):
 def security_backup_now(request: Request, background: BackgroundTasks):
     """Run tonight's backup now (in the background; the page shows the result when it's done)."""
     _security_admin(request)
+    if backup.running():  # a second click starts nothing (run itself refuses one that slips past this too)
+        return RedirectResponse("/admin/backups?note=" + quote(backup.BUSY), status_code=303)
     _admin_log(request, backup="started")
     background.add_task(backup.run, archive.club, base_url(request))
     return RedirectResponse("/admin/backups", status_code=303)
@@ -4148,13 +4160,13 @@ async def links_save(request: Request, mid: str = Depends(me)):
         raise HTTPException(400, "No links were sent, so nothing was changed.")
     rows = zip(form.getlist("label"), form.getlist("url"), form.getlist("icon"), form.getlist("show"))
     out = []
-    own = f"https://{authn.rp_id}/".lower() if authn.rp_id else None
+    own = tuple(f"https://{n}/" for n in authn.names)
     for label, url, icon, show in rows:
         label, url = label.strip(), url.strip()
         if not label and not url:
             continue
-        if own and url.lower().startswith(own):  # a page of this app: kept as /page, so it follows the app if it moves
-            url = url[len(own) - 1:]
+        if url.lower().startswith(own):  # a page of this app (on any of its names): kept as /page, so it follows the app if it moves
+            url = url[url.index("/", 8):]
         page_link = url.startswith("/") and _safe_next(url) == url and not re.search(r"\s", url)  # never //host or /\host
         if not label or not (page_link or re.match(r"^(https?://\S+|mailto:\S+@\S+|tel:[+\d][\d ()-]*)$", url)):
             return RedirectResponse("/links?edit=1&error=" + quote(f"Each link needs a name and an address starting with https://, mailto:, tel: or / for a page of this app ({label or url})."), status_code=303)

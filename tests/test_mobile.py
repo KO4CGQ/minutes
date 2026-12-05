@@ -539,6 +539,38 @@ def test_optional_date_and_time_boxes_can_be_cleared(engine):
 
 
 @pytest.mark.parametrize("engine", ENGINES)
+def test_sorting_a_column_with_numbers_words_and_blanks(engine):
+    """sort.js: a column mixing numbers with words and blanks (passkeys "2" and "none", devices "1" and "") used to
+    come out scrambled. Numbers sort as numbers, text by name, blanks last both ways; the header says its direction."""
+    sync_api = pytest.importorskip("playwright.sync_api")
+    js = (Path(__file__).parents[1] / "src/club_minutes/static/sort.js").read_text()
+    rows = [("Doe", "10"), ("able", ""), ("Zed", "2"), ("Moe", "none"), ("Bo", ""), ("Al", "1,000"), ("cy", "x")]
+    body = "".join(f'<tr><td>{n}</td><td{" data-sort=\"\"" if v == "none" else ""}>{v}</td></tr>' for n, v in rows)
+    html = f'<table class="list"><thead><tr><th>Name</th><th>Count</th><th></th></tr></thead><tbody>{body}</tbody></table>'
+    with sync_api.sync_playwright() as p:
+        try:
+            browser = getattr(p, engine).launch()
+        except Exception as e:  # noqa: BLE001
+            pytest.skip(f"no {engine} for Playwright: {e}")
+        page = browser.new_page()
+        page.set_content(html)
+        page.add_script_tag(content=js)
+        col = lambda i: page.eval_on_selector_all("tbody tr", f"rs => rs.map(r => r.cells[{i}].textContent)")
+        count = page.locator("th", has_text="Count")
+        count.click()
+        assert col(1)[:4] == ["2", "10", "1,000", "x"] and sorted(col(1)[4:]) == ["", "", "none"]
+        assert count.get_attribute("aria-sort") == "ascending"
+        count.press("Enter")  # the keyboard works too
+        assert col(1)[:4] == ["x", "1,000", "10", "2"] and sorted(col(1)[4:]) == ["", "", "none"]  # blanks still last
+        assert count.get_attribute("aria-sort") == "descending"
+        page.locator("th", has_text="Name").click()
+        assert col(0) == ["able", "Al", "Bo", "cy", "Doe", "Moe", "Zed"]  # case doesn't matter
+        assert count.get_attribute("aria-sort") is None
+        assert page.locator("th").nth(2).get_attribute("tabindex") is None  # an empty header isn't a sort button
+        browser.close()
+
+
+@pytest.mark.parametrize("engine", ENGINES)
 def test_the_formatting_toolbar_on_a_phone(engine):
     """format.js: a web address typed without https:// works (it failed silently); a list starts on its own line with
     no placeholder word; Enter continues a list and Enter on an empty item ends it; the buttons are finger-sized."""

@@ -363,3 +363,32 @@ def test_no_role_can_change_a_higher_roles_email_status_callsign_or_titles(one_o
                 c.post(f"/members/{tid}/edit", data={"tab": "titles", "title_new": "Chief"}, follow_redirects=False)
                 c.post(f"/members/{tid}/edit", data={**base, "aliases": "Zed"}, follow_redirects=False)
                 assert (m.role, m.aliases) == (None, []), (actor, target, "titles")
+
+
+def test_an_officer_set_email_is_sent_once_lasts_a_week_and_shows_as_waiting(env):
+    """1.3.0: a double-clicked Save sent two confirm emails, a re-save a third, each good for 15 minutes and worded like
+    a stranger's request. Now: one email while its link waits, 7 days, the officer named, the edit page showing it
+    waiting."""
+    club, _tmp, sent, _who, c = env
+    for _ in range(3):  # the double click, then a re-save
+        assert "email_sent=" in c.post("/members/n0bbbb/edit", data=form(email="Bob@New.example.org"), follow_redirects=False).headers["location"]
+    new = [b for t, _s, b in sent if t == "Bob@New.example.org"]
+    assert len(new) == 1 and "Amy Appleseed added this address to your" in new[0] and "within 7 days" in new[0]
+    assert sum("being changed" in s for t, s, _b in sent if t == "bob@example.org") == 1  # the old address told once
+    row = web.authn.pending_email_change("n0bbbb")
+    assert row["email"] == "Bob@New.example.org" and row["expires"] - row["created"] == 7 * 86400
+    page = c.get("/members/n0bbbb/edit").text
+    assert "Waiting for Bob to open the link sent to <b>Bob@New.example.org</b>" in page and "keeps bob@example.org" in page
+    # a second address (a typo fixed) ends the first link; the hourly limit still counts both
+    first = _link(sent, "Bob@New.example.org")
+    c.post("/members/n0bbbb/edit", data=form(email="bob@newer.example.org"))
+    anon = TestClient(web.app)
+    assert "invalid or expired" in anon.post("/email/confirm", data={"t": first}).text and club.members["n0bbbb"].email == "bob@example.org"
+    assert web.authn.pending_email_change("n0bbbb")["email"] == "bob@newer.example.org"
+    anon.post("/email/confirm", data={"t": _link(sent, "bob@newer.example.org")})
+    assert club.members["n0bbbb"].email == "bob@newer.example.org"
+    assert web.authn.db.execute("select count(*) from email_changes where member='n0bbbb'").fetchone()[0] == 1  # the expired one, counted
+    # a member's own change keeps its 15 minutes and wording
+    assert web.authn.start_email_change("n0aaaa", "amy@new.example.org") is None
+    own = next(b for t, _s, b in sent if t == "amy@new.example.org")
+    assert "Someone asked to use this address" in own and "15 minutes" in own
