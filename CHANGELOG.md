@@ -4,6 +4,11 @@ What changed in each version of Club Minutes. Ideas and requests: the repository
 
 The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/). Versions follow [semantic versioning](https://semver.org): the first number goes up for a change to settings, folders or command names that a club has to act on (a 2.0), the middle for new features, the last for fixes. Each version is a git tag (`v1.0.0`), and the app's footer shows the version that's running.
 
+## Unreleased
+
+### Added
+- **Moving the app to a new address:** the app can answer on its new address and its old one at once. Links, PDFs and calendar feeds use the new address, pages on the old one point members to the new one, and passkeys made on the old address keep working there while members add one on the new address. Admins can see who has moved. Steps in the server admin guide.
+
 ## 1.3.0 (2026-12-03)
 
 ### Added
