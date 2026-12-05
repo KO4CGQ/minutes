@@ -14,6 +14,8 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 - **An officer adding a member's email** sends one confirmation email, not one for each click of Save, and it now says which officer added the address. The link works for 7 days instead of 15 minutes, a corrected address replaces the one still waiting, and the member's edit page shows that it's waiting for their click.
 - **Backups to S3 or Backblaze B2:** an endpoint pasted with a space in it, or without `https://`, now saves correctly instead of failing every backup. With a B2 endpoint, the region is filled in for you.
 - **Back up now and Download a backup now** start nothing while a backup is already being made, and the Backups page says one is running.
+### Changed
+- A business item's due date on the calendar reads "Order the banner (due)" instead of "Due: Order the banner", so Home's Coming up no longer shows two colons in a row.
 
 ## 1.3.0 (2026-12-03)
 
