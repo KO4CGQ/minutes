@@ -51,7 +51,7 @@
 {% if e.items %}<ul class="evitems">{% for i in e.items %}<li class="row">{{ i.line }}{% if can_attach %}<form method="post" action="/business/{{ i.id }}/edit"><input type="hidden" name="event" value=""><input type="hidden" name="back" value="{{ back }}"><button class="btn small ghost" title="Take it off this event; it stays a business item">Detach</button></form>{% endif %}</li>{% endfor %}</ul>{% endif %}
 {% if can_attach and e.key and e.change != 'cancelled' %}<details class="edit"><summary>Add an item to this event</summary>
 <form method="post" action="/business/add"><input type="hidden" name="event" value="{{ e.id }}@{{ e.key }}"><input type="hidden" name="back" value="{{ back }}">
-  <label>Item <textarea name="text" rows="2" maxlength="5000" required placeholder="I'm making a special hat"></textarea></label>
+  <label>Item <textarea name="text" rows="2" maxlength="5000" required placeholder="What needs doing for this event"></textarea></label>
   <div class="pairgrid"><label>Owner <input name="owner" list="memnames" autocomplete="off"></label><label>Due <input type="date" name="due" value="{{ e.start }}"></label></div>
   <button class="btn small">Add it to the event</button></form>
 {% if open_items %}<form method="post" action="/business/attach"><input type="hidden" name="event" value="{{ e.id }}@{{ e.key }}"><input type="hidden" name="back" value="{{ back }}">

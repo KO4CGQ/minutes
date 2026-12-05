@@ -3,7 +3,7 @@
 //   makeCombo(input, [{value: "Amy Appleseed", note: "N0AMYA"}, ...], {empty: "(nobody)", exclude: () => "Bob Bloggs"})
 // On the Business page, <input data-combo="ID"> takes its names from <datalist id="ID">;
 // data-combo-exclude="mover" leaves out the name in the form's "mover" box (motions: each box leaves out the other's name).
-function makeCombo(input, options, { empty = "(nobody)", exclude = () => "" } = {}) {
+function makeCombo(input, options, { empty = "(nobody)", none = "No member by that name", exclude = () => "" } = {}) {
   input.removeAttribute("list");
   input.setAttribute("autocomplete", "off");
   input.setAttribute("role", "combobox");
@@ -12,6 +12,7 @@ function makeCombo(input, options, { empty = "(nobody)", exclude = () => "" } = 
   if (input.parentNode) input.replaceWith(wrap);
   const arrow = document.createElement("button");
   arrow.type = "button"; arrow.className = "combo-arrow"; arrow.tabIndex = -1; arrow.title = "Show all"; arrow.textContent = "▾";
+  arrow.setAttribute("aria-hidden", "true");  // for the mouse: the box itself opens the list (arrow keys), so a screen reader skips it
   const menu = document.createElement("ul");
   menu.className = "combo-menu"; menu.hidden = true;
   wrap.append(input, arrow, menu);
@@ -36,7 +37,7 @@ function makeCombo(input, options, { empty = "(nobody)", exclude = () => "" } = 
       li.addEventListener("mousedown", (e) => { e.preventDefault(); pick(o.value); });
       return li;
     }));
-    if (!shown.length) { const li = document.createElement("li"); li.className = "none"; li.textContent = "No member by that name"; menu.append(li); }
+    if (!shown.length) { const li = document.createElement("li"); li.className = "none"; li.textContent = none; menu.append(li); }
     at = f && shown.length ? 0 : -1; mark(); menu.hidden = false;
   };
   const mark = () => [...menu.children].forEach((li, i) => li.classList.toggle("at", i === at));

@@ -581,11 +581,21 @@
       return true;
     };
     const fmtDate = (d) => new Date(d + "T12:00").toLocaleDateString(undefined, { month: "short", day: "numeric" });
-    // The calendar's upcoming events (console.calendar_ahead): attach an item to one date of one. cur: its link now, if any.
-    const eventPick = (cur, label, onchange) => h("select", { "aria-label": "Event it's for", title: "Attach it to a date of a calendar event", onchange: (e) => onchange(e.target.value) },
-      h("option", { value: "" }, "(no event)"),
-      cur && !(D.calendar || []).some((c) => c.event === cur) ? h("option", { value: cur, selected: true }, label || "Attached event") : null,
-      (D.calendar || []).filter((c) => c.event).map((c) => h("option", { value: c.event, selected: c.event === cur }, `${fmtDate(c.start)}: ${c.title}`)));
+    // The calendar's upcoming events (console.calendar_ahead), in a box you can type into to narrow: attach an item to
+    // one date of one. cur: its link now ("id@date"), if any; shown: its label when it isn't in the list (further off).
+    const eventPick = (cur, shown, onpick) => {
+      const opts = (D.calendar || []).filter((c) => c.event).map((c) => ({ key: c.event, value: `${fmtDate(c.start)}: ${c.title}` }));
+      const label = (k) => opts.find((o) => o.key === k)?.value || (k ? shown || "Attached event" : "");
+      const input = h("input", { class: "eventbox", placeholder: "No event", value: label(cur),
+        onchange: (e) => {
+          const t = e.target.value.trim(), o = opts.find((y) => y.value === t);
+          if (t && !o) { e.target.value = label(cur); return; }  // typed text that isn't one of them: back to what it was
+          cur = o ? o.key : ""; onpick(cur); } });
+      const box = h("label", { class: "eventpick" }, "For an event ", makeCombo(input, opts, { empty: "(no event)", none: "No event by that name" }));
+      box.key = () => cur;
+      box.clear = () => { cur = ""; input.value = ""; };
+      return box;
+    };
     const row = (x) => {
       const done = x.status === "done";
       const ta = h("textarea", { rows: 1, "data-format": true, oninput: (e) => grow(e.target),
@@ -666,8 +676,8 @@
     const add = () => {
       const ta = h("textarea", { rows: 1, "data-format": true, placeholder: "New item…", "aria-label": "New item", oninput: (e) => grow(e.target) });
       const ev = eventPick("", null, () => {});
-      const go = async () => { if (ta.value.trim() && await send("/business/add", { text: ta.value, event: ev.value })) { ta.value = ""; ev.value = ""; grow(ta); } };
-      return h("div", { class: "row" }, ta, ev, h("button", { class: "btn small", onclick: go }, "+ Add item"));
+      const go = async () => { if (ta.value.trim() && await send("/business/add", { text: ta.value, event: ev.key() })) { ta.value = ""; ev.clear(); grow(ta); } };
+      return h("div", {}, h("div", { class: "row" }, ta), h("div", { class: "row meta" }, ev, h("button", { class: "btn small", onclick: go }, "+ Add item")));
     };
     // A motion: who moved it, what, who seconded, and how it went (no default: the leader picks the result).
     const motionForm = () => {

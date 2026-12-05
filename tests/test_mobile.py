@@ -73,7 +73,7 @@ AUDIT = """() => {
   const byName = {};
   for (const el of document.querySelectorAll("button, a[href], input[type=submit]")) {
     const row = el.closest("tr, li, .card"), n = el.matches("input") ? el.value.toLowerCase() : name(el);
-    if (row && n && shown(el)) (byName[n] ??= new Map()).set(row, el.matches("a") ? el.getAttribute("href") : el);
+    if (row && n && shown(el) && !el.closest("[aria-hidden=true]")) (byName[n] ??= new Map()).set(row, el.matches("a") ? el.getAttribute("href") : el);
   }
   for (const [n, rows] of Object.entries(byName)) if (new Set(rows.values()).size > 1) out.repeated.push(`"${n}" x${rows.size}`);
   for (const el of document.querySelectorAll(".card + .card")) {  // two cards one under another need a gap
