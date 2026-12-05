@@ -3,13 +3,13 @@
 {% include "_profile_tabs.html" %}
 
 <h2>Passkeys</h2>
-{% if passkeys %}<table class="list"><thead><tr><th>Name</th><th class="opt">Added</th><th>Last used</th><th></th></tr></thead><tbody>
+{% if passkeys %}<table class="list"><thead><tr><th>Name</th>{% if names_shown %}<th>Works on</th>{% endif %}<th class="opt">Added</th><th>Last used</th><th></th></tr></thead><tbody>
 {% for p in passkeys %}<tr><td><form method="post" action="/account/passkeys/{{ p.id }}/rename" class="rename">
   <span class="pkname">{{ p.label or 'Passkey' }}</span>
   <button type="button" class="btn small ghost edit" title="Rename this passkey">Edit</button>
   <input name="label" value="{{ p.label or 'Passkey' }}" data-orig="{{ p.label or 'Passkey' }}" maxlength="60" aria-label="Passkey name" hidden>
   <button type="submit" class="btn small save" hidden>Save</button>
-  <button type="button" class="btn small ghost cancel" hidden>Cancel</button></form></td><td class="opt">{{ p.created|ts }}</td><td>{{ p.last_used|ts }}</td>
+  <button type="button" class="btn small ghost cancel" hidden>Cancel</button></form></td>{% if names_shown %}<td>{{ p.rp_id or 'the old address' }}</td>{% endif %}<td class="opt">{{ p.created|ts }}</td><td>{{ p.last_used|ts }}</td>
 <td><form method="post" action="/account/passkeys/{{ p.id }}/remove" data-confirm="Remove this passkey?"><button class="btn small ghost">Remove</button></form></td></tr>{% endfor %}
 </tbody></table><p class="muted small">Name each passkey after where it's saved (e.g. "Bitwarden" or "My phone") so you know which to remove if you lose a device.</p>
 {% else %}<p class="muted">No passkeys yet. You sign in with an emailed link.</p>{% endif %}

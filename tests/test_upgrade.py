@@ -192,7 +192,8 @@ def test_step_8_moves_video_meetings_into_the_meet_plugin(tmp_path, monkeypatch)
     (data / "meet-rooms.json").write_text('{"room:x": {"by": "m1", "at": 1}}')
     (data / "jitsi-secret").write_text("s" * 64 + "\n")
     (data / "roles.json").write_text(json.dumps({"table": {"treasurer": {"perms": ["treasurer", "meet_host"]}, "mine": {"name": "Mine", "perms": ["meet_host"]}}}))
-    assert upgrade.run(data)[-1].startswith("video meetings moved")
+    done = upgrade.run(data)
+    assert done[-2].startswith("video meetings moved") and done[-1].startswith("each passkey records")
     plugin = json.loads((data / "plugins" / "meet.json").read_text())
     assert plugin["domain"] == "meet.example.org" and plugin["room"] == "net" and plugin["rooms"] == [{"slug": "board", "name": "Board"}]
     assert plugin["adhoc"] == {"on": True} and plugin["openers"] == {"room:x": {"by": "m1", "at": 1}} and plugin["secret"] == "s" * 64

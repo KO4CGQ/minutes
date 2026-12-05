@@ -68,7 +68,8 @@ club:
 
 auth:
   rp_id: minutes.example-tailnet.ts.net   # passkeys only work on this exact HTTPS hostname
-  # rp_name: Example Club Minutes   # the name phones show for a passkey; default: the app's name (admin → Site)
+  # other_names: [old-name.example-tailnet.ts.net]   # while moving to a new address: rp_id is the new one, and these old ones keep working (a passkey only works on the name it was made on); see the server admin guide, Moving to a new address
+  # rp_name: Example Club Minutes  # the name phones show for a passkey; default: the app's name (admin → Site)
   session_days: 180                      # "remember this device"
   # trusted_proxies: [192.0.2.10]        # web proxies on other machines, believed about visitors' addresses (Admin → Site → Connections sets it too)
   # origins: [https://minutes.example-tailnet.ts.net]   # addresses passkeys are accepted from; default https://<rp_id>
