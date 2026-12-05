@@ -280,9 +280,9 @@
   "templates/chow.html": "4388c6a3ea9b36ab04dbcc934b1942d60e1f9877850a2307ccdb44c0ecc02144",
   "templates/home.html": "ad19542251d253c046f88bcbc3db7b15db87b18dcbddfa77468cd2235b939fcc",
   "templates/meeting.html": "df4909826059e1281b4620e4953f9a1ade4b0fd4119044bc9231e4ca102f8dff",
-  "templates/member_edit.html": "2dfa16f555cbca6943cf5bda5560d6d9acc55d231712c616b7504549991f463c",
+  "templates/member_edit.html": "3991c15af51358a97fcffd6e8b8a4d54b4dda9cba3b566a762f6834e68cf8a0b",
   "templates/offices.html": "d7caadd8bc5920c3ca6b27997a3d05edeec4348330967d38922f80002e4fa63b",
-  "templates/security.html": "97b51043e669fbe6375b13ecdf86f1de1bb82ce2cfaf34d5faca9913bf8d75cd",
+  "templates/security.html": "0fbd94f33c8acf19e544e6188d583b1ad9d6390ef8b4bed0338b0c03fac8bcdf",
   "templates/site.html": "454f1a865494e168305064bc98e08f29113c2d1b1b9e02b92ff3555f22593925",
   "templates/spending.html": "79deecb9af33e87f186b97f3bb78d2c616fa9bf09925a9700698378b0e01adad",
   "templates/treasurer.html": "6ca086451edc12d04afc735ab5296033188b849b869721803de46ab6b6a4daf6"

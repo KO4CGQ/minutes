@@ -118,7 +118,7 @@ def due_dates(club: Club, lo: dt.date, hi: dt.date) -> list[Entry]:
         if x["status"] == "open" and x.get("due") and lo.isoformat() <= x["due"] <= hi.isoformat():
             d = dt.date.fromisoformat(x["due"])
             who = f", looked after by {club.name(x['owner'])}" if x.get("owner") else ""
-            out.append(Entry(d, d, f"Due: {plain(x['text'])[:80]}{'…' if len(plain(x['text'])) > 80 else ''}", "planning", id=f"due-{x['id']}",
+            out.append(Entry(d, d, f"{plain(x['text'])[:80]}{'…' if len(plain(x['text'])) > 80 else ''} (due)", "planning", id=f"due-{x['id']}",
                              notes=f"An open business item{who}. It's on the Business page."))
     return out
 

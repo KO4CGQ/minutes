@@ -44,6 +44,7 @@ def test_every_data_file_with_member_ids_follows_a_callsign_change():
 NOT_ATOMIC = {
     ("applications.py", "applications.lock"): "a lock",
     ("auth.py", "email-log.lock"): "a lock",
+    ("backup.py", "backup.lock"): "a lock",
     ("business.py", "business.lock"): "a lock",
     ("calview.py", "calendar-feeds.lock"): "a lock",
     ("club.py", "roster.lock"): "a lock",
