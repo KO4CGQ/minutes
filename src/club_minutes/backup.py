@@ -17,6 +17,7 @@
 """
 from __future__ import annotations
 
+import base64
 import datetime as dt
 import fcntl
 import hashlib
@@ -472,9 +473,12 @@ def s3_upload(cfg: dict, name: str, blob: Path) -> str:
     key = f"{cfg['prefix']}{name}"
     url, headers = s3_request(cfg, "PUT", key, blob)
     body = _FileBody(blob)
-    r = httpx.put(url, content=body, headers={**headers, "content-length": str(len(body))}, timeout=300)  # not signed: fine
+    with open(blob, "rb") as f:  # a bucket with Object Lock (B2, AWS) refuses an upload without it
+        md5 = base64.b64encode(hashlib.file_digest(f, "md5").digest()).decode()
+    r = httpx.put(url, content=body, headers={**headers, "content-length": str(len(body)), "content-md5": md5}, timeout=300)  # not signed: fine
     if r.status_code >= 300:
-        raise BackupError(f"Upload to {cfg['bucket']} failed: HTTP {r.status_code} {r.text[:200]}")
+        why = re.findall(r"<(?:Code|Message)>([^<]*)</", r.text)  # S3's XML error: its code and message, not the XML
+        raise BackupError(f"Upload to {cfg['bucket']} failed: HTTP {r.status_code} " + (": ".join(why[:2]) or r.text[:200]))
     return f"{cfg['bucket']}/{key}"
 
 
@@ -581,9 +585,11 @@ def _tell_admins(club: Club, st: dict, url: str) -> None:
     to = [m.email for mid, m in club.members.items() if club.is_admin(mid) and m.email]
     if not to:
         return
+    from zoneinfo import ZoneInfo
     try:
+        when = dt.datetime.fromtimestamp(st["at"], ZoneInfo(club.timezone)).strftime("%A, %B %-d at %-I:%M %p")
         auth.send_email(to, f"{branding.name(club)}: the backup failed",
-                        f"Tonight's backup didn't finish:\n\n  {st['error']}\n\nThe last good one is listed on the "
+                        f"The backup on {when} didn't finish:\n\n  {st['error']}\n\nThe last good one is listed on the "
                         f"Backups page: {url}/admin/backups\n\n{club.sign_off}\n{branding.name(club)}",
                         only_to=club.email_only_to())
     except Exception:

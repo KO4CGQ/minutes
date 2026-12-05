@@ -4,6 +4,12 @@ What changed in each version of Club Minutes. Ideas and requests: the repository
 
 The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/). Versions follow [semantic versioning](https://semver.org): the first number goes up for a change to settings, folders or command names that a club has to act on (a 2.0), the middle for new features, the last for fixes. Each version is a git tag (`v1.0.0`), and the app's footer shows the version that's running.
 
+## 1.3.2 (2026-12-05)
+
+### Fixed
+- **Backups to S3 or Backblaze B2** now upload to a bucket with Object Lock turned on, which refused every one before.
+- The email about a failed backup says when that backup ran, instead of always "Tonight's", and gives the storage service's reason in one plain line.
+
 ## 1.3.1 (2026-12-05)
 
 ### Fixed
