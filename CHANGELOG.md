@@ -4,6 +4,11 @@ What changed in each version of Club Minutes. Ideas and requests: the repository
 
 The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/). Versions follow [semantic versioning](https://semver.org): the first number goes up for a change to settings, folders or command names that a club has to act on (a 2.0), the middle for new features, the last for fixes. Each version is a git tag (`v1.0.0`), and the app's footer shows the version that's running.
 
+## Unreleased
+
+### Changed
+- A business item's due date on the calendar reads "Order the banner (due)" instead of "Due: Order the banner", so Home's Coming up no longer shows two colons in a row.
+
 ## 1.3.0 (2026-12-03)
 
 ### Added
