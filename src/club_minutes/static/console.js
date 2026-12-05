@@ -675,10 +675,15 @@
     };
     const add = () => {
       const ta = h("textarea", { rows: 1, "data-format": true, placeholder: "New item…", "aria-label": "New item", oninput: (e) => grow(e.target) });
-      const ev = eventPick("", null, () => {});
-      const rel = h("input", { placeholder: "Due: 1 week before the event", "aria-label": "Due date relative to the event (with an event picked)", maxlength: 40, class: "ownerbox" });
-      const go = async () => { if (ta.value.trim() && await send("/business/add", { text: ta.value, event: ev.key(), due_rel: ev.key() ? rel.value : "" })) { ta.value = rel.value = ""; ev.clear(); grow(ta); } };
-      return h("div", {}, h("div", { class: "row" }, ta), h("div", { class: "row meta" }, ev, rel, h("button", { class: "btn small", onclick: go }, "+ Add item")));
+      const due = document.getElementById("due-tpl").content.querySelector(".duechoice").cloneNode(true);  // the Due choice, from _macros.html
+      due.hidden = true;  // only once an event is picked
+      const ev = eventPick("", null, (k) => { due.hidden = !k; due.dataset.event = k.split("@")[1] || ""; dueChoices(form); });
+      const go = async () => {
+        if (ta.value.trim() && await send("/business/add", { text: ta.value, event: ev.key(), ...(ev.key() ? Object.fromEntries(new FormData(form)) : {}) }))
+        { form.reset(); ev.clear(); due.hidden = true; dueChoices(form); grow(ta); }
+      };
+      const form = h("form", { onsubmit: (e) => e.preventDefault() }, h("div", { class: "row" }, ta), h("div", { class: "row meta" }, ev, h("button", { class: "btn small", type: "button", onclick: go }, "+ Add item")), due);
+      return form;
     };
     // A motion: who moved it, what, who seconded, and how it went (no default: the leader picks the result).
     const motionForm = () => {

@@ -810,13 +810,27 @@ def suggestion_dismiss(request: Request, sid: str, mid: str = Depends(moderator)
     return business_change(request, lambda s: business.dismiss_suggestion(s, sid, mid), back="/business?tab=suggestions")
 
 
+def _due_choice(f) -> dict:
+    """The Due radio of an item tied to an event (_macros.html) as business.add/edit's fields; business.offset checks the
+    text. Only the chosen option counts: a date typed in another option is dropped. No radio (an untied item): no change."""
+    mode = str(f.get("due_mode") or "")
+    if mode == "day":
+        return {"due_rel": "the event's day"}
+    if mode == "rel":
+        return {"due_rel": f"{str(f.get('rel_n') or '').strip()} {f.get('rel_unit')} {f.get('rel_dir')} the event"}
+    return {"due_rel": "", "due": f.get("due") or ""} if mode == "date" else {k: f[k] for k in ("due",) if k in f}
+
+
 @app.post("/business/add")
 async def business_add(request: Request, text: str = Form(...), owner: str = Form(""), due: str = Form(""),
-                       agenda: str = Form(""), meeting: str = Form(""), event: str = Form(""), due_rel: str = Form(""), back: str = Form(""),
+                       agenda: str = Form(""), meeting: str = Form(""), event: str = Form(""), due_mode: str = Form(""),
+                       rel_n: str = Form(""), rel_unit: str = Form("days"), rel_dir: str = Form("before"), back: str = Form(""),
                        files: Annotated[list[UploadFile] | None, File()] = None, mid: str = Depends(me)):
     if not manages_business(request, meeting):
         raise HTTPException(403, "Only officers, or the meeting's leader in the console, can add business items.")
+    refused = back if back.startswith("/calendar") else "/business?tab=add"  # a mistake goes back to the form it came from
     back = back if back.startswith("/calendar") else "/business?note=Added." if not meeting else "/business"  # back: the calendar's own form
+    due_fields = _due_choice({"due_mode": due_mode, "rel_n": rel_n, "rel_unit": rel_unit, "rel_dir": rel_dir, "due": due})
     try:
         owner_id(owner)  # a mistake here is refused before any picture is stored
         if not business.tidy(text):
@@ -824,10 +838,11 @@ async def business_add(request: Request, text: str = Form(...), owner: str = For
         _unrecorded(text)  # before any picture is stored
         pics = await _uploads(mid, files)  # pictures with a new item (Jim, 2026-11-20): checked above, before storing
     except ValueError as e:
-        return business_change(request, _refuse(e), meeting, back="/business?tab=add")
+        return business_change(request, _refuse(e), meeting, back=refused)
 
     def run(s):
-        x = business.add(s, text, mid, owner_id(owner), due, agenda, opened=meeting or None, event=event, due_rel=due_rel)
+        x = business.add(s, text, mid, owner_id(owner), due_fields.get("due", due), agenda, opened=meeting or None, event=event,
+                         due_rel=due_fields.get("due_rel"))
         if pics:
             business.add_pictures(s, x["id"], pics)
     return business_change(request, run, meeting, back=back)
@@ -864,8 +879,8 @@ def business_motion_edit(request: Request, iid: str, mover: str = Form(""), seco
 async def business_edit(request: Request, iid: str, mid: str = Depends(me)):
     form = await request.form()
     meeting = form.get("meeting", "")
-    allowed = ("text", "owner", "due", "due_rel", "agenda", "event") if manages_business(request, meeting) else ("text", "due", "due_rel")  # owners
-    fields = {k: form.get(k) for k in allowed if k in form}
+    allowed = ("text", "owner", "agenda", "event") if manages_business(request, meeting) else ("text",)  # owners may change the rest
+    fields = {k: form.get(k) for k in allowed if k in form} | _due_choice(form)
     def run(s):
         _may_edit_item(request, s, iid, meeting)
         _unrecorded(str(fields.get("text") or ""))
@@ -4013,19 +4028,27 @@ def _calendar_editor(request: Request) -> None:
         raise HTTPException(403, "Only members whose role allows it can change the club calendars.")
 
 
-def _delete_notes(request: Request, id: str, d: str) -> list[tuple]:
-    """What Delete does to the business items tied to this event, for each scope: (scope, their titles, refused to this
-    member, they stay tied: deleting one meeting night is a cancel)."""
+def _delete_notes(request: Request, id: str, d: str) -> tuple | None:
+    """What Delete does to the business items tied to this event, for the form, once: (each item with its date; None, or
+    the scopes refused to this member ("": all of them); whether one meeting night's items stay tied: deleting it is a cancel)."""
     try:
         e = events.get(events.load(), id)
     except KeyError:
-        return []
-    rep, items, out = bool(e.get("repeat")) and bool(d), business.load()["items"], []
-    for scope, label in (events.SCOPES.items() if rep else [("all", "")]):
-        stays = bool(e.get("meeting")) and rep and scope == "this"
-        if tied := _tied(e, d, scope, items):
-            out.append((label, [richtext.title(x["text"])[:80] for x in tied], not stays and not _owns_all(request, tied), stays))
-    return out
+        return None
+    rep, items = bool(e.get("repeat")) and bool(d), business.load()["items"]
+    scopes = list(events.SCOPES.items()) if rep else [("all", "")]
+    seen, bad, stays = {}, [], False
+    for scope, label in scopes:
+        tied = _tied(e, d, scope, items)
+        seen.update({x["id"]: x for x in tied})
+        if scope == "this" and rep and e.get("meeting"):
+            stays = bool(tied)
+        elif tied and not _owns_all(request, tied):
+            bad.append(label)
+    if not seen:
+        return None
+    rows = [f"{richtext.title(x['text'])[:80]} — {show_date(x['event']['date'], 'day')}" for x in sorted(seen.values(), key=lambda x: x["event"]["date"])]
+    return rows, None if not bad else "" if len(bad) == len(scopes) else " for " + " or ".join(bad), stays
 
 
 def _event_form(request: Request, f: dict, id: str = "", d: str = "", error: str = "", repeats: bool = False, status: int = 200):

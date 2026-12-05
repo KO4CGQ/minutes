@@ -178,8 +178,8 @@ def add(s: dict, text: str, by: str | None, owner: str | None = None, due: str |
     ev, off = _event(event), offset(due_rel)
     if off is not None and not ev:
         raise ValueError("A due date relative to an event needs the item tied to an event.")
-    if ev and off is None and _date(due) in (None, ev["date"]):
-        off = 0  # due on the event's day, and moving with it (Jim, 2026-12-05)
+    if ev and off is None and due_rel is None and _date(due) in (None, ev["date"]):
+        off = 0  # due on the event's day, and moving with it (Jim, 2026-12-05); due_rel "": a fixed date, chosen
     x = {"id": secrets.token_hex(5), "text": text, "owner": owner or None,
          "due": _rel_due(ev, off) if off is not None else _date(due) or (ev["date"] if ev else None),  # due: the event's day, to start
          "agenda": _date(agenda), "opened": _date(opened) or dt.date.today().isoformat(),
@@ -258,8 +258,6 @@ def edit(s: dict, iid: str, by: str, meeting: str | None = None, **fields) -> di
     changes = {}
     old_off, given, on_day = x.get("due_offset"), "due_rel" in fields, False  # due_rel: "1 week before the event"; empty makes it a fixed date
     off = offset(fields.pop("due_rel", None))
-    if off is not None and off == old_off and "due" in fields and _date(fields["due"]) != x["due"]:
-        off = None  # a new date typed and the old offset left alone: the date wins
     if off is not None:
         fields.pop("due", None)
     for k, v in fields.items():
@@ -533,7 +531,7 @@ def view(club: Club, x: dict, today: str, since: str | None = None) -> dict:
     """An item for the console and the Business page. `since`: the previous meeting, for "new comments"."""
     cutoff = dt.datetime.fromisoformat(since).timestamp() if since else 0  # from that meeting's day on
     at = event_at(events.load(), x["event"]) if x.get("event") else None  # "Fox Hunt, 2026-12-13": what the item is attached to
-    return {**x, "event_key": f"{x['event']['id']}@{x['event']['date']}" if at else "", "event_at": at, "due_rel": offset_text(x.get("due_offset")) or "",
+    return {**x, "event_key": f"{x['event']['id']}@{x['event']['date']}" if at else "", "event_at": at,
             "new_comments": [{**c, "name": c.get("guest") or club.shown_name(c["by"]), "html": str(render(c["text"], names=club))} for c in x.get("comments", []) if c["at"] >= cutoff],
             "owner_name": club.name(x["owner"]) if x["owner"] else None,
             "overdue": bool(x["status"] == "open" and x["due"] and x["due"] < today), "quiet": quiet(x, today)}

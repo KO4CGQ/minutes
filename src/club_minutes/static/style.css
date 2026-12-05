@@ -866,3 +866,13 @@ dialog.fmtlink .err { color: var(--danger-text); margin: .3rem 0 0; } dialog.fmt
 .guestapp .dacts { display: flex; flex-wrap: wrap; gap: .4rem; margin: .6rem 0 .2rem; } .guestapp .dacts form { margin: 0; }  /* Guests: a guest's application dialog */
 .guestapp label.check { display: flex; align-items: center; gap: .5rem; margin: .8rem 0 0; } .guestapp label.check + .dacts { margin-top: .8rem; } .guestapp form + h3 { margin-top: 1.2rem; padding-top: 1.1rem; border-top: 1px solid var(--border); }
 .apply .watermark { position: fixed; inset: 0; display: grid; place-items: center; pointer-events: none; z-index: 0; font-size: min(22vw, 11rem); font-weight: 800; letter-spacing: .05em; color: rgba(127, 127, 127, .09); transform: rotate(-30deg); }  /* Site → Membership's Preview the form: faint, over the page, never in the way */
+
+/* ⓘ help (_macros.html help): a button that opens its sentence in place. Beside the button where the browser can anchor it, else a panel mid-screen. */
+button.info { all: unset; cursor: pointer; color: var(--accent-text); font-size: 1rem; line-height: 1; padding: .3rem; margin: -.3rem 0; border-radius: .3rem; }
+button.info:focus-visible { outline: 2px solid currentColor; }
+.infopop { font-weight: normal; font-size: .9rem; max-width: min(20rem, calc(100vw - 2rem)); padding: .6rem .8rem; border: 1px solid var(--border); border-radius: .5rem; background: var(--surface); color: var(--text); box-shadow: 0 .3rem 1rem #0003; }
+@supports (position-area: bottom) { .infopop { inset: auto; margin: .3rem; position-area: bottom span-right; position-try-fallbacks: flip-inline, flip-block; } }
+/* the Due choice (_macros.html due_choice) */
+fieldset.duechoice label.check { display: flex; flex-wrap: wrap; gap: .4rem; align-items: center; margin: .25rem 0; }
+fieldset.duechoice label.check input:not([type=radio]), fieldset.duechoice label.check select { width: auto; margin: 0; }
+fieldset.duechoice label.check input[type=number] { width: 4.5rem; }

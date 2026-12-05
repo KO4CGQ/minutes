@@ -58,9 +58,13 @@ function makeCombo(input, options, { empty = "(nobody)", none = "No member by th
   return wrap;  // put this in the page when the input wasn't in it yet
 }
 
-document.querySelectorAll("input[data-combo]").forEach((input) => {
-  const list = document.getElementById(input.dataset.combo);
-  const other = input.dataset.comboExclude;
-  makeCombo(input, [...list.options].map((o) => ({ value: o.value, note: o.textContent })),
-    { exclude: () => (other && input.form?.elements[other]?.value) || "" });
-});
+// Wire every <input data-combo> under root not yet wired (call again for a dialog filled in later).
+function makeCombos(root = document) {
+  root.querySelectorAll("input[data-combo]:not([role])").forEach((input) => {
+    const list = document.getElementById(input.dataset.combo);
+    const other = input.dataset.comboExclude;
+    makeCombo(input, [...list.options].map((o) => ({ value: o.value, note: o.textContent })),
+      { exclude: () => (other && input.form?.elements[other]?.value) || "" });
+  });
+}
+makeCombos();

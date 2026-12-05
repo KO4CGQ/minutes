@@ -239,7 +239,9 @@ def test_a_moved_meeting_night_moves_its_relative_due_dates_and_a_typed_date_mak
     x = s["items"][0]
     business.edit(s, x["id"], "sec", due_rel="3 weeks before the event", due=x["due"])
     assert x["due"] == "2026-10-27" and x["history"][-1]["changes"]["due_offset"] == ["2 days after the event", "3 weeks before the event"]
-    business.edit(s, x["id"], "sec", due_rel="3 weeks before the event", due="2026-12-01")  # a new date, offset left alone: the date wins
+    business.edit(s, x["id"], "sec", due_rel="3 weeks before the event", due="2026-12-01")  # the mode is explicit: a date box left over changes nothing
+    assert x["due"] == "2026-10-27" and x["due_offset"] == -21
+    business.edit(s, x["id"], "sec", due_rel="", due="2026-12-01")  # a fixed date chosen
     assert x["due"] == "2026-12-01" and "due_offset" not in x
 
 
@@ -267,3 +269,50 @@ def test_an_item_due_on_its_events_day_moves_with_it_unless_given_another_date()
     assert business.offset(business.offset_text(0)) == 0  # the edit form's pre-filled text reads back
     events.change(evs, e["id"], "2026-11-17", "events", form(date="2026-11-18", repeat="weekly"), "this", s["items"])
     assert on_day["due"] == attached["due"] == "2026-11-18" and fixed["due"] == "2026-11-20"
+
+
+def test_the_due_choice_becomes_the_items_due_date_and_only_the_chosen_option_counts(tmp_path, monkeypatch):
+    from urllib.parse import unquote
+    t, as_ = signed_in(tmp_path, monkeypatch, "sec")
+    as_("sec")
+    e, _ = night("2026-11-17")
+    base ={"event": f"{e['id']}@2026-11-17", "back": "/calendar?start=2026-11-17", "due": "2026-12-24", "rel_n": "2", "rel_unit": "weeks", "rel_dir": "before"}
+    for text, mode, due, offset in (("Day", "day", "2026-11-17", 0), ("Date", "date", "2026-12-24", None), ("Rel", "rel", "2026-11-03", -14)):
+        t.post("/business/add", data={**base, "text": text, "due_mode": mode})
+        x = business.load()["items"][-1]
+        assert (x["text"], x["due"], x.get("due_offset")) == (text, due, offset)
+    n = len(business.load()["items"])
+    for bad in ({"rel_n": "x"}, {"rel_n": "400"}, {"rel_n": ""}, {"rel_unit": "years"}, {"rel_dir": "around"}):
+        r = t.post("/business/add", data={**base, **bad, "text": "Bad", "due_mode": "rel"}, follow_redirects=False)
+        assert r.headers["location"].startswith("/calendar") and "error=" in unquote(r.headers["location"])
+    r = t.post("/business/add", data={"text": "Loose", "due_mode": "day"}, follow_redirects=False)  # no event to be relative to
+    assert "tied to an event" in unquote(r.headers["location"]) and len(business.load()["items"]) == n
+    iid = business.load()["items"][-1]["id"]  # the 2-weeks-before one: an edit that picks it again, beside a different date box
+    t.post(f"/business/{iid}/edit", data={"due_mode": "rel", "rel_n": "14", "rel_unit": "days", "rel_dir": "before", "due": "2026-12-01"})
+    x = business.get(business.load(), iid)
+    assert x["due"] == "2026-11-03" and x["due_offset"] == -14
+    t.post(f"/business/{iid}/edit", data={"due_mode": "date", "due": "2026-12-01", "rel_n": "3"})
+    x = business.get(business.load(), iid)
+    assert x["due"] == "2026-12-01" and "due_offset" not in x
+
+
+def test_a_wrong_owner_on_the_calendars_add_box_goes_back_to_the_calendar(tmp_path, monkeypatch):
+    from urllib.parse import unquote
+    t, as_ = signed_in(tmp_path, monkeypatch, "sec")
+    as_("sec")
+    e, _ = night("2026-11-17")
+    r = t.post("/business/add", data={"text": "Hats", "owner": "Nobody Here", "event": f"{e['id']}@2026-11-17", "back": "/calendar?start=2026-11-17",
+                                      "due_mode": "day"}, follow_redirects=False)
+    assert r.headers["location"].startswith("/calendar?start=2026-11-17&error=") and "No member called" in unquote(r.headers["location"])
+    r = t.post("/business/add", data={"text": "Hats", "owner": "Nobody Here"}, follow_redirects=False)  # the Business page's own form
+    assert r.headers["location"].startswith("/business?tab=add")
+
+
+def test_the_delete_form_lists_the_tied_items_and_the_refusal_once(tmp_path, monkeypatch):
+    t, as_ = signed_in(tmp_path, monkeypatch, "lee")
+    _, e, s = hunt("2026-11-17", "2026-11-24")
+    business.save(s)
+    as_("lee")  # a leader who isn't an officer and owns neither item
+    page = t.get(f"/calendar/edit?id={e['id']}&d=2026-11-17").text
+    assert page.count("Hat for 2026-11-17") == page.count("Hat for 2026-11-24") == 1
+    assert page.count("Delete turns the items on the dates it removes") == page.count("Ask an officer to delete this date") == 1

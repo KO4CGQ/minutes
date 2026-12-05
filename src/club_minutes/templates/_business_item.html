@@ -1,5 +1,5 @@
 {# A business item's dialog and its pieces: shared by the Business page and Home. Import with context. #}
-{% from "_icons.html" import icon, emoji %}{% from "_avatar.html" import avatar %}{% from "_pictures.html" import pics, add_form %}
+{% from "_icons.html" import icon, emoji %}{% from "_avatar.html" import avatar %}{% from "_pictures.html" import pics, add_form %}{% from "_macros.html" import due_choice %}
 {# after a member's link in an item: back to this item, on Home or Business (Done tab for a done one) #}
 {% macro from_item(x) %}?from={{ 'home' if request.url.path == '/' else 'business' }}&amp;item={{ x.id }}{% if x.status == 'done' %}&amp;tab=done{% endif %}{% endmacro %}
 {% macro timeline(x, comments=True) %}{# changes (and comments) together, newest first #}
@@ -41,8 +41,8 @@
         <span class="hint">Minutes already submitted keep the wording they had; the change shows from the next meeting on.</span></label>
       <div class="formrow">
       {% if leader %}<label>Owner<input name="owner" data-combo="roster-names" placeholder="Type a name…" value="{{ club.name(x.owner) if x.owner else '' }}"></label>{% endif %}
-      <label>Due<input type="date" class="datebox" name="due" value="{{ x.due or '' }}" aria-describedby="due-{{ x.id }}"><small id="due-{{ x.id }}" class="datehint">Optional. Tap to pick a date.</small></label>
-      {% if x.event_at %}<label>Or relative to the event<input name="due_rel" maxlength="40" placeholder="1 week before the event" value="{{ x.due_rel }}" aria-describedby="rel-{{ x.id }}"><small id="rel-{{ x.id }}" class="datehint">Days or weeks before or after it; it moves with the event. Empty: the date.</small></label>{% endif %}
+      {% if x.event_at %}{{ due_choice(x.id, x.event_at[1], x.due or '', x.due_offset) }}
+      {% else %}<label>Due<input type="date" class="datebox" name="due" value="{{ x.due or '' }}" aria-describedby="due-{{ x.id }}"><small id="due-{{ x.id }}" class="datehint">Optional. Tap to pick a date.</small></label>{% endif %}
       {% if leader %}<label>Hold for the meeting on<input type="date" class="datebox" name="agenda" value="{{ x.agenda or '' }}" aria-describedby="hold-{{ x.id }}"><small id="hold-{{ x.id }}" class="datehint">Optional: empty brings it up at the next meeting.</small></label>{% endif %}
       </div>
       {% if leader %}<p class="hint">Hold keeps it out of Old Business until that night (e.g. the President's State of the Club).</p>{% endif %}
@@ -57,7 +57,7 @@
     <div class="formrow"><button class="btn small">Add comment</button></div></form>
   {{ history(x, False) }}
 {% endcall %}{% endmacro %}
-{% macro item_script() %}<script type="application/json" id="mentions">{{ club.mentionable()|tojson }}</script><script nonce="{{ csp_nonce }}">
+{% macro item_script() %}<script src="/static/duechoice.js?v={{ ASSETS }}"></script><script type="application/json" id="mentions">{{ club.mentionable()|tojson }}</script><script nonce="{{ csp_nonce }}">
 // An item's dialog opens from its card (Business) or its line (Home: [data-item]); #i<id> in the address opens one
 // too, so after a comment or an edit the page comes back with that item open.
 const openItem = (id) => { const d = document.getElementById(id); if (d && !d.open) d.showModal(); };
