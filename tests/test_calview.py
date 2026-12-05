@@ -512,6 +512,8 @@ def test_holidays_due_dates_editors_and_the_change_log(tmp_path, monkeypatch):
     c2.members["n0bbbb"].calendar_editor = True
     assert m.get("/calendar/edit").status_code == 200 and "+ Add an event" in m.get("/calendar").text
     m.post("/calendar/save", data={"cal": "events", "title": "Fox hunt", "date": "2026-11-21"})
+    page = m.get("/calendar?start=2026-11-16").text  # a due date is no stored event: no Edit button to a missing page
+    assert "Order the Field Day banner" in page and "Fox hunt" in page and "edit?id=due-" not in page
     assert m.get("/calendar/changes").status_code == 403  # the log is for officers
     o, *_ = signed_in(tmp_path, monkeypatch, "n0aaaa")
     log = o.get("/calendar/changes").text
