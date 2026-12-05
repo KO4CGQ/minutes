@@ -8,14 +8,19 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 
 ### Added
 - **Moving the app to a new address:** the app can answer on its new address and its old one at once. Links, PDFs and calendar feeds use the new address, pages on the old one point members to the new one, and passkeys made on the old address keep working there while members add one on the new address. Admins can see who has moved. Steps in the server admin guide.
+
+### Changed
+- A business item's due date on the calendar reads "Order the banner (due)" instead of "Due: Order the banner", so Home's Coming up no longer shows two colons in a row.
+
+### Fixed
+- Sorting a table by a column puts every row in order: numbers as numbers, dates by date, empty cells last either way. A column heading can also be sorted from the keyboard.
+
 ## 1.3.1 (2026-12-05)
 
 ### Fixed
 - **An officer adding a member's email** sends one confirmation email, not one for each click of Save, and it now says which officer added the address. The link works for 7 days instead of 15 minutes, a corrected address replaces the one still waiting, and the member's edit page shows that it's waiting for their click.
 - **Backups to S3 or Backblaze B2:** an endpoint pasted with a space in it, or without `https://`, now saves correctly instead of failing every backup. With a B2 endpoint, the region is filled in for you.
 - **Back up now and Download a backup now** start nothing while a backup is already being made, and the Backups page says one is running.
-### Changed
-- A business item's due date on the calendar reads "Order the banner (due)" instead of "Due: Order the banner", so Home's Coming up no longer shows two colons in a row.
 
 ## 1.3.0 (2026-12-03)
 
