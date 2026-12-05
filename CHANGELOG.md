@@ -14,6 +14,8 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 
 ### Fixed
 - Sorting a table by a column puts every row in order: numbers as numbers, dates by date, empty cells last either way. A column heading can also be sorted from the keyboard.
+- On the calendar, business items' due dates and election days no longer show an Edit button that led to "Page not found".
+
 ## 1.3.2 (2026-12-05)
 
 ### Fixed
