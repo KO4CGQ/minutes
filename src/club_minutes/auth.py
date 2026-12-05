@@ -394,6 +394,9 @@ class Auth:
                                (_hash(token), member, email, now + (LINK_MINUTES * 60 if own else SET_BY_OFFICER_DAYS * 86400),
                                 now, by, member, email, now)).rowcount:
             return None  # a link for this address is still waiting: nothing new is sent (pending_email_change shows it)
+        # only the newest address can be confirmed (a typo fixed); expired, not deleted, so they still count toward the hour
+        self.db.execute("update email_changes set expires=? where member=? and token_hash<>? and expires>?",
+                        (now - 1, member, _hash(token), now))
         base, app, m = (base_url or self.base_url or "").rstrip("/"), branding.name(self.club), self.club.members[member]
         who = self.club.name(by)
         other = self.member_by_email(email)

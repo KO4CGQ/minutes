@@ -154,7 +154,7 @@ def test_an_address_in_use_counts_toward_the_hourly_limit_like_any_other(tmp_pat
     for i in range(auth_mod.EMAILS_PER_HOUR):
         assert a.start_email_change("n0cccc", "jane@example.org" if i == 0 else f"x{i}@example.com") is None
         assert b.start_email_change("n0cccc", f"x{i}@example.com") is None
-        if i == 1:  # an address still waiting gets nothing new, in use or not
+        if i == 0:  # an address still waiting gets nothing new, in use or not
             assert a.start_email_change("n0cccc", "jane@example.org") is b.start_email_change("n0cccc", "x0@example.com") is None
     assert a.start_email_change("n0cccc", "y@example.com") == b.start_email_change("n0cccc", "y@example.com") == "Too many tries; please wait an hour."
 
