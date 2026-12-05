@@ -10,6 +10,9 @@ events.json in the data folder: {"events": [event, ...]}. An event:
     tz: the IANA time zone start/end are in (timed events), when not the club's (club.yaml timezone), e.g. "UTC",
     uid: the .ics UID it was imported from, if any,
     quiet: left out of the leader console's "From the calendar" list (default: only the weekly meeting),
+    (A business item attached to one date is kept in business.json: item["event"] = {"id", "date"}, the date being the
+    occurrence's original date. change, delete and import_ics take the items, so they follow the event. An item can be due
+    `due_offset` days from the day that date is held: its `due` is recomputed whenever that day can change, by `redue`.)
     meeting: True on a Club events series that is a club meeting (meetings.py: its dates are the meeting nights, and
     `changes` can hold a date's cancel or move record), chow: chow goes with that meeting (default True).
 """
@@ -274,11 +277,45 @@ def add(evs: list[dict], cal: str, v: dict, by: str) -> dict:
     return e
 
 
-def change(evs: list[dict], eid: str, d: str | None, cal: str, v: dict, scope: str = "all") -> None:
-    """Change an event; for one date d of a repeating event, scope says this date, this and following, or every date."""
+def follow(evs: list[dict], items: list[dict] | None, eid: str, to: str | None = None, shift: int = 0, since: str = "") -> None:
+    """Business items attached to dates of event eid (from `since` on) follow a change: to event `to` (a series split in
+    two) and `shift` days on (a series given new days). One whose date no longer exists on the event (deleted, skipped, or
+    outside the new pattern) is loosened: it stays a business item, due date kept, with no event."""
+    for x in items or []:
+        ev = x.get("event")
+        if not ev or ev["id"] != eid or ev["date"] < since:
+            continue
+        day = dt.date.fromisoformat(ev["date"]) + dt.timedelta(days=shift)
+        e = next((y for y in evs if y["id"] == (to or eid)), None)
+        if e and day in dates(e, day, day):
+            x["event"] = {"id": e["id"], "date": day.isoformat()}
+        else:
+            del x["event"]
+            x.pop("due_offset", None)  # a fixed date from now on
+    redue(evs, items)
+
+
+def redue(evs: list[dict], items: list[dict] | None) -> bool:
+    """Items due a number of days from their event date: `due` follows the day that date is held now (moved dates count).
+    True if any changed."""
+    moved = False
+    for x in items or []:
+        ev, e = x.get("event"), None
+        if ev and x.get("due_offset") is not None and (e := next((y for y in evs if y["id"] == ev["id"]), None)):
+            due = (dt.date.fromisoformat(occurrence(e, dt.date.fromisoformat(ev["date"]))["start"][:10]) + dt.timedelta(days=x["due_offset"])).isoformat()
+            moved |= due != x["due"]
+            x["due"] = due
+    return moved
+
+
+def change(evs: list[dict], eid: str, d: str | None, cal: str, v: dict, scope: str = "all", items: list[dict] | None = None) -> None:
+    """Change an event; for one date d of a repeating event, scope says this date, this and following, or every date.
+    items: the business items, which follow it (follow)."""
     e = get(evs, eid)
     if not e.get("repeat") or not d:
+        was = _dt(e["start"]).date()
         e.update(cal=cal, **v)
+        follow(evs, items, eid, shift=(_dt(e["start"]).date() - was).days)
         return
     first = _dt(e["start"]).date().isoformat()
     if scope == "this":  # one date keeps the series' calendar and time zone
@@ -294,6 +331,7 @@ def change(evs: list[dict], eid: str, d: str | None, cal: str, v: dict, scope: s
         e["changes"][d] = {k: v[k] for k in FIELDS if k in v}
         e["quiet"] = v.get("quiet", quiet(e))  # the whole series: it's about the event, not one date
         e.update({k: v[k] for k in ("meeting", "chow") if k in v})
+        redue(evs, items)
         return
     # every date (or following from the first date): the series moves by as much as this date moved
     was = _dt(occurrence(e, dt.date.fromisoformat(d))["start"])
@@ -308,9 +346,12 @@ def change(evs: list[dict], eid: str, d: str | None, cal: str, v: dict, scope: s
     dur = length({"start": v["start"], "end": v["end"]}) if v["end"] else None
     moved = {**v, "start": _iso(new_start, timed), "end": _iso(new_start + dur, timed) if dur else None, "cal": cal}
     if scope == "all" or d == first:
+        was_first = _dt(e["start"]).date()
         e.update(moved)
         if redated or not e.get("repeat"):  # they belonged to the old dates (or there's one date now)
             e["changes"], e["skip"] = {}, []
+        # items follow their date to its new day: every date moved as far as the start did
+        follow(evs, items, eid, shift=(_dt(e["start"]).date() - was_first).days if redated else 0)
         return
     old_until = e["repeat"].get("until")
     e["repeat"] = {**e["repeat"], "until": (dt.date.fromisoformat(d) - dt.timedelta(days=1)).isoformat()}
@@ -323,10 +364,14 @@ def change(evs: list[dict], eid: str, d: str | None, cal: str, v: dict, scope: s
     elif rest["repeat"]:
         rest["repeat"] = {**rest["repeat"], "until": v["repeat"].get("until") or old_until}
     evs.append(rest)
+    # the dates from d on are the new event's (moved as far as d was, if the day changed)
+    follow(evs, items, eid, to=rest["id"], shift=(_dt(v["start"]).date() - dt.date.fromisoformat(d)).days if redated else 0, since=d)
+    follow(evs, items, eid)  # what stays: loosened if the shorter series no longer reaches it
 
 
-def delete(evs: list[dict], eid: str, d: str | None, scope: str = "all") -> dict:
-    """Delete an event, or for a repeating one: this date, this and following, or every date."""
+def delete(evs: list[dict], eid: str, d: str | None, scope: str = "all", items: list[dict] | None = None) -> dict:
+    """Delete an event, or for a repeating one: this date, this and following, or every date. Business items attached to
+    a date that's gone become ordinary items (follow)."""
     e = get(evs, eid)
     first = _dt(e["start"]).date().isoformat()
     if e.get("repeat") and d and scope == "this":
@@ -336,6 +381,7 @@ def delete(evs: list[dict], eid: str, d: str | None, scope: str = "all") -> dict
         e["repeat"] = {**e["repeat"], "until": (dt.date.fromisoformat(d) - dt.timedelta(days=1)).isoformat()}
     else:
         evs.remove(e)
+    follow(evs, items, eid)
     return e
 
 
@@ -466,7 +512,7 @@ def _repeat(rule: str, start: dt.datetime, tz: ZoneInfo) -> tuple[dict | None, s
     return out, None
 
 
-def import_ics(evs: list[dict], text: str, cal: str, by: str, tz_name: str, since: dt.date) -> dict:
+def import_ics(evs: list[dict], text: str, cal: str, by: str, tz_name: str, since: dt.date, items: list[dict] | None = None) -> dict:
     """Add the events of an .ics file to calendar `cal`. Events seen before (same UID) are updated; ones that
     look already entered (same title, same first day) are left alone; events that ended before `since` are
     skipped. Returns {"added": [...], "updated": [...], "already": [...], "skipped": [(title, why)]}."""
@@ -562,4 +608,6 @@ def import_ics(evs: list[dict], text: str, cal: str, by: str, tz_name: str, sinc
         e["changes"][rid] = {"title": _text(one(b, "SUMMARY")[1] or e["title"])[:200], "where": _text(one(b, "LOCATION")[1] or "")[:200],
                              "notes": _plain(_text(one(b, "DESCRIPTION")[1] or ""))[:2000], "start": _iso(s, timed),
                              "end": _iso(f, timed) if f > s else None}
+    for e in by_uid.values():  # a re-import replaced changes and added skips: items on dates that are gone are loosened
+        follow(evs, items, e["id"])
     return report

@@ -478,6 +478,9 @@ body.drawer-open .drawer .scrim { opacity: 1; } body.drawer-open .drawer .panel 
 .homegrid p { margin: .35rem 0; } .homegrid .big { font-size: 1.2rem; font-weight: 600; }
 .homegrid p.late, table.list tr.late td, table.list span.late { color: var(--danger-text); }
 ul.plain { list-style: none; padding: 0; margin: .3rem 0; } ul.plain li { padding: .3rem 0; border-bottom: 1px solid var(--border); } ul.plain li:last-child { border: 0; }
+@media (max-width: 34rem) { dialog#calmodal .pairgrid { grid-template-columns: minmax(0, 1fr); } }  /* phones: Owner and Due one under the other */
+.eventpick { display: inline-flex; align-items: center; gap: .35rem; flex-wrap: wrap; } .eventbox { width: 16rem; max-width: 100%; }
+ul.evitems { list-style: none; margin: .15rem 0 0; padding: 0 0 0 1.25rem; } ul.evitems li { padding: .1rem 0; border: 0; }  /* an event's business items, under it */
 nav.top .me .name { margin-right: .35rem; }
 /* Links page editor (admins) */
 form.linkedit input, form.linkedit select { width: 100%; } form.linkedit td { vertical-align: middle; }
@@ -540,6 +543,12 @@ dialog#calmodal, dialog.modal, .modal[popover] { border: 0; border-radius: var(-
   box-shadow: 0 10px 40px rgba(0,0,0,.3); max-height: calc(100dvh - 2rem); overflow: auto; } dialog#calmodal::backdrop, dialog.modal::backdrop, .modal[popover]::backdrop { background: rgba(0,0,0,.45); }
 dialog#calmodal .body, dialog.modal .body, .modal[popover] .body { padding: 1.1rem 1.25rem 1rem; } dialog#calmodal h2, dialog.modal h2, .modal[popover] h2 { margin: .1rem 2rem .6rem 0; font-size: 1.25rem; }
 dialog#calmodal > form[method=dialog], dialog.modal form.x { position: absolute; top: .5rem; right: .5rem; margin: 0; }
+dialog#calmodal { width: min(38rem, calc(100vw - 2rem)); }  /* an event's details, notes and items: wider than the other windows */
+dialog#calmodal details.edit label { display: block; } dialog#calmodal details.edit textarea { display: block; width: 100%; box-sizing: border-box; }
+/* an event's Add box: a new item, then (below a line) attaching an open one, each with room between its boxes */
+.evadd form { display: grid; gap: .7rem; margin: .6rem 0 0; } .evadd form > p { margin: .1rem 0 0; }
+.evadd form + form { border-top: 1px solid var(--border); margin-top: 1rem; padding-top: 1rem; }
+.evadd h4 { margin: 0; font-size: 1rem; } .evadd select { width: 100%; box-sizing: border-box; }
 button.calclose { font: inherit; background: none; border: 0; cursor: pointer; min-width: 2.5rem; min-height: 2.5rem; border-radius: 50%; color: var(--muted); }
 button.calclose:hover { background: var(--accent-soft); }
 .modal[popover] > .calclose { position: absolute; top: .5rem; right: .5rem; }  /* popover dialogs: no script needed */
@@ -857,3 +866,13 @@ dialog.fmtlink .err { color: var(--danger-text); margin: .3rem 0 0; } dialog.fmt
 .guestapp .dacts { display: flex; flex-wrap: wrap; gap: .4rem; margin: .6rem 0 .2rem; } .guestapp .dacts form { margin: 0; }  /* Guests: a guest's application dialog */
 .guestapp label.check { display: flex; align-items: center; gap: .5rem; margin: .8rem 0 0; } .guestapp label.check + .dacts { margin-top: .8rem; } .guestapp form + h3 { margin-top: 1.2rem; padding-top: 1.1rem; border-top: 1px solid var(--border); }
 .apply .watermark { position: fixed; inset: 0; display: grid; place-items: center; pointer-events: none; z-index: 0; font-size: min(22vw, 11rem); font-weight: 800; letter-spacing: .05em; color: rgba(127, 127, 127, .09); transform: rotate(-30deg); }  /* Site → Membership's Preview the form: faint, over the page, never in the way */
+
+/* ⓘ help (_macros.html help): a button that opens its sentence in place. Beside the button where the browser can anchor it, else a panel mid-screen. */
+button.info { all: unset; cursor: pointer; color: var(--accent-text); font-size: 1rem; line-height: 1; padding: .3rem; margin: -.3rem 0; border-radius: .3rem; }
+button.info:focus-visible { outline: 2px solid currentColor; }
+.infopop { font-weight: normal; font-size: .9rem; max-width: min(20rem, calc(100vw - 2rem)); padding: .6rem .8rem; border: 1px solid var(--border); border-radius: .5rem; background: var(--surface); color: var(--text); box-shadow: 0 .3rem 1rem #0003; }
+@supports (position-area: bottom) { .infopop { inset: auto; margin: .3rem; position-area: bottom span-right; position-try-fallbacks: flip-inline, flip-block; } }
+/* the Due choice (_macros.html due_choice) */
+fieldset.duechoice label.check { display: flex; flex-wrap: wrap; gap: .4rem; align-items: center; margin: .25rem 0; }
+fieldset.duechoice label.check input:not([type=radio]), fieldset.duechoice label.check select { width: auto; margin: 0; }
+fieldset.duechoice label.check input[type=number] { width: 4.5rem; }

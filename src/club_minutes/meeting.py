@@ -9,6 +9,7 @@ an end, `<!-- until: 2026-11-22 -->` (the last day) or `<!-- until: 2026-11-21T1
 from __future__ import annotations
 
 import datetime as dt
+import json
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -41,6 +42,8 @@ MEMBER_TAG = re.compile(r"\s*<!--\s*member:\s*([\w-]+)\s*-->")
 WHEN_TAG = re.compile(r"\s*<!--\s*when:\s*(\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2})?)\s*-->")
 UNTIL_TAG = re.compile(r"\s*<!--\s*until:\s*(\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2})?)\s*-->")
 CAL_TAG = re.compile(r"\s*<!--\s*cal:\s*(community|planning)\s*-->")
+EVENT_TAG = re.compile(r"\s*<!--\s*event:\s*([0-9a-f]{10}@\d{4}-\d{2}-\d{2})\s*-->")  # the calendar event date an Upcoming Event was added from
+ITEMS_TAG = re.compile(r"\s*<!--\s*items:\s*(\[.*?\])\s*-->")  # its business items as they stood at submit: JSON, ">" written > so no "-->" inside
 PICS_TAG = re.compile(r"\s*<!--\s*pictures:\s*([0-9a-f]{16}(?: [0-9a-f]{16}){0,3})\s*-->")  # pictures.py ids
 EVENT_HOURS = 2  # how long a timed event with no end is taken to last
 
@@ -75,6 +78,8 @@ class Item:
     until: str | None = None  # its end: the last day, or the end time (same formats)
     cal: str | None = None  # its calendar: "community" or "planning"; None for Club events
     pictures: list[str] = field(default_factory=list)  # pictures.py ids, shown under the item
+    event: str | None = None  # Upcoming Events: "<event id>@<date>", when added from the calendar
+    frozen: list[dict] = field(default_factory=list)  # that event's attached items at submit: {text, who, due, done}
 
     def span(self) -> tuple[dt.datetime, dt.datetime, bool]:
         """(start, end, all_day). All-day: end is the last day (inclusive). Timed: end is the end time; with
@@ -86,6 +91,13 @@ class Item:
         if not end:
             return start, start + dt.timedelta(hours=EVENT_HOURS), False
         return start, end if "T" in self.until else dt.datetime.combine(end.date(), start.time()), False
+
+    @property
+    def checklist(self) -> list[str]:
+        """The frozen items of an Upcoming Event as lines: "☐ Make a special hat — Jane D, due Dec 12"."""
+        # imported here: business imports the calendar code, which imports this module
+        from .business import item_line
+        return [item_line(i, self.when[:10]) for i in self.frozen]
 
     @property
     def shown(self) -> str:
@@ -185,7 +197,7 @@ class Meeting:
         for name in self.sections:  # in the order they were made (the club's agenda), so nothing is dropped
             out.append(f"## {name}")
             for it in self.items(name):
-                tag = (f" <!-- member: {it.member} -->" if it.member else "") + (f" <!-- when: {it.when} -->" if it.when else "") + (f" <!-- until: {it.until} -->" if it.until else "") + (f" <!-- cal: {it.cal} -->" if it.cal and it.when else "") + (f" <!-- pictures: {' '.join(it.pictures)} -->" if it.pictures else "")
+                tag = (f" <!-- member: {it.member} -->" if it.member else "") + (f" <!-- when: {it.when} -->" if it.when else "") + (f" <!-- until: {it.until} -->" if it.until else "") + (f" <!-- cal: {it.cal} -->" if it.cal and it.when else "") + (f" <!-- pictures: {' '.join(it.pictures)} -->" if it.pictures else "") + (f" <!-- event: {it.event} -->" if it.event and it.when else "") + (f" <!-- items: {json.dumps(it.frozen, ensure_ascii=False).replace('>', chr(92) + 'u003e')} -->" if it.frozen and it.event and it.when else "")
                 first, *rest = item_text(it.text).split("\n")  # a report with a list in it: its other lines indented
                 out += [f"- {first}{tag}", *(f"  {x}" for x in rest)]
             out.append("")
@@ -223,10 +235,12 @@ class Meeting:
                 tag = MEMBER_TAG.search(text)
                 member = tag.group(1) if tag else None
                 when, until, cal, pics = WHEN_TAG.search(text), UNTIL_TAG.search(text), CAL_TAG.search(text), PICS_TAG.search(text)
-                text = PICS_TAG.sub("", CAL_TAG.sub("", UNTIL_TAG.sub("", WHEN_TAG.sub("", MEMBER_TAG.sub("", text))))).strip()
+                ev, frozen = EVENT_TAG.search(text), ITEMS_TAG.search(text)
+                text = ITEMS_TAG.sub("", EVENT_TAG.sub("", PICS_TAG.sub("", CAL_TAG.sub("", UNTIL_TAG.sub("", WHEN_TAG.sub("", MEMBER_TAG.sub("", text))))))).strip()
                 m.sections[current].append(Item(text, member, when.group(1) if when else None,
                                                 until.group(1) if until and when else None, cal.group(1) if cal and when else None,
-                                                pics.group(1).split() if pics else []))
+                                                pics.group(1).split() if pics else [], ev.group(1) if ev and when else None,
+                                                json.loads(frozen.group(1)) if frozen and ev and when else []))
             elif current and line.startswith("  ") and m.sections[current]:
                 m.sections[current][-1].text += "\n" + line[2:].rstrip()  # another line of the same item (since 1.1)
             elif current and line.strip() and m.sections[current]:

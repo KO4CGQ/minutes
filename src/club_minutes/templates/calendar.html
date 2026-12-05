@@ -1,4 +1,4 @@
-{% extends "base.html" %}{% from "_icons.html" import icon, emoji %}{% block title %}{{ club.label ~ ' events' if public else 'Calendar' }}{% endblock %}{% block body %}
+{% extends "base.html" %}{% from "_icons.html" import icon, emoji %}{% from "_macros.html" import help, due_choice %}{% block title %}{{ club.label ~ ' events' if public else 'Calendar' }}{% endblock %}{% block body %}
 <div class="headrow"><h1>{{ club.info.name ~ ' events' if public else 'Calendar' }}</h1>{% if can_edit %}<p class="row"><a class="btn small" href="/calendar/edit">+ Add an event</a><a class="btn small ghost" href="/calendar/import">Import .ics</a></p>{% endif %}</div>
 {% if error %}<p class="msg err" role="alert">{{ error }}</p>{% endif %}
 {% if note %}<p class="msg ok" role="status">{{ note }}</p>{% endif %}
@@ -47,11 +47,29 @@
 {% if e.where %}<p><b>Where</b><br>{{ e.where|linkify }}</p>{% endif %}
 {% if e.online %}<p><a class="btn small" href="{{ e.online }}" target="_blank" rel="noopener" aria-label="Join online (opens in a new tab)">Join online ↗</a></p>{% endif %}
 {% if e.notes %}<p class="calnotes">{{ e.notes|linkify }}</p>{% endif %}
+{% if e.items or (can_attach and e.key and e.change != 'cancelled') %}{% set back = '/calendar?start=' ~ e.start %}<h3>Business items</h3>
+{% if e.items %}<ul class="evitems">{% for i in e.items %}<li class="row">{{ i.line }}{% if can_attach %}<form method="post" action="/business/{{ i.id }}/edit"><input type="hidden" name="event" value=""><input type="hidden" name="back" value="{{ back }}"><button class="btn small ghost">Detach</button></form>{% endif %}</li>{% endfor %}</ul>
+{% if can_attach %}<p class="hint">Detach takes an item off this event. {{ help('detach', 'Detach', 'Takes it off this event. It stays a business item with its due date.') }}</p>{% endif %}{% endif %}
+{% if can_attach and e.key and e.change != 'cancelled' %}<details class="edit evadd"><summary>Add an item to this event</summary>
+<form method="post" action="/business/add"><input type="hidden" name="event" value="{{ e.id }}@{{ e.key }}"><input type="hidden" name="back" value="{{ back }}">
+  <h4>A new item</h4>
+  <label>Item <textarea data-format data-count name="text" rows="3" maxlength="5000" required placeholder="What needs doing for this event"></textarea></label>
+  <div class="pairgrid"><label>Owner <input name="owner" data-combo="memnames" placeholder="Type a name…"></label></div>
+  {{ due_choice(items.index(e), e.start, new=True) }}
+  <p><button class="btn small">Add it to the event</button></p></form>
+{% if open_items %}<form method="post" action="/business/attach"><input type="hidden" name="event" value="{{ e.id }}@{{ e.key }}"><input type="hidden" name="back" value="{{ back }}">
+  <h4>Or an open item already on the Business page</h4>
+  <label>Item <select name="item" required><option value="">Pick one</option>{% for i, t in open_items %}<option value="{{ i }}">{{ t }}</option>{% endfor %}</select></label>
+  <p><button class="btn small ghost">Attach it to the event</button></p></form>{% endif %}</details>{% endif %}{% endif %}
 {% if e.from_minutes %}<p class="muted small">From the last meeting's Upcoming Events{% if can_edit %}; change it in the leader console{% endif %}.</p>{% endif %}
 {% if can_edit and e.id and not e.id.startswith(('due-', 'election-')) %}<p class="row"><a class="btn small" href="/calendar/edit?id={{ e.id }}{% if e.occ %}&d={{ e.occ }}{% endif %}">{{ emoji('✏️', 'pencil') }} Edit</a></p>{% endif %}
 {% if can_edit and can_lead and e.meeting and e.id and e.occ %}
 {% if e.change %}<form method="post" action="/calendar/meeting/restore" class="row"><input type="hidden" name="id" value="{{ e.id }}"><input type="hidden" name="d" value="{{ e.occ }}"><button class="btn small ghost">Put the meeting back as planned</button></form>{% endif %}
 {% if e.change != 'cancelled' %}<details class="edit"><summary>Cancel this meeting</summary><form method="post" action="/calendar/meeting/cancel"><input type="hidden" name="id" value="{{ e.id }}"><input type="hidden" name="d" value="{{ e.occ }}">
+  {% if e.items %}<fieldset><legend>Business items tied to this date</legend>
+  {% if can_moderate or not e.items|rejectattr('mine')|list %}<p class="hint">They stay tied to the date. Tick one to untie it from this meeting. {{ help('untie', 'Untie', 'It stays a business item, with its owner and due date, but no longer belongs to this meeting. Left tied, it comes back with the meeting if you put it back.') }}</p>
+  {% for i in e.items %}<label class="check"><input type="checkbox" name="untie" value="{{ i.id }}"> Untie: {{ i.line }}</label>{% endfor %}
+  {% else %}<p class="hint">These stay tied to this date; an officer can untie them.</p><ul>{% for i in e.items %}<li>{{ i.line }}</li>{% endfor %}</ul>{% endif %}</fieldset>{% endif %}
   <label>Reason (optional) <input name="reason" maxlength="200" aria-describedby="rc{{ items.index(e) }}"></label>
   <p class="hint" id="rc{{ items.index(e) }}">Every member sees it: in the email, on the calendar{% if chat_cancel %} and in the club's chat{% endif %}. Not on the public calendar.</p>
   <button class="btn small" data-confirm="Send the cancellation email?">Cancel it and email members</button></form></details>{% endif %}
@@ -62,8 +80,10 @@
   <button class="btn small" data-confirm="Send the new date by email?">Move it and email members</button></form></details>
 {% endif %}
 </template>{% endfor %}
+{% if can_attach %}<datalist id="memnames">{% for n in member_names %}<option value="{{ n }}">{% endfor %}</datalist>{% endif %}
 <dialog id="calmodal" aria-labelledby="calmodal-title"><form method="dialog"><button class="calclose" aria-label="Close">{{ emoji('✖️', 'x') }}</button></form><div class="body"></div></dialog>
 
+<script src="/static/combo.js?v={{ ASSETS }}"></script><script src="/static/duechoice.js?v={{ ASSETS }}"></script>
 <script nonce="{{ csp_nonce }}">
 // The legend shows or hides each calendar (remembered in this browser). In the month grid each day keeps showing
 // its first three visible events, with "+N more" for the rest. Agenda rows are shaded every other visible row.
@@ -89,7 +109,8 @@
   const dlg = document.getElementById("calmodal"), body = dlg.querySelector(".body");
   document.querySelectorAll(".calopen").forEach((b) => b.onclick = () => {
     body.replaceChildren(document.getElementById("ev" + b.dataset.ev).content.cloneNode(true));
-    body.querySelector("h2").id = "calmodal-title"; dlg.showModal(); });
+    body.querySelector("h2").id = "calmodal-title"; dlg.showModal();
+    makeCombos(body); dueChoices(body); });
   dlg.addEventListener("click", (e) => { if (e.target === dlg) dlg.close(); });
 })();
 </script>

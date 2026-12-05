@@ -1,4 +1,4 @@
-{% extends "base.html" %}{% from "_icons.html" import icon, emoji %}{% block title %}Console {{ m.date }}{% endblock %}{% block body %}
+{% extends "base.html" %}{% from "_icons.html" import icon, emoji %}{% from "_macros.html" import due_choice %}{% block title %}Console {{ m.date }}{% endblock %}{% block body %}
 <link rel="stylesheet" href="/static/console.css?v={{ ASSETS }}">
 <div class="ch">
   <div><h1>Meeting of {{ m.date|longdate }}</h1>
@@ -18,7 +18,8 @@
   <button class="btn small ghost danger" type="submit">Discard draft</button></form></div>
 <script type="application/json" id="mentions">{{ club.mentionable()|tojson }}</script>
 <script nonce="{{ csp_nonce }}">window.CONSOLE = {{ data|safe }};</script>
-<script src="/static/combo.js?v={{ ASSETS }}"></script>
+<template id="due-tpl">{{ due_choice('console', new=True) }}</template>
+<script src="/static/combo.js?v={{ ASSETS }}"></script><script src="/static/duechoice.js?v={{ ASSETS }}"></script>
 <script src="/static/console.js?v={{ ASSETS }}"></script>
 <script nonce="{{ csp_nonce }}">
 document.getElementById("share").addEventListener("click", async (e) => {
