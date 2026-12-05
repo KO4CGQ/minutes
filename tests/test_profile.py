@@ -138,7 +138,8 @@ def test_keeper_email_change_names_nobody_to_the_new_address(tmp_path, monkeypat
         {"id": "n0aaaa", "first": "Jane", "last": "Doe", "email": "jane@example.org"}])
     auth_mod.Auth(club, tmp_path / "auth.sqlite").start_email_change("n0cccc", "typo@example.com", by="n0aaaa")
     got = dict(sent)
-    assert not any(n in got["typo@example.com"] for n in ("Bob", "Jane", "Doe"))
+    # the officer is named, so a member trusts it (Jim, 2026-12-04); the member never is, the address may be a typo
+    assert "Jane Doe added this address" in got["typo@example.com"] and "Bob" not in got["typo@example.com"]
     assert "Jane Doe" in got["bob@example.org"] and "typo@example.com" in got["bob@example.org"]  # the old address is told
 
 
@@ -150,9 +151,12 @@ def test_an_address_in_use_counts_toward_the_hourly_limit_like_any_other(tmp_pat
         {"id": "n0cccc", "first": "Bob", "last": "Member", "email": "bob@example.org"},
         {"id": "n0aaaa", "first": "Jane", "last": "Doe", "email": "jane@example.org"}])
     a, b = (auth_mod.Auth(club, tmp_path / f"{n}.sqlite") for n in "ab")
-    for _ in range(auth_mod.EMAILS_PER_HOUR):
-        assert a.start_email_change("n0cccc", "jane@example.org") is None and b.start_email_change("n0cccc", "x@example.com") is None
-    assert a.start_email_change("n0cccc", "jane@example.org") == b.start_email_change("n0cccc", "x@example.com") == "Too many tries; please wait an hour."
+    for i in range(auth_mod.EMAILS_PER_HOUR):
+        assert a.start_email_change("n0cccc", "jane@example.org" if i == 0 else f"x{i}@example.com") is None
+        assert b.start_email_change("n0cccc", f"x{i}@example.com") is None
+        if i == 1:  # an address still waiting gets nothing new, in use or not
+            assert a.start_email_change("n0cccc", "jane@example.org") is b.start_email_change("n0cccc", "x0@example.com") is None
+    assert a.start_email_change("n0cccc", "y@example.com") == b.start_email_change("n0cccc", "y@example.com") == "Too many tries; please wait an hour."
 
 
 def test_email_log_keeps_90_days(tmp_path, monkeypatch):

@@ -1899,7 +1899,7 @@ def email_confirm(request: Request, t: str = Form("")):
     other = authn.member_by_email(email)
     err = ("Another member uses that address now." if other and other != mid else
            None if by == mid or archive.club.is_admin(by) else why_not_change(archive.club, by, mid, "emails", "email"))
-    if err:  # things changed in the 15 minutes since it was asked for
+    if err:  # things changed since it was asked for
         return page(request, "email_confirm.html", t="", error=f"{err} Nothing was changed.")
     try:
         profile.change(archive.club, mid, {"email": email}, by=by, url=base_url(request))
@@ -2401,6 +2401,7 @@ def member_edit_page(request: Request, who: str, error: str = "", saved: int = 0
     held = [t for t in offices.titles(m.role) if t in office_titles]  # shown, changed only on the Offices page
     in_use = {t for x in club.members.values() for t in offices.titles(x.role)} - office_titles
     return page(request, "member_edit.html", member=m, error=error, saved=saved, email_sent=email_sent[:200], classes=archive.club.license_classes,
+                pending=authn.pending_email_change(who),
                 tab=tab if tab in EDIT_TABS and (club.ham or tab != "callsign") else "details",
                 tabs={t: n for t, n in EDIT_TABS.items() if club.ham or t != "callsign"}, held=held, mine=[t for t in offices.titles(m.role) if t not in office_titles], choices=sorted(in_use, key=str.lower),
                 statuses=list(STATUSES) + ([m.status] if m.status not in STATUSES else []),
