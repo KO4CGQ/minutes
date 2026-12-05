@@ -122,6 +122,34 @@ def test_sigv4_matches_botocore():
     assert h["authorization"].endswith("Signature=e7cd741219332b91620495a9675df9a8d995d8560a96bacb0b0a663db19031e9")
 
 
+def test_object_lock_upload_and_a_plain_failure_email(data, tmp_path, monkeypatch):
+    """A bucket with Object Lock needs Content-MD5; S3's XML error reaches the admins as one line, with the backup's time."""
+    import base64
+    import datetime as dt
+    import hashlib
+    from zoneinfo import ZoneInfo
+    cfg = {"endpoint": "https://s3.us-west-004.backblazeb2.com", "bucket": "club-backups", "region": "us-west-004",
+           "prefix": "", "key_id": "keyid", "secret": "secret"}
+    blob = tmp_path / "b.enc"
+    blob.write_bytes(b"backup bytes")
+    xml = ('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<Error>\n    <Code>InvalidRequest</Code>\n    <Message>Content-MD5 '
+           'OR x-amz-checksum- HTTP header is required for Put Object requests with Object Lock parameters</Message>\n</Error>')
+    put = []
+    monkeypatch.setattr("httpx.put", lambda url, content, headers, timeout: put.append(headers) or type("R", (), {"status_code": 400, "text": xml})())
+    with pytest.raises(backup.BackupError) as e:
+        backup.s3_upload(cfg, "b.enc", blob)
+    assert put[0]["content-md5"] == base64.b64encode(hashlib.md5(b"backup bytes").digest()).decode()
+    assert str(e.value) == ("Upload to club-backups failed: HTTP 400 InvalidRequest: Content-MD5 OR x-amz-checksum- HTTP header is "
+                            "required for Put Object requests with Object Lock parameters")
+    club = Club(FIX / "test-club.yaml", roster=[{"id": "n0admn", "first": "Amy", "last": "Appleseed", "email": "amy@example.org"}])
+    club.admins = {"n0admn"}
+    sent = []
+    monkeypatch.setattr("club_minutes.auth.send_email", lambda to, subject, body, **kw: sent.append(body))
+    at = int(dt.datetime(2026, 12, 5, 7, 19, tzinfo=ZoneInfo(club.timezone)).timestamp())
+    backup._tell_admins(club, {"at": at, "error": str(e.value)}, "https://minutes.example.org")
+    assert sent[0].startswith("The backup on Saturday, December 5 at 7:19 AM didn't finish:") and "<" not in sent[0]
+
+
 def test_schedule_and_page(data, tmp_path, monkeypatch):
     import datetime as dt
 
