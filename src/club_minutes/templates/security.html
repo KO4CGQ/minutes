@@ -97,9 +97,10 @@
 <li>Passphrase: {% if passphrase_set %}set{% else %}<b>not set</b>: see Passphrase below. Until it's set, no backups run.{% endif %}</li>
 <li>Last backup: {% if not backup_status %}none yet{% elif backup_status.ok %}{{ backup_status.at|tsfull }}, {{ backup_status.files }} files, {{ (backup_status.size / 1048576)|round(1) }} MB{% if backup_status.sent_to %}, sent to {{ backup_status.sent_to|join(' and ') }}{% else %}, on the server only{% endif %}{% else %}<b>failed</b> {{ backup_status.at|tsfull }}: {{ backup_status.error }}{% endif %}</li>
 <li>The data now: {{ (data_size / 1048576)|round(1) }} MB before compression.</li>
+{% if backup_running %}<li><b>A backup is being made now.</b> Reload the page in a minute or two to see it.</li>{% endif %}
 </ul>
-<div class="formrow"><form method="post" action="/admin/backups/now" class="inline"><button class="btn small">Back up now</button></form>
-<form method="post" action="/admin/backups/download" class="inline"><button class="btn small ghost">Download a backup now</button></form></div>
+<div class="formrow"><form method="post" action="/admin/backups/now" class="inline"><button class="btn small"{{ ' disabled' if backup_running }}>Back up now</button></form>
+<form method="post" action="/admin/backups/download" class="inline"><button class="btn small ghost"{{ ' disabled' if backup_running }}>Download a backup now</button></form></div>
 <p class="hint"><b>Back up now</b> runs the usual backup (kept here and sent off); reload the page to see it. <b>Download</b> makes a fresh one for your computer, encrypted, so it's safe on a laptop or USB stick.</p>
 </section>
 
