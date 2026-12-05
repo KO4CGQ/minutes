@@ -2884,7 +2884,7 @@ def security_page(request: Request, tab: str = "signins", member: str = "", erro
     events = authn.events(100)
     bs = backup.settings()
     bs["s3"] = {k: v for k, v in bs["s3"].items() if k != "secret_enc"} | {"secret": bool(bs["s3"].get("secret_enc"))}  # never sent back
-    return page(request, "security.html", tab=tab, tabs=SECURITY_TABS, backup_status=backup.status(), bs=bs, error=error, note=note,
+    return page(request, "security.html", tab=tab, tabs=SECURITY_TABS, backup_status=backup.status(), backup_running=backup.running(), bs=bs, error=error, note=note,
                 local_backups=[(p.name, p.stat().st_size) for p in backup.local_copies()], env_s3=bool(os.environ.get("CLUB_MINUTES_S3_SECRET")),
                 passphrase_set=len(os.environ.get("CLUB_MINUTES_BACKUP_PASSPHRASE", "")) >= 12, drive_key=KEY_FILE.exists(),
                 data_size=backup.data_size() if tab == "backups" else 0, rec=backup.RECOMMENDED,
@@ -3005,7 +3005,8 @@ def security_backup_download_now(request: Request):
     """A fresh backup straight to the admin's computer: compressed and encrypted, like the others."""
     _security_admin(request)
     try:
-        name, blob, _ = backup.make()
+        with backup.one_at_a_time():
+            name, blob, _ = backup.make()
     except backup.BackupError as e:
         return RedirectResponse("/admin/backups?error=" + quote(str(e)), status_code=303)
     _admin_log(request, backup_downloaded=name)
@@ -3016,6 +3017,8 @@ def security_backup_download_now(request: Request):
 def security_backup_now(request: Request, background: BackgroundTasks):
     """Run tonight's backup now (in the background; the page shows the result when it's done)."""
     _security_admin(request)
+    if backup.running():  # a second click starts nothing (run itself refuses one that slips past this too)
+        return RedirectResponse("/admin/backups?note=" + quote(backup.BUSY), status_code=303)
     _admin_log(request, backup="started")
     background.add_task(backup.run, archive.club, base_url(request))
     return RedirectResponse("/admin/backups", status_code=303)
