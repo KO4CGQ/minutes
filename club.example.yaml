@@ -67,13 +67,13 @@ club:
 #     - {label: "If other, how?", type: short, show_if: [{q: heard1, is: Other}]}   # asked only when one of these is picked (q: a question's id, or license_class)
 
 auth:
-  rp_id: minutes.example-tailnet.ts.net   # passkeys only work on this exact HTTPS hostname
-  # other_names: [old-name.example-tailnet.ts.net]   # while moving to a new address: rp_id is the new one, and these old ones keep working (a passkey only works on the name it was made on); see the server admin guide, Moving to a new address
+  rp_id: minutes.example.org   # passkeys only work on this exact HTTPS hostname
+  # other_names: [minutes.example.net]   # while moving to a new address: rp_id is the new one, and these old ones keep working (a passkey only works on the name it was made on); see the server admin guide, Moving to a new address
   # rp_name: Example Club Minutes  # the name phones show for a passkey; default: the app's name (admin → Site)
   session_days: 180                      # "remember this device"
   # trusted_proxies: [192.0.2.10]        # web proxies on other machines, believed about visitors' addresses (Admin → Site → Connections sets it too)
-  # origins: [https://minutes.example-tailnet.ts.net]   # addresses passkeys are accepted from; default https://<rp_id>
-  # base_url: https://minutes.example-tailnet.ts.net    # the start of links in emails; default the first origin
+  # origins: [https://minutes.example.org]   # addresses passkeys are accepted from; default https://<rp_id>
+  # base_url: https://minutes.example.org    # the start of links in emails; default the first origin
 
 admins: [N0CALL]   # callsigns that may turn on admin mode (name menu) for an hour at a time; more can be added in the app (Admin → Security → Admins)
 
