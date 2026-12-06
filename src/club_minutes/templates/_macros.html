@@ -1,0 +1,19 @@
+{# Small pieces shared by pages. Import without context: {% from "_macros.html" import help, due_choice %} #}
+
+{# An ⓘ beside a term; it opens a short explanation in place (Esc or a tap elsewhere closes it). Not inside a <label>
+   (a tap on the label's text would press it). k is unique on the page; term is what the button says it explains. #}
+{% macro help(k, term, text) %}<button type="button" class="info" popovertarget="i-{{ k }}" aria-label="What {{ term }} means">ⓘ</button><span class="infopop" id="i-{{ k }}" popover>{{ text }}</span>{% endmacro %}
+
+{# The "Due" choice of an item tied to an event: the event's day, a fixed date, or days/weeks before/after it. The server
+   (web._due_choice) turns it into the due date and offset. event_date: the day it is held (live "= Thu, Dec 3"; static/duechoice.js);
+   due, off: the item's now; new: a new item starts on the event's day. #}
+{% macro due_choice(k, event_date="", due="", off=none, new=False) %}
+{% set mode = 'rel' if off else 'day' if new or off == 0 else 'date' %}{% set a = (off|abs) if off else 1 %}{% set wk = off and a % 7 == 0 %}
+<fieldset class="duechoice" data-event="{{ event_date }}"><legend>Due {{ help('due-' ~ k, 'the due choice', "On the event's day and before or after it move with the event if its date changes; a set date stays put.") }}</legend>
+  <label class="check"><input type="radio" name="due_mode" value="day" {{ 'checked' if mode == 'day' }}><span class="opt">On the event's day <span class="muted small">(moves with it)</span></span></label>
+  <label class="check"><input type="radio" name="due_mode" value="rel" {{ 'checked' if mode == 'rel' }}><span class="opt">
+    <input type="number" name="rel_n" min="1" max="365" value="{{ (a // 7 if wk else a) if mode == 'rel' else '' }}" aria-label="How many">
+    <select name="rel_unit" aria-label="Days or weeks"><option value="days">days</option><option value="weeks" {{ 'selected' if wk }}>weeks</option></select>
+    <select name="rel_dir" aria-label="Before or after"><option value="before">before</option><option value="after" {{ 'selected' if off and off > 0 }}>after</option></select> the event <span class="duelive muted small" aria-live="polite"></span></span></label>
+  <label class="check"><input type="radio" name="due_mode" value="date" {{ 'checked' if mode == 'date' }}><span class="opt">On <input type="date" name="due" value="{{ due if mode == 'date' else '' }}" aria-label="Fixed due date"></span></label>
+</fieldset>{% endmacro %}

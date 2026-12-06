@@ -65,7 +65,7 @@ NOT_ATOMIC = {
     ("testing.py", "club.yaml"): "a throwaway club.yaml for plugins' tests, in a temp folder",
 }
 DATA_NAME = re.compile(r'["\']([\w.-]+\.(?:jsonl?|sqlite|lock|md|txt|yaml)|webhook-secret|upgrade-started|events-meeting-added|'
-                       r'stage-sync-\w+|pdf-credit-from|data-version|plugins)["\']')
+                       r'stage-sync-\w+|pdf-credit-from|event-items-from|data-version|plugins)["\']')
 
 
 def _write_sites():
@@ -146,7 +146,7 @@ BACKED_UP = {
     "update-status.json": "the updater's last result (a restored one only shows an old status)",
     "stage-sync-status.json": "when stage last synced", "backup-status.json": "when the last backup ran",
     "webhook-sent.json": "the last event sent", "webhook-secret": "the webhooks' signing secret: needed after a restore",
-    "bylaws.md": "the club's bylaws", "pdf-credit-from": "the first day the PDF credit was added",
+    "bylaws.md": "the club's bylaws", "pdf-credit-from": "the first day the PDF credit was added", "event-items-from": "the first day minutes named an item's event",
     "data-version": "which shape the files are in: a restore must bring it", "events-meeting-added": "a marker",
     "upgrade-started": "a marker only there during an upgrade; without before-upgrade/ a restored one is ignored",
     "stage-sync-request": "a stage-only marker", "stage-sync-paused": "a stage-only marker",

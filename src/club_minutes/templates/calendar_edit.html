@@ -1,4 +1,4 @@
-{% extends "base.html" %}{% block title %}{{ 'Change' if id else 'Add' }} an event{% endblock %}{% block crumb %}{{ back('/calendar', 'Calendar') }}{% endblock %}{% block body %}
+{% extends "base.html" %}{% from "_macros.html" import help %}{% block title %}{{ 'Change' if id else 'Add' }} an event{% endblock %}{% block crumb %}{{ back('/calendar', 'Calendar') }}{% endblock %}{% block body %}
 <h1>{{ 'Change' if id else 'Add' }} an event</h1>
 {% if error %}<p class="msg err">{{ error }}</p>{% endif %}
 <form method="post" action="/calendar/save" class="profile">
@@ -36,6 +36,9 @@ document.getElementById("plugin-picks").addEventListener("click", (e) => { const
 <p class="muted small">For a repeating Club events entry: its dates are the club's meeting nights (Home, the meeting-day email, the leader console), and each can be cancelled or rescheduled from the calendar.</p>
 {% if club.has('chow') %}<label class="check"><input type="checkbox" name="chow" value="1" {{ 'checked' if f.chow }}> Chow at this meeting</label>
 <p class="muted small">Only for a club meeting: the chow schedule has a night for each of its dates.</p>{% endif %}
+{% if del_items %}{% set rows, refused, stays = del_items %}<fieldset><legend>Business items tied to this event</legend>
+<p class="small">Delete turns the items on the dates it removes into ordinary business items, due dates kept. {{ help('delete', 'Delete', 'They stay on the Business page with their owner and due date, no longer tied to an event.') }}{% if stays %} Deleting one meeting night is a cancel: its items stay tied to it.{% endif %}</p>
+<ul class="small">{% for t in rows %}<li>{{ t }}</li>{% endfor %}</ul>{% if refused is not none %}<p class="msg err small">Ask an officer to delete this date{{ refused }}: it has business items tied to it.</p>{% endif %}</fieldset>{% endif %}
 <p class="row"><button class="btn">Save</button> <a class="btn ghost" href="/calendar{% if f.date %}?start={{ f.date }}{% endif %}">Cancel</a>
 {% if id %}<button class="btn ghost" formaction="/calendar/delete" formnovalidate data-confirm="Delete this event from the calendar?">Delete</button>{% endif %}</p>
 </form>

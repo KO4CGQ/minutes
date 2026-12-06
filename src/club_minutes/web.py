@@ -735,8 +735,8 @@ def business_change(request: Request, fn, meeting: str = "", back: str = "/busin
 
 
 def _back(back: str, iid: str, default: str) -> str:
-    """Where a business change returns to: Home, when it came from Home's item dialog ("/"), else the Business page."""
-    return f"/#i{iid}" if back == "/" else default
+    """Where a business change returns to: Home, when it came from Home's item dialog ("/"), the Calendar, or else the Business page."""
+    return f"/#i{iid}" if back == "/" else back if back.startswith("/calendar") else default
 
 
 def owner_id(value: str | None) -> str | None:
@@ -758,6 +758,19 @@ def manages_business(request: Request, meeting: str = "") -> bool:
     """Who changes any business item: officers (and admins in admin mode) on the Business page, and whoever
     leads a meeting from its console (`meeting` set). Meeting leaders don't get it on the Business page."""
     return moderates(request) or bool(meeting and can_lead_now(request))
+
+
+def _owns_all(request: Request, items: list[dict]) -> bool:
+    """Officers, or someone who owns every one of these business items (an item with no owner is nobody's)."""
+    return moderates(request) or all(x["owner"] == request.state.member for x in items)
+
+
+def _tied(e: dict, d: str, scope: str, items: list[dict]) -> list[dict]:
+    """The business items tied to the dates that deleting date d of event e (this date, following, all) takes away."""
+    rep = bool(e.get("repeat")) and bool(d)
+    lo = d if rep and scope != "all" and not (scope == "following" and d == e["start"][:10]) else ""
+    return [x for x in items if x.get("event") and x["event"]["id"] == e["id"] and x["event"]["date"] >= lo
+            and not (rep and scope == "this" and x["event"]["date"] != d)]
 
 
 def _may_edit_item(request: Request, s: dict, iid: str, meeting: str = "") -> None:
@@ -797,13 +810,27 @@ def suggestion_dismiss(request: Request, sid: str, mid: str = Depends(moderator)
     return business_change(request, lambda s: business.dismiss_suggestion(s, sid, mid), back="/business?tab=suggestions")
 
 
+def _due_choice(f) -> dict:
+    """The Due radio of an item tied to an event (_macros.html) as business.add/edit's fields; business.offset checks the
+    text. Only the chosen option counts: a date typed in another option is dropped. No radio (an untied item): no change."""
+    mode = str(f.get("due_mode") or "")
+    if mode == "day":
+        return {"due_rel": "the event's day"}
+    if mode == "rel":
+        return {"due_rel": f"{str(f.get('rel_n') or '').strip()} {f.get('rel_unit')} {f.get('rel_dir')} the event"}
+    return {"due_rel": "", "due": f.get("due") or ""} if mode == "date" else {k: f[k] for k in ("due",) if k in f}
+
+
 @app.post("/business/add")
 async def business_add(request: Request, text: str = Form(...), owner: str = Form(""), due: str = Form(""),
-                       agenda: str = Form(""), meeting: str = Form(""),
+                       agenda: str = Form(""), meeting: str = Form(""), event: str = Form(""), due_mode: str = Form(""),
+                       rel_n: str = Form(""), rel_unit: str = Form("days"), rel_dir: str = Form("before"), back: str = Form(""),
                        files: Annotated[list[UploadFile] | None, File()] = None, mid: str = Depends(me)):
     if not manages_business(request, meeting):
         raise HTTPException(403, "Only officers, or the meeting's leader in the console, can add business items.")
-    back = "/business?note=Added." if not meeting else "/business"
+    refused = back if back.startswith("/calendar") else "/business?tab=add"  # a mistake goes back to the form it came from
+    back = back if back.startswith("/calendar") else "/business?note=Added." if not meeting else "/business"  # back: the calendar's own form
+    due_fields = _due_choice({"due_mode": due_mode, "rel_n": rel_n, "rel_unit": rel_unit, "rel_dir": rel_dir, "due": due})
     try:
         owner_id(owner)  # a mistake here is refused before any picture is stored
         if not business.tidy(text):
@@ -811,10 +838,11 @@ async def business_add(request: Request, text: str = Form(...), owner: str = For
         _unrecorded(text)  # before any picture is stored
         pics = await _uploads(mid, files)  # pictures with a new item (Jim, 2026-11-20): checked above, before storing
     except ValueError as e:
-        return business_change(request, _refuse(e), meeting, back="/business?tab=add")
+        return business_change(request, _refuse(e), meeting, back=refused)
 
     def run(s):
-        x = business.add(s, text, mid, owner_id(owner), due, agenda, opened=meeting or None)
+        x = business.add(s, text, mid, owner_id(owner), due_fields.get("due", due), agenda, opened=meeting or None, event=event,
+                         due_rel=due_fields.get("due_rel"))
         if pics:
             business.add_pictures(s, x["id"], pics)
     return business_change(request, run, meeting, back=back)
@@ -851,8 +879,8 @@ def business_motion_edit(request: Request, iid: str, mover: str = Form(""), seco
 async def business_edit(request: Request, iid: str, mid: str = Depends(me)):
     form = await request.form()
     meeting = form.get("meeting", "")
-    allowed = ("text", "owner", "due", "agenda") if manages_business(request, meeting) else ("text", "due")  # owners
-    fields = {k: form.get(k) for k in allowed if k in form}
+    allowed = ("text", "owner", "agenda", "event") if manages_business(request, meeting) else ("text",)  # owners may change the rest
+    fields = {k: form.get(k) for k in allowed if k in form} | _due_choice(form)
     def run(s):
         _may_edit_item(request, s, iid, meeting)
         _unrecorded(str(fields.get("text") or ""))
@@ -3910,8 +3938,27 @@ def _calendar(request: Request, view: str, start: str, month: str, mid: str | No
                 items=items, chat_cancel=webhooks.active("meeting_cancelled"), chat_move=webhooks.active("meeting_moved"), repeats=repeats, weekdays=[dt.date(2024, 1, 1 + (ws + i) % 7).strftime("%a") for i in range(7)],
                 kinds=kinds, base="/calendar/public" if public else "/calendar",
                 can_edit=not public and can_edit_calendar_now(request), can_moderate=not public and moderates(request),
+                can_attach=(attach := not public and manages_business(request)),
+                open_items=_open_unattached() if attach else [], member_names=_member_names() if attach else [],
                 prev_month=(first - dt.timedelta(days=1)).strftime("%Y-%m"), next_month=(first + dt.timedelta(days=32)).strftime("%Y-%m"),
                 timedelta=dt.timedelta, weeks=weeks, agenda_weeks=AGENDA_WEEKS, error=error)
+
+
+def _open_unattached() -> list[tuple[str, str]]:
+    """Open business items not yet on an event, for the calendar's Attach box: (id, first line)."""
+    return [(x["id"], richtext.title(x["text"])[:80]) for x in business.load()["items"] if x["status"] == "open" and not x.get("event")]
+
+
+def _member_names() -> list[str]:
+    return sorted(m.name for m in archive.club.members.values() if m.status.lower() not in ("inactive", "silent key"))
+
+
+@app.post("/business/attach")
+def business_attach(request: Request, item: str = Form(...), event: str = Form(...), back: str = Form(""), mid: str = Depends(me)):
+    """The calendar's Attach box: an open business item onto one date of an event."""
+    if not manages_business(request):
+        raise HTTPException(403, "Only officers can attach business items to an event.")
+    return business_change(request, lambda s: business.edit(s, item, mid, event=event), back=back if back.startswith("/calendar") else "/business")
 
 
 def _feed_url(request: Request, path: str) -> str:
@@ -3939,8 +3986,8 @@ def calendar_subscribe_reset(mid: str = Depends(me)):
     return RedirectResponse("/calendar/subscribe", status_code=303)
 
 
-def _ics(items: list, name: str) -> Response:
-    return Response(calview.ics(items, name, archive.club.timezone),
+def _ics(items: list, name: str, members: bool = False) -> Response:
+    return Response(calview.ics(items, name, archive.club.timezone, members),
                     media_type="text/calendar; charset=utf-8", headers={"Cache-Control": "private, max-age=900"})
 
 
@@ -3956,7 +4003,7 @@ def calendar_feed(token: str, show: str = ""):
     if kinds := [k for k in show.split(",") if k in calview.KINDS]:
         items = [e for e in items if e.kind in kinds]
     name = " & ".join(calview.KINDS[k] for k in kinds) if 0 < len(kinds) < 3 else "calendar"
-    return _ics(items, f"{archive.club.label} {name}")
+    return _ics(items, f"{archive.club.label} {name}", members=True)
 
 
 @app.get("/calendar/public.ics")
@@ -3981,8 +4028,31 @@ def _calendar_editor(request: Request) -> None:
         raise HTTPException(403, "Only members whose role allows it can change the club calendars.")
 
 
+def _delete_notes(request: Request, id: str, d: str) -> tuple | None:
+    """What Delete does to the business items tied to this event, for the form, once: (each item with its date; None, or
+    the scopes refused to this member ("": all of them); whether one meeting night's items stay tied: deleting it is a cancel)."""
+    try:
+        e = events.get(events.load(), id)
+    except KeyError:
+        return None
+    rep, items = bool(e.get("repeat")) and bool(d), business.load()["items"]
+    scopes = list(events.SCOPES.items()) if rep else [("all", "")]
+    seen, bad, stays = {}, [], False
+    for scope, label in scopes:
+        tied = _tied(e, d, scope, items)
+        seen.update({x["id"]: x for x in tied})
+        if scope == "this" and rep and e.get("meeting"):
+            stays = bool(tied)
+        elif tied and not _owns_all(request, tied):
+            bad.append(label)
+    if not seen:
+        return None
+    rows = [f"{richtext.title(x['text'])[:80]} — {show_date(x['event']['date'], 'day')}" for x in sorted(seen.values(), key=lambda x: x["event"]["date"])]
+    return rows, None if not bad else "" if len(bad) == len(scopes) else " for " + " or ".join(bad), stays
+
+
 def _event_form(request: Request, f: dict, id: str = "", d: str = "", error: str = "", repeats: bool = False, status: int = 200):
-    r = page(request, "calendar_edit.html", f=f, id=id, d=d, cals=events.CALS, error=error, repeats=repeats, scopes=events.SCOPES,
+    r = page(request, "calendar_edit.html", f=f, id=id, d=d, del_items=_delete_notes(request, id, d) if id else [], cals=events.CALS, error=error, repeats=repeats, scopes=events.SCOPES,
              repeat_choices=_repeat_choices(f.get("date") or dt.date.today().isoformat()), zones=events.ZONES, club_tz=_club_tz(),
              plugin_links=[(label, base_url(request) + url if url.startswith("/") else url) for label, url in plugins.calendar_links(archive.club)])
     r.status_code = status
@@ -4019,6 +4089,7 @@ def calendar_edit(request: Request, id: str = "", d: str = "", date: str = "", c
         raise HTTPException(404)
 
 
+ASK_OFFICER = "Ask an officer to delete this date: it has business items tied to it."
 MEETING_LEADERS = "Meeting nights are cancelled or moved with Cancel or Move, by a meeting leader; only a leader can change a meeting series."
 
 
@@ -4036,18 +4107,19 @@ async def calendar_save(request: Request, mid: str = Depends(me)):
             v["meeting"] = meeting
         if meeting and archive.club.has("chow"):
             v["chow"] = bool(f.get("chow"))
-        with events.locked():
-            evs = events.load()
+        with events.locked(), business.locked():  # items attached to the event's dates follow it
+            evs, s = events.load(), console.business_state(archive)
             if not can_lead_now(request) and (f.get("meeting") or (eid and events.get(evs, eid).get("meeting"))):
                 raise ValueError(MEETING_LEADERS)
             if eid:
-                events.change(evs, eid, d or None, cal, v, scope)
+                events.change(evs, eid, d or None, cal, v, scope, s["items"])
                 action = "changed" if not d else {"this": "changed one date of", "following": "changed this and following dates of",
                                                   "all": "changed every date of"}[scope]
             else:
                 events.add(evs, cal, v, mid)
                 action = "added"
             events.save(evs)
+            business.save(s)
     except ValueError as x:
         return _event_form(request, f, eid, d, str(x), repeats=bool(f.get("was_repeating")), status=400)
     except KeyError:
@@ -4074,13 +4146,16 @@ def calendar_delete(request: Request, id: str = Form(...), d: str = Form(""), sc
             except ValueError as x:
                 return RedirectResponse(f"/calendar?error={quote(str(x))}", status_code=303)
             return RedirectResponse(f"/calendar?start={dt.date.fromisoformat(d)}", status_code=303)  # d is a real date: cancel checked it
-    with events.locked():
-        evs = events.load()
+    with events.locked(), business.locked():  # items attached to a deleted date become ordinary business items
+        evs, s = events.load(), console.business_state(archive)
+        if not _owns_all(request, _tied(series, d, scope, s["items"])):
+            return RedirectResponse(f"/calendar?error={quote(ASK_OFFICER)}", status_code=303)
         try:
-            e = events.delete(evs, id, d or None, scope)
+            e = events.delete(evs, id, d or None, scope, s["items"])
         except KeyError:
             raise HTTPException(404, "That event isn't on the calendar any more.")
         events.save(evs)
+        business.save(s)
     events.log(mid, "deleted" if not d else {"this": "deleted one date of", "following": "deleted this and following dates of",
                                              "all": "deleted every date of"}[scope], e)
     return RedirectResponse("/calendar", status_code=303)
@@ -4088,7 +4163,7 @@ def calendar_delete(request: Request, id: str = Form(...), d: str = Form(""), sc
 
 @app.post("/calendar/meeting/{what}")
 def calendar_meeting(request: Request, what: str, id: str = Form(...), d: str = Form(...), reason: str = Form(""),
-                     date: str = Form(""), time: str = Form(""), mid: str = Depends(me)):
+                     date: str = Form(""), time: str = Form(""), untie: Annotated[list[str] | None, Form()] = None, mid: str = Depends(me)):
     """Cancel a meeting date, move it to another day and time, or put it back (what: cancel, move, restore)."""
     _calendar_editor(request)
     if not can_lead_now(request):  # calendar editors edit events; calling off a meeting night is the leaders' call
@@ -4098,7 +4173,9 @@ def calendar_meeting(request: Request, what: str, id: str = Form(...), d: str = 
     club, url, notes = archive.club, base_url(request), []
     try:
         if what == "cancel":
-            meetings.cancel(club, id, d, reason, mid, url)
+            tied = [x for x in business.load()["items"] if x.get("event") == {"id": id, "date": d}]
+            # only an officer, or whoever owns every tied item, may untie them (the form hides the choice from anyone else)
+            meetings.cancel(club, id, d, reason, mid, url, [x["id"] for x in tied if x["id"] in (untie or [])] if _owns_all(request, tied) else [])
         elif what == "move":
             meetings.move(club, id, d, date, time, reason, mid, url, notes)
         else:
@@ -4137,10 +4214,11 @@ async def calendar_import(request: Request, mid: str = Depends(me)):
     except (UnicodeDecodeError, ValueError) as x:
         return page(request, "calendar_import.html", cals=events.CALS, report=None, error=str(x) if isinstance(x, ValueError) else
                     "That file isn't text; is it an .ics file?", since=form.get("since", ""))
-    with events.locked():
-        evs = events.load()
-        report = events.import_ics(evs, text, cal, mid, archive.club.timezone, since)
+    with events.locked(), business.locked():  # a re-import can take an item's date away
+        evs, s = events.load(), console.business_state(archive)
+        report = events.import_ics(evs, text, cal, mid, archive.club.timezone, since, s["items"])
         events.save(evs)
+        business.save(s)
     events.log(mid, f"imported {len(report['added'])} new and {len(report['updated'])} updated events into", {"cal": cal, "title": f.filename})
     return page(request, "calendar_import.html", cals=events.CALS, report=report, cal=cal, since=form.get("since", ""))
 

@@ -297,7 +297,7 @@ def from_form(archive: Archive, m: Meeting, form) -> Meeting:
                 continue
             if j < len(old):
                 o = old[j]
-                items.append(Item(text, o.member, o.when, o.until, o.cal, [p for p in o.pictures if not form.get(f"s{n}-{j}-pic-{p}-rm")]))
+                items.append(Item(text, o.member, o.when, o.until, o.cal, [p for p in o.pictures if not form.get(f"s{n}-{j}-pic-{p}-rm")], o.event, o.frozen))  # its event link and items stay
             else:
                 items.append(Item(text, club.speaker_of(text, new.in_person + new.remote) if sec == "Community Reports" else None))
         if items or sec in m.sections:
