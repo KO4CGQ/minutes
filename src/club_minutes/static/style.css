@@ -199,6 +199,8 @@ nav.tabs a:hover { color: var(--text); } nav.tabs a.on { background: var(--surfa
 .linkcard .host { font-size: .8rem; color: var(--muted); word-break: break-all; }
 
 /* sign in */
+.madewith { text-align: right; margin: 0 1rem 1rem; line-height: 1.3; } .madewith a { color: var(--muted); text-decoration: none; } .madewith a:hover { text-decoration: underline; }
+@media (min-width: 60rem) { .madewith { position: fixed; right: 1rem; bottom: .75rem; margin: 0; } }  /* the corner only where it's clear of the sign-in card; under it on phones */
 .login { max-width: 25rem; margin: 3rem auto; padding: 2rem 1.8rem; text-align: center; background: var(--surface);
   border: 1px solid var(--border); border-radius: 1rem; box-shadow: var(--shadow); }
 .login .loginlogo { width: 96px; }
