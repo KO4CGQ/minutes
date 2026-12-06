@@ -223,9 +223,13 @@ def _v8(data: Path) -> None:
 
 
 def _v9(data: Path) -> None:
-    """9 (1.4.0): passkeys.rp_id, the name each passkey was made on (auth.sqlite; the app adds the column itself at start).
-    Nothing to reshape and no old row is filled in: NULL means made before, on whatever the name was then. 1.3 would
-    insert passkeys without it, so it must refuse this data."""
+    """9 (1.4.0), one version for all of 1.4's new data (each change adds its line here and to STEPS):
+    - passkeys.rp_id, the name each passkey was made on (auth.sqlite; the app adds the column itself at start). No old
+      row is filled in: NULL means made before, on whatever the name was then. 1.3 would insert passkeys without it.
+    - business items attached to one date of a calendar event (business.json: item["event"]), and minutes that keep
+      that link and the event's items as they stood (`<!-- event: … -->`, `<!-- items: … -->`), which 1.3 would show raw;
+      such an item can be due a number of days from its event (`due_offset`), which 1.3 wouldn't move with the event.
+    Nothing to reshape, so 1.3 must refuse this data."""
 
 
 STEPS: list[tuple[int, str, Callable[[Path], None]]] = [
@@ -236,7 +240,7 @@ STEPS: list[tuple[int, str, Callable[[Path], None]]] = [
     (6, "each member's id is stored in the roster's id column, so a callsign change keeps it: 1.2 would misread a changed callsign", _v6),
     (7, "a cancelled or rescheduled meeting is a record on its calendar series, not a deleted date or a \"No meeting\" entry: 1.2 can't read it", _v7),
     (8, "video meetings moved to the meet plugin (plugins/meet.json, the plugin ticked on, meet.host): 1.2 can't read it", _v8),
-    (9, "each passkey records the name it was made on (passkeys.rp_id), for a club that has moved to a new address: 1.3 would not record it", _v9),
+    (9, "each passkey records the name it was made on (passkeys.rp_id), and business items can be attached to a calendar event, also in the minutes: 1.3 can't read it", _v9),
 ]
 CURRENT = 1 + len(STEPS)  # 1: the shape of 1.0.0's data (and 0.x's, which is the same)
 COPY = "before-upgrade"

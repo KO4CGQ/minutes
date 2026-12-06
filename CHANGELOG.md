@@ -7,9 +7,11 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 ## Unreleased
 
 ### Added
+- **Business items for an event:** a business item can be tied to one date of a calendar event ("I'm making a special hat for the Fox Hunt"), from the Calendar or the leader console. It's listed under that event on the Calendar, Home, the week's email and in members' calendar apps, instead of as its own due date, and follows the event if its date moves; its due date can be the event's day or a number of days or weeks before or after it, and moves with it. Taken off the event, it's an ordinary business item again, without a due date that came from the event. Cancelling a meeting asks whether to keep each of its items or untie it. Minutes list an event's items under Upcoming Events as they stood that night.
 - **Moving the app to a new address:** the app can answer on its new address and its old one at once. Links, PDFs and calendar feeds use the new address, pages on the old one point members to the new one, and passkeys made on the old address keep working there while members add one on the new address. Admins can see who has moved. Steps in the server admin guide.
 
 ### Changed
+- On the calendar, an event's **Edit** opens its form in the same window as its details instead of a separate page, and **+ Add an event** opens in a window too. The window has a bar along the top, as calendar apps do: Close and a ••• menu (Edit, Delete, and the previous or next date of a repeating event), and on the form Cancel (Discard once something's changed) and Save. If a save can't go through, the reason shows right there, with what was typed kept. The form is laid out like a calendar app's: a row per part with its icon, an All day switch, a Repeat row that can repeat every so many days, weeks, months or years (every 3 months, say), on several days of the week (Tuesday & Thursday, weekdays, or the days you tick), forever, until a date or a number of times, help behind ⓘ, and the settings few events need under More options. For a repeating event, Edit and Delete first ask which dates in a small window.
 - A business item's due date on the calendar reads "Order the banner (due)" instead of "Due: Order the banner", so Home's Coming up no longer shows two colons in a row.
 
 ### Fixed

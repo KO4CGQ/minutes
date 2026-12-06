@@ -1,5 +1,5 @@
-{% extends "base.html" %}{% from "_icons.html" import icon, emoji %}{% block title %}{{ club.label ~ ' events' if public else 'Calendar' }}{% endblock %}{% block body %}
-<div class="headrow"><h1>{{ club.info.name ~ ' events' if public else 'Calendar' }}</h1>{% if can_edit %}<p class="row"><a class="btn small" href="/calendar/edit">+ Add an event</a><a class="btn small ghost" href="/calendar/import">Import .ics</a></p>{% endif %}</div>
+{% extends "base.html" %}{% from "_icons.html" import icon, emoji %}{% from "_macros.html" import help, due_choice %}{% block title %}{{ club.label ~ ' events' if public else 'Calendar' }}{% endblock %}{% block body %}
+<div class="headrow"><h1>{{ club.info.name ~ ' events' if public else 'Calendar' }}</h1>{% if can_edit %}<p class="row"><a class="btn small" href="/calendar/edit" data-inwindow>+ Add an event</a><a class="btn small ghost" href="/calendar/import">Import .ics</a></p>{% endif %}</div>
 {% if error %}<p class="msg err" role="alert">{{ error }}</p>{% endif %}
 {% if note %}<p class="msg ok" role="status">{{ note }}</p>{% endif %}
 <nav class="tabs" aria-label="View">{% for v, label in (('agenda', 'Agenda'), ('month', 'Month')) %}<a href="{{ base }}?view={{ v }}{% if v == 'month' %}&month={{ first.strftime('%Y-%m') }}{% endif %}" class="{{ 'on' if view == v }}"{% if view == v %} aria-current="page"{% endif %}>{{ label }}</a>{% endfor %}</nav>
@@ -34,24 +34,50 @@
 {% if public %}<p class="muted small">Subscribe in your calendar app: <code>{{ request.base_url }}calendar/public.ics</code></p>
 {% else %}<p><a href="/calendar/subscribe">Subscribe in your calendar app (phone, Outlook, Apple or Google Calendar)</a></p>{% endif %}
 
-{% for e in items %}<template id="ev{{ loop.index0 }}">
-<p class="calcal"><i class="dot k-{{ e.kind }}"></i>{{ kinds.get(e.kind, '') }}</p>
+{% for e in items %}<template id="ev{{ loop.index0 }}"{% if e.key %} data-key="{{ e.id }}@{{ e.key }}"{% endif %}>
+{# the window's top: Close, and ••• with what can be done to the event: Edit, Delete, the dates before and after a repeating one #}
+{% set editable = can_edit and e.id and not e.id.startswith(('due-', 'election-')) %}
+<div class="evbar"><button type="button" class="btn ghost evclose">Close</button><span></span>
+{% if editable or e.near %}<details class="evmenu"><summary aria-label="More for this event">{{ icon('more') }}</summary><div class="menu">
+{% if editable %}<a href="/calendar/edit?id={{ e.id }}{% if e.occ %}&d={{ e.occ }}{% endif %}" data-inwindow{% if e.occ %} data-scope-pick{% endif %}>Edit</a>
+<form method="post" action="/calendar/delete" class="evdel"{% if e.occ %} data-scope-pick{% endif %}><input type="hidden" name="id" value="{{ e.id }}"><input type="hidden" name="d" value="{{ e.occ or '' }}"><input type="hidden" name="scope" value="{{ '' if e.occ else 'all' }}">
+  <button class="danger" data-confirm="Delete this event from the calendar?{{ ' Its business items stay on the Business page, no longer tied to it.' if e.items }}">Delete</button></form>{% endif %}
+{% for n, label in ((e.near[0], 'Go to previous occurrence'), (e.near[1], 'Go to next occurrence')) if e.near and n %}<a class="evnav" href="{{ base }}?start={{ n[1] }}#e-{{ e.id }}@{{ n[0] }}">{{ label }}</a>{% endfor %}
+</div></details>{% endif %}</div>
 <h2>{{ e.title }}</h2>
 {% if e.dup %}<p class="duphint">Possible duplicate: "{{ e.dup }}" is on the same day. If it's the same event, delete one{% if e.from_minutes %} (this one in the leader console){% endif %}.</p>{% endif %}
-<p class="calwhen">{% if e.starts %}{% if e.starts.date() == e.ends.date() %}{{ e.starts|date('weekday') }}<br>{{ e.time }} – {{ e.ends.strftime('%-I:%M %p') }}
+{# a row per part, each with the icon the event form shows beside it #}
+<div class="evinfo">
+<div class="evrow">{{ icon('clock') }}<p class="calwhen">{% if e.starts %}{% if e.starts.date() == e.ends.date() %}{{ e.starts|date('weekday') }}<br>{{ e.time }} – {{ e.ends.strftime('%-I:%M %p') }}
   {% else %}{{ e.starts|date('day') }}, {{ e.starts.strftime('%-I:%M %p') }} –<br>{{ e.ends|date('day') }}, {{ e.ends.strftime('%-I:%M %p') }}{% endif %}
 {% if e.zone %}<br><span class="muted">{{ e.zone }}</span>{% endif %}
 {% elif e.end != e.start %}{{ e.start|date('day') }} – {{ e.end|date('day') }}, all day
-{% else %}{{ e.start|date('weekday') }}, all day{% endif %}</p>
-{% if e.repeats and repeats.get(e.id) %}<p class="muted">{{ emoji('🔁', 'repeat') }} {{ repeats[e.id] }}</p>{% endif %}
-{% if e.where %}<p><b>Where</b><br>{{ e.where|linkify }}</p>{% endif %}
-{% if e.online %}<p><a class="btn small" href="{{ e.online }}" target="_blank" rel="noopener" aria-label="Join online (opens in a new tab)">Join online ↗</a></p>{% endif %}
-{% if e.notes %}<p class="calnotes">{{ e.notes|linkify }}</p>{% endif %}
+{% else %}{{ e.start|date('weekday') }}, all day{% endif %}</p></div>
+{% if e.repeats and repeats.get(e.id) %}<div class="evrow">{{ icon('repeat') }}<p>{{ repeats[e.id] }}</p></div>{% endif %}
+<div class="evrow">{{ icon('calendar') }}<p class="calcal"><i class="dot k-{{ e.kind }}"></i>{{ kinds.get(e.kind, '') }}</p></div>
+{% if e.where %}<div class="evrow">{{ icon('map') }}<p><span class="vh">Where: </span>{{ e.where|linkify }}</p></div>{% endif %}
+{% if e.online %}<div class="evrow">{{ icon('link') }}<p><a class="btn small" href="{{ e.online }}" target="_blank" rel="noopener" aria-label="Join online (opens in a new tab)">Join online ↗</a></p></div>{% endif %}
+{% if e.notes %}<div class="evrow">{{ icon('document') }}<p class="calnotes">{{ e.notes|linkify }}</p></div>{% endif %}
+</div>
+{% if e.items or (can_attach and e.key and e.change != 'cancelled') %}{% set back = '/calendar?start=' ~ e.start ~ ('#e-' ~ e.id ~ '@' ~ e.key if e.key else '') %}{# back with this window open #}<h3>Business items</h3>
+{% if e.items %}<ul class="evcards">{% for i in e.items %}<li{% if i.done %} class="done"{% endif %}><span class="itxt">{% if i.done %}<span class="badge ok">✓ Done</span> {% endif %}{{ i.body }}</span>{% if can_attach %}<form method="post" action="/business/{{ i.id }}/edit" data-confirm="Take “{{ i.text|truncate(80) }}” off this event? It stays on the Business page with its owner{% if i.rel %}; its due date was set from the event, so it's cleared{% elif i.due %} and due date{% endif %}."><input type="hidden" name="event" value=""><input type="hidden" name="back" value="{{ back }}"><button class="btn small ghost">Detach</button></form>{% endif %}</li>{% endfor %}</ul>{% endif %}
+{% if can_attach and e.key and e.change != 'cancelled' %}{# two sections, opening one closes the other (same name) #}<details class="edit evadd" name="evadd{{ items.index(e) }}"><summary>Add a new item</summary>
+<form method="post" action="/business/add"><input type="hidden" name="event" value="{{ e.id }}@{{ e.key }}"><input type="hidden" name="back" value="{{ back }}">
+  <label>Item <textarea data-format data-count name="text" rows="3" maxlength="5000" required placeholder="What needs doing for this event"></textarea></label>
+  <div class="pairgrid"><label>Owner <input name="owner" data-combo="memnames" placeholder="Type a name…"></label></div>
+  {{ due_choice(items.index(e), e.start, new=True) }}
+  <p><button class="btn small">Add it to the event</button></p></form></details>
+{% if open_items %}<details class="edit evadd" name="evadd{{ items.index(e) }}"><summary>Attach an item from the Business page</summary><form method="post" action="/business/attach"><input type="hidden" name="event" value="{{ e.id }}@{{ e.key }}"><input type="hidden" name="back" value="{{ back }}">
+  <label>Item <select name="item" required><option value="">Pick one</option>{% for i, t in open_items %}<option value="{{ i }}">{{ t }}</option>{% endfor %}</select></label>
+  <p><button class="btn small ghost">Attach it to the event</button></p></form></details>{% endif %}{% endif %}{% endif %}
 {% if e.from_minutes %}<p class="muted small">From the last meeting's Upcoming Events{% if can_edit %}; change it in the leader console{% endif %}.</p>{% endif %}
-{% if can_edit and e.id and not e.id.startswith(('due-', 'election-')) %}<p class="row"><a class="btn small" href="/calendar/edit?id={{ e.id }}{% if e.occ %}&d={{ e.occ }}{% endif %}">{{ emoji('✏️', 'pencil') }} Edit</a></p>{% endif %}
 {% if can_edit and can_lead and e.meeting and e.id and e.occ %}
 {% if e.change %}<form method="post" action="/calendar/meeting/restore" class="row"><input type="hidden" name="id" value="{{ e.id }}"><input type="hidden" name="d" value="{{ e.occ }}"><button class="btn small ghost">Put the meeting back as planned</button></form>{% endif %}
 {% if e.change != 'cancelled' %}<details class="edit"><summary>Cancel this meeting</summary><form method="post" action="/calendar/meeting/cancel"><input type="hidden" name="id" value="{{ e.id }}"><input type="hidden" name="d" value="{{ e.occ }}">
+  {% if e.items %}<fieldset><legend>Business items tied to this date</legend>
+  {% if can_moderate or not e.items|rejectattr('mine')|list %}<p class="hint">They stay tied to the date. Tick one to untie it from this meeting. {{ help('untie', 'Untie', 'It stays a business item, with its owner, but no longer belongs to this meeting; a due date set from the meeting is cleared, one set by hand is kept. Left tied, it comes back with the meeting if you put it back.') }}</p>
+  {% for i in e.items %}<label class="check"><input type="checkbox" name="untie" value="{{ i.id }}"> Untie: {{ i.line }}</label>{% endfor %}
+  {% else %}<p class="hint">These stay tied to this date; an officer can untie them.</p><ul>{% for i in e.items %}<li>{{ i.line }}</li>{% endfor %}</ul>{% endif %}</fieldset>{% endif %}
   <label>Reason (optional) <input name="reason" maxlength="200" aria-describedby="rc{{ items.index(e) }}"></label>
   <p class="hint" id="rc{{ items.index(e) }}">Every member sees it: in the email, on the calendar{% if chat_cancel %} and in the club's chat{% endif %}. Not on the public calendar.</p>
   <button class="btn small" data-confirm="Send the cancellation email?">Cancel it and email members</button></form></details>{% endif %}
@@ -62,8 +88,12 @@
   <button class="btn small" data-confirm="Send the new date by email?">Move it and email members</button></form></details>
 {% endif %}
 </template>{% endfor %}
-<dialog id="calmodal" aria-labelledby="calmodal-title"><form method="dialog"><button class="calclose" aria-label="Close">{{ emoji('✖️', 'x') }}</button></form><div class="body"></div></dialog>
+{% if can_attach %}<datalist id="memnames">{% for n in member_names %}<option value="{{ n }}">{% endfor %}</datalist>{% endif %}
+<dialog id="calmodal" aria-labelledby="calmodal-title"><div class="body"></div></dialog>
+{% if can_edit %}<dialog class="modal scopepick" aria-labelledby="scopepick-title"><div class="body"><h2 id="scopepick-title" data-save="Change a repeating event" data-delete="Delete a repeating event">Change a repeating event</h2>
+  <p class="choices">{% for k, label in scopes.items() %}<button type="button" class="btn ghost" value="{{ k }}">{{ label }}</button>{% endfor %}<button type="button" class="btn ghost" value="">Cancel</button></p></div></dialog>{% endif %}
 
+<script src="/static/combo.js?v={{ ASSETS }}"></script><script src="/static/duechoice.js?v={{ ASSETS }}"></script><script src="/static/eventform.js?v={{ ASSETS }}"></script>
 <script nonce="{{ csp_nonce }}">
 // The legend shows or hides each calendar (remembered in this browser). In the month grid each day keeps showing
 // its first three visible events, with "+N more" for the rest. Agenda rows are shaded every other visible row.
@@ -85,12 +115,61 @@
     hidden.has(b.dataset.kind) ? hidden.delete(b.dataset.kind) : hidden.add(b.dataset.kind);
     localStorage.setItem(KEY, JSON.stringify([...hidden])); apply(); });
   apply();
-  // an event's details in a dialog; Esc, ✖ or a tap outside closes it
+  // an event's details in a dialog; Esc, Close or a tap outside closes it
   const dlg = document.getElementById("calmodal"), body = dlg.querySelector(".body");
-  document.querySelectorAll(".calopen").forEach((b) => b.onclick = () => {
-    body.replaceChildren(document.getElementById("ev" + b.dataset.ev).content.cloneNode(true));
-    body.querySelector("h2").id = "calmodal-title"; dlg.showModal(); });
+  let shown = null;  // the event whose details are in the window: the form's Cancel goes back to them
+  const details = (ev) => {
+    shown = ev;
+    body.replaceChildren(document.getElementById("ev" + ev).content.cloneNode(true));
+    body.querySelector("h2").id = "calmodal-title"; if (!dlg.open) dlg.showModal();
+    makeCombos(body); dueChoices(body); };
+  document.querySelectorAll(".calopen").forEach((b) => b.onclick = () => details(b.dataset.ev));
+  // back from adding, attaching or detaching an item (#e-<event>@<date>): that event's window again, with any error in it
+  const want = location.hash.startsWith("#e-") && decodeURIComponent(location.hash.slice(3));
+  const t = want && [...document.querySelectorAll("template[data-key]")].find((x) => x.dataset.key === want);
+  if (t) { details(t.id.slice(2)); const err = document.querySelector("main > .msg.err"); if (err) body.prepend(err.cloneNode(true)); }
+  dlg.addEventListener("close", () => { if (location.hash) history.replaceState(null, "", location.pathname + location.search); });
   dlg.addEventListener("click", (e) => { if (e.target === dlg) dlg.close(); });
+  // Edit and the add button bring the event form into the window, and it's sent from there: a refused save shows
+  // its message in the window. Without JavaScript (or opened in a new tab) they're the form's own page.
+  const page = (html) => {
+    const main = new DOMParser().parseFromString(html, "text/html").querySelector("main");
+    main.querySelectorAll("nav.crumb, script, noscript").forEach((n) => n.remove());  // noscript: the form's no-JavaScript scope choice
+    const h1 = main.querySelector("h1"), h2 = document.createElement("h2");
+    if (h1) { h2.textContent = h1.textContent; h1.replaceWith(h2); }
+    body.replaceChildren(...main.childNodes); h2.id = "calmodal-title";
+    if (!dlg.open) dlg.showModal();
+    dlg.scrollTop = 0; h2.tabIndex = -1; h2.focus();  // its title (and any error under it) read out first
+  };
+  document.addEventListener("click", async (e) => {
+    if (e.target.closest("#calmodal .evclose")) return dlg.close();
+    const menu = dlg.querySelector("details.evmenu[open]");
+    if (menu && !e.target.closest("summary")) menu.open = false;  // a tap on a choice, or anywhere else, shuts the ••• menu
+    const a = e.target.closest("a[data-inwindow], #calmodal a.evcancel, #calmodal a.evnav");
+    if (!a || e.ctrlKey || e.metaKey || e.shiftKey || e.button) return;
+    e.preventDefault();
+    if (a.matches(".evnav")) {  // another date of the series: in the window at once if it's on this page, else the Calendar at that date
+      const t = [...document.querySelectorAll("template[data-key]")].find((x) => "#e-" + x.dataset.key === a.hash);
+      return t ? details(t.id.slice(2)) : (location = a.href);
+    }
+    if (a.matches(".evcancel")) return shown ? details(shown) : dlg.close();
+    if (a.closest("main > .headrow")) shown = null;  // a new event: Cancel just closes
+    try { const r = await fetch(a.href); if (!r.ok) throw r; page(await r.text()); } catch { location = a.href; }
+  });
+  window.addEventListener("submit", async (e) => {  // on window: after base.html's "Are you sure?", which may have said no
+    const f = e.target, b = e.submitter;
+    if (e.defaultPrevented || !body.contains(f) || f.getAttribute("action") !== "/calendar/save") return;
+    e.preventDefault();
+    if (b) b.disabled = true;
+    try {
+      const r = await fetch(b && b.hasAttribute("formaction") ? b.formAction : f.action, { method: "POST", body: new URLSearchParams(new FormData(f)) });
+      if (r.redirected) location = r.url; else page(await r.text());  // saved or deleted: the Calendar; refused: the form again, with why
+    } catch {
+      if (b) b.disabled = false;
+      const p = document.createElement("p"); p.className = "msg err"; p.textContent = "Couldn't reach the server. Try again.";
+      f.before(p);
+    }
+  });
 })();
 </script>
 {% endblock %}

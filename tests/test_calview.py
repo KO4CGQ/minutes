@@ -269,10 +269,22 @@ def test_leaders_add_change_delete_and_import_on_the_page(tmp_path, monkeypatch)
     page = t.get("/calendar?start=2026-11-01").text
     assert f"/calendar/edit?id={eid}&d=2026-11-17" in page and "· repeats" not in page
     assert 'class="calopen" data-ev=' in page and "Every Tuesday" in page  # rows open a dialog: when, repeats, Edit
-    assert "Every Tuesday" in t.get(f"/calendar/edit?id={eid}&d=2026-11-17").text
+    form = t.get(f"/calendar/edit?id={eid}&d=2026-11-17").text  # the Repeat row: switch on, every [week] [on Tuesday]
+    assert 'name="repeat_on" value="1" checked' in form and '<option value="week" selected>' in form and '<option value="weekly" selected>on Tuesday' in form
     assert 'class="calkind" data-kind="planning"' in page and '<li data-kind="events">' in page  # the legend shows or hides each
+    row = {"cal": "events", "date": "2026-11-10", "repeat_on": "1", "unit": "month", "repeat": "monthly_weekday", "every": "n", "interval": "3",
+           "ends": "forever", "repeat_until": "2027-06-01"}
+    for title, extra, want in (("Quarterly", {}, {"freq": "monthly_weekday", "interval": 3, "until": None}),  # Repeats forever: the date is dropped
+                               ("Switched off", {"repeat_on": ""}, None),
+                               ("Unit changed without JavaScript", {"unit": "year", "every": "2", "ends": "until"}, {"freq": "yearly", "interval": 2, "until": "2027-06-01"})):
+        assert t.post("/calendar/save", data={**row, "title": title, **extra}, follow_redirects=False).status_code == 303
+        r = next(e for e in events.load() if e["title"] == title)["repeat"]
+        assert (r and {k: r[k] for k in want}) == want, (title, r)
+    assert "1 to 99" in t.post("/calendar/save", data={**row, "title": "x", "interval": "0"}).text
+    assert events.repeat_label("2026-11-10", {"freq": "monthly_weekday", "interval": 3}) == "Every 3 months on the 2nd Tuesday"
+    eid = next(e["id"] for e in events.load() if e["title"] == "Weekly net")
     t.post("/calendar/delete", data={"id": eid, "d": "2026-11-17", "scope": "this"})
-    assert "2026-11-17" in events.load()[0]["skip"]
+    assert "2026-11-17" in next(e for e in events.load() if e["id"] == eid)["skip"]
     up = t.post("/calendar/import", data={"cal": "community", "since": "2025-01-01"}, files={"file": ("club.ics", ICS.encode(), "text/calendar")})
     assert "Added 5" in up.text and "Hourly check" in up.text
     assert t.post("/calendar/import", data={"cal": "events"}, files={"file": ("x.ics", b"hello", "text/plain")}).text.count("an .ics calendar file") == 1
@@ -704,3 +716,45 @@ def test_a_cancelled_night_is_not_overwritten_by_editing_it_or_dropped_by_a_new_
     assert meet["changes"] == {"2099-01-08": {"cancelled": True, "reason": ""}}
     events.change(evs, meet["id"], "2099-01-15", "events", form(date="2099-01-15", time="20:00", repeat="weekly"), "all")  # a new time: kept
     assert meet["changes"] and meet["start"] == "2099-01-01T20:00"
+
+
+def test_several_weekdays_a_number_of_times_and_the_dates_around_one():
+    row = {"repeat_on": "1", "unit": "week", "every": "1"}  # the form's Repeat row; Nov 10 2026 is a Tuesday
+    tt = form(**row, repeat="tuth", ends="count", count="5")
+    assert tt["repeat"]["days"] == [1, 3] and tt["repeat"]["count"] == 5 and tt["repeat"]["until"] == "2026-11-24"
+    e = {"start": tt["start"], "end": None, "repeat": tt["repeat"]}
+    assert days(e) == ["2026-11-10", "2026-11-12", "2026-11-17", "2026-11-19", "2026-11-24"]
+    assert events.repeat_label(tt["start"], tt["repeat"]) == "Every week on Tuesday & Thursday, 5 times"
+    assert events.nearby(e, dt.date(2026, 11, 12)) == (dt.date(2026, 11, 10), dt.date(2026, 11, 17))
+    assert events.nearby(e, dt.date(2026, 11, 24))[1] is None  # the 5th was the last
+    with pytest.raises(ValueError, match="tick Tuesday too"):  # the start's day must be one of them
+        form(**row, repeat="weekly_days", day0="1")
+    two = form(**{**row, "every": "2"}, repeat="weekly_days", day0="1", day1="1")
+    assert two["repeat"]["days"] == [0, 1] and days({"start": two["start"], "end": None, "repeat": two["repeat"]}, hi=dt.date(2026, 11, 30)) == \
+        ["2026-11-10", "2026-11-23", "2026-11-24"]  # every other week: Tuesday the 10th, then Monday and Tuesday two weeks on
+    assert form(**row, repeat="weekly_days", day1="1")["repeat"].get("days") is None  # only its own day: plain weekly
+    with pytest.raises(ValueError, match="1 to 999"):
+        form(**row, repeat="weekly", ends="count", count="0")
+    f = events.form_values({"id": "x", "cal": "events", **tt, "skip": [], "changes": {}}, None)
+    assert (f["repeat"], f["ends"], f["count"], f["day1"], f["day3"], f["day0"]) == ("tuth", "count", 5, True, True, False)
+    evs, n = net()  # cut short from a date: it ends on a date now, not after a number of times
+    n["repeat"].update(count=9, until="2027-01-05")
+    events.delete(evs, n["id"], "2026-11-24", "following")
+    assert "count" not in n["repeat"] and n["repeat"]["until"] == "2026-11-23"
+
+
+def test_edit_asks_which_dates_first_and_the_window_has_a_menu(tmp_path, monkeypatch):
+    t, _c, _a = signed_in(tmp_path, monkeypatch, "n0aaaa")
+    t.post("/calendar/save", data={"cal": "events", "title": "Weekly net", "date": "2026-11-10", "time": "20:00", "repeat": "weekly"})
+    eid = events.load()[0]["id"]
+    page = t.get("/calendar?start=2026-11-01").text
+    assert f'href="/calendar/edit?id={eid}&d=2026-11-17" data-inwindow data-scope-pick>Edit</a>' in page  # asks first, then opens the form
+    assert f'href="/calendar?start=2026-11-10#e-{eid}@2026-11-10">Go to previous occurrence' in page
+    assert f'href="/calendar?start=2026-11-24#e-{eid}@2026-11-24">Go to next occurrence' in page
+    one = t.get(f"/calendar/edit?id={eid}&d=2026-11-17&scope=this").text
+    assert 'name="scope" value="this"' in one and "data-scope-pick" not in one and 'name="repeat_on"' not in one  # one date: no Repeat row
+    r = t.post("/calendar/save", data={"id": eid, "d": "2026-11-17", "scope": "this", "cal": "events", "title": "Net, at the park",
+                                       "date": "2026-11-17", "time": "20:00"}, follow_redirects=False)
+    e = events.load()[0]
+    assert r.status_code == 303 and e["repeat"]["freq"] == "weekly" and e["changes"]["2026-11-17"]["title"] == "Net, at the park"
+    assert "data-scope-pick" in t.get(f"/calendar/edit?id={eid}&d=2026-11-17").text  # its own page, no choice yet: asked on Save
