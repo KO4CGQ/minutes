@@ -115,3 +115,14 @@ def test_who_has_moved(two):
     a.db.execute("insert into passkeys (id, member, public_key, sign_count, created, rp_id) values ('p2','n0bbbb',x'00',0,0,?)", (OLD,))
     done, active, waiting = a.moved()
     assert done == 1 and waiting == ["n0bbbb"] and active >= 2
+
+
+def test_an_emailed_link_offers_a_passkey_only_on_the_new_name(two):
+    """A passkey made on the old name breaks when it's dropped, and doesn't count as moved."""
+    _, a = two
+    for host, offered in ((OLD, False), (NEW, True)):
+        c = TestClient(web.app, base_url=f"https://{host}")
+        c.get("/login/link?t=" + a.create_link("n0aaaa").split("t=")[1], follow_redirects=False)
+        assert (c.cookies.get(web.PK_OFFER) == "1") is offered
+        c.cookies.set(web.PK_OFFER, "1")  # a cookie left from the new name: the old name still doesn't offer
+        assert ('id="pkoffer"' in c.get("/").text) is offered

@@ -541,7 +541,7 @@ def _page(request: Request, name: str, **ctx) -> HTMLResponse:
         "update_available": _update_badge(request),
         # the menu's Support link: off when the club supports the app (Site → Features) or the member hid it
         "show_support": bool(mid) and not archive.club.info.get("supports_app") and prefs.settings(mid)["support_link"] == "show",
-        "pk_offer": bool(mid and request.cookies.get(PK_OFFER) and our_name(request) and not has_passkey_here(request, mid)),
+        "pk_offer": bool(mid and request.cookies.get(PK_OFFER) and our_name(request) == authn.rp_id and not has_passkey_here(request, mid)),
         "rp_id": our_name(request) or authn.rp_id,  # the passkey page's script and links use the name this page came from
         "moving_to": authn.rp_id if authn.other_names and our_name(request) not in (None, authn.rp_id) else None, "csp_nonce": getattr(request.state, "nonce", ""), **ctx})
 
@@ -688,7 +688,7 @@ def login_link(request: Request, t: str = ""):
         return RedirectResponse("/login?error=link", status_code=303)
     member, next_url = used
     response = start_session(request, RedirectResponse(next_url, status_code=303), member, "email link")
-    if our_name(request) and not has_passkey_here(request, member):  # passkeys only work there: offer one (base.html, if this device can make one)
+    if our_name(request) == authn.rp_id and not has_passkey_here(request, member):  # the public name only: one made on an old name breaks when it's dropped (base.html offers it, if this device can make one)
         response.set_cookie(PK_OFFER, "1", samesite="lax", secure=True)  # until the browser closes, Not now, or one is added
     return response
 
