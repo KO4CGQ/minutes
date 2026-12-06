@@ -597,7 +597,7 @@
       return box;
     };
     const row = (x) => {
-      const done = x.status === "done";
+      const done = x.status !== "open", dropped = x.status === "dropped";
       const ta = h("textarea", { rows: 1, "data-format": true, oninput: (e) => grow(e.target),
         onchange: (e) => send(`/business/${x.id}/edit`, { text: e.target.value }) });
       ta.value = x.text;
@@ -615,8 +615,10 @@
       const evBox = eventPick(x.event_key, x.event_at && `${x.event_at[0]}, ${fmtDate(x.event_at[1])}`, (v) => send(`/business/${x.id}/edit`, { event: v }));
       return h("div", { class: "bizitem" + (done ? " done" : "") + (x.overdue ? " overdue" : "") },
         h("div", { class: "row" }, ta,
-          h("button", { class: "btn small" + (done ? "" : " ghost"), title: done ? "Not done after all" : "Mark done",
-            onclick: () => send(`/business/${x.id}/done`, { done: done ? 0 : 1 }) }, done ? [emo("✅", "check"), " Done"] : "Done"),
+          h("button", { class: "btn small" + (done ? "" : " ghost"), title: done ? (dropped ? "Not dropped after all" : "Not done after all") : "Mark done",
+            onclick: () => send(`/business/${x.id}/done`, { done: done ? 0 : 1 }) }, done ? (dropped ? [emo("✖️", "x"), " Dropped"] : [emo("✅", "check"), " Done"]) : "Done"),
+          done ? null : h("button", { class: "btn small ghost", title: "No longer needed: the minutes say Dropped",
+            onclick: () => send(`/business/${x.id}/done`, { done: 1, how: "dropped" }) }, "Drop it"),
           isNew ? h("button", { class: "btn small ghost", title: "Delete (added by mistake)",
             onclick: () => { if (confirm("Delete this item?")) send(`/business/${x.id}/delete`, {}); } }, emo("✖️", "x")) : null),
         h("div", { class: "row meta" }, owner, due, evBox,

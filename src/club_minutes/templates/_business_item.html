@@ -1,7 +1,7 @@
 {# A business item's dialog and its pieces: shared by the Business page and Home. Import with context. #}
 {% from "_icons.html" import icon, emoji %}{% from "_avatar.html" import avatar %}{% from "_pictures.html" import pics, add_form %}{% from "_macros.html" import due_choice %}
 {# after a member's link in an item: back to this item, on Home or Business (Done tab for a done one) #}
-{% macro from_item(x) %}?from={{ 'home' if request.url.path == '/' else 'business' }}&amp;item={{ x.id }}{% if x.status == 'done' %}&amp;tab=done{% endif %}{% endmacro %}
+{% macro from_item(x) %}?from={{ 'home' if request.url.path == '/' else 'business' }}&amp;item={{ x.id }}{% if x.status != 'open' %}&amp;tab=done{% endif %}{% endmacro %}
 {% macro timeline(x, comments=True) %}{# changes (and comments) together, newest first #}
 {% set ev = [] %}{% for e in x.history %}{% set _ = ev.append({'at': e.at, 'e': e}) %}{% endfor %}
 {% if comments %}{% for c in x.comments or [] %}{% set _ = ev.append({'at': c.at, 'c': c}) %}{% endfor %}{% endif %}
@@ -34,7 +34,8 @@
   {{ pics(x.pictures, label="Picture with this item", remove="/business/" ~ x.id ~ "/pictures" if mine else "", back=back) }}
   {% if mine %}{{ add_form("/business/" ~ x.id ~ "/pictures", back, 4 - (x.pictures or [])|length) }}{% endif %}
   {% if mine %}<div class="dacts"><button type="button" class="act" data-toggle="e{{ x.id }}">{{ emoji('✏️', 'pencil') }} Edit</button>
-    <form method="post" action="/business/{{ x.id }}/done" class="inline" data-confirm="Mark this item done? It shows as done in the next minutes, then drops off.">{% if back %}<input type="hidden" name="back" value="{{ back }}">{% endif %}<button class="act">{{ emoji('✅', 'check') }} Mark done</button></form></div>
+    <form method="post" action="/business/{{ x.id }}/done" class="inline" data-confirm="Mark this item done? It shows as done in the next minutes, then drops off.">{% if back %}<input type="hidden" name="back" value="{{ back }}">{% endif %}<button class="act">{{ emoji('✅', 'check') }} Mark done</button></form>
+    <form method="post" action="/business/{{ x.id }}/done" class="inline" data-confirm="Drop this item? It's no longer needed: the next minutes say Dropped, then it drops off."><input type="hidden" name="how" value="dropped">{% if back %}<input type="hidden" name="back" value="{{ back }}">{% endif %}<button class="act">{{ emoji('✖️', 'x') }} Drop it</button></form></div>
   <div class="panel" id="e{{ x.id }}" hidden>
     <form method="post" action="/business/{{ x.id }}/edit" class="modern">{% if back %}<input type="hidden" name="back" value="{{ back }}">{% endif %}
       <label>Item<textarea data-format data-pic="edit" name="text" rows="3" required maxlength="5000" data-count>{{ x.text }}</textarea>

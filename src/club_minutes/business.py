@@ -1,7 +1,7 @@
 """Tracked business items: the fix for follow-ups that get dropped.
 
 Every Old/New Business line is an item with an optional owner and due date. An item stays in Old
-Business every week until it's marked Done; it then appears once more, as done, in that night's
+Business every week until it's marked Done (or Dropped: no longer needed); it then appears once more, as done or dropped, in that night's
 minutes. The minutes' Old and New Business sections are written from here:
 
   New Business  items opened at this meeting
@@ -388,17 +388,20 @@ def notes_for(s: dict, meeting: str) -> list[dict]:
     return [n for n in s["notes"] if n["status"] == "pending" and n["meeting"] <= meeting]
 
 
-def close(s: dict, iid: str, by: str, date: str | None = None) -> dict:
+def close(s: dict, iid: str, by: str, date: str | None = None, how: str = "done") -> dict:
+    """Close an item: how is "done", or "dropped" (no longer needed: the minutes say Dropped, not Done)."""
+    if how not in ("done", "dropped"):
+        raise ValueError("An item is closed as done or dropped.")
     x = get(s, iid)
-    if x["status"] != "done":
-        x["status"], x["closed"] = "done", _date(date) or dt.date.today().isoformat()
-        _note(x, by, "marked done", **({"meeting": date} if date else {}))
+    if x["status"] != how:
+        x["status"], x["closed"] = how, _date(date) or dt.date.today().isoformat()
+        _note(x, by, "marked done" if how == "done" else "dropped", **({"meeting": date} if date else {}))
     return x
 
 
 def reopen(s: dict, iid: str, by: str) -> dict:
     x = get(s, iid)
-    if x["status"] == "done":
+    if x["status"] != "open":
         x["status"], x["closed"] = "open", None
         _note(x, by, "reopened")
     return x
@@ -466,7 +469,7 @@ def line(club: Club, x: dict, date: str, evs: list[dict] | None = None) -> str:
     if evs is not None and (at := event_at(evs, x.get("event"))):
         out += f" (for {at[0]}, {show_date(at[1], 'day')})"
     if x["closed"] and x["closed"] <= date:
-        out += " Done."
+        out += " Dropped." if x["status"] == "dropped" else " Done."
     out += nl + rest
     for c in x.get("comments", []):  # picked for these minutes, or said at this meeting: indented under the item
         if date in (c.get("minutes"), c.get("meeting")):
@@ -514,7 +517,7 @@ def event_at(evs: list[dict], ev: dict | None) -> tuple[str, str] | None:
 def event_items(s: dict, club: Club, eid: str, date: str) -> list[dict]:
     """The items attached to one date of an event, as plain data for pages, feeds and the minutes' snapshot."""
     return [{"id": x["id"], "text": " ".join(plain(x["text"]).split()), "who": club.shown_name(x["owner"]) if x["owner"] else None,
-             "due": x["due"], "done": x["status"] == "done", "owner": x["owner"]}
+             "due": x["due"], "done": x["status"] != "open", "dropped": x["status"] == "dropped", "owner": x["owner"]}
             for x in s["items"] if x.get("event") == {"id": eid, "date": date}]
 
 
@@ -522,7 +525,7 @@ def item_line(i: dict, day: str, mark: bool = True) -> str:
     """One line: "Make a special hat — Jane D, due Dec 12" (the due date only when it isn't the event's day), "Done: " first
     once it's done; mark=False leaves that off for the pages, which show a ✓ Done tag instead."""
     meta = [i["who"], f"due {show_date(i['due'], 'short')}" if i["due"] and i["due"] != day else None]
-    return ("Done: " if mark and i["done"] else "") + i["text"] + (f" — {', '.join(m for m in meta if m)}" if any(meta) else "")
+    return (("Dropped: " if i.get("dropped") else "Done: ") if mark and i["done"] else "") + i["text"] + (f" — {', '.join(m for m in meta if m)}" if any(meta) else "")
 
 
 def view(club: Club, x: dict, today: str, since: str | None = None) -> dict:

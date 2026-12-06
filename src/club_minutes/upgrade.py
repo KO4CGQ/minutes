@@ -229,6 +229,8 @@ def _v9(data: Path) -> None:
     - business items attached to one date of a calendar event (business.json: item["event"]), and minutes that keep
       that link and the event's items as they stood (`<!-- event: … -->`, `<!-- items: … -->`), which 1.3 would show raw;
       such an item can be due a number of days from its event (`due_offset`), which 1.3 wouldn't move with the event.
+    - a business item closed as dropped (status "dropped", a new value beside "done"), which 1.3 would show as open. Nothing
+      existing is converted: every item already has "open" or "done".
     Nothing to reshape, so 1.3 must refuse this data."""
 
 
@@ -240,7 +242,7 @@ STEPS: list[tuple[int, str, Callable[[Path], None]]] = [
     (6, "each member's id is stored in the roster's id column, so a callsign change keeps it: 1.2 would misread a changed callsign", _v6),
     (7, "a cancelled or rescheduled meeting is a record on its calendar series, not a deleted date or a \"No meeting\" entry: 1.2 can't read it", _v7),
     (8, "video meetings moved to the meet plugin (plugins/meet.json, the plugin ticked on, meet.host): 1.2 can't read it", _v8),
-    (9, "each passkey records the name it was made on (passkeys.rp_id), and business items can be attached to a calendar event, also in the minutes: 1.3 can't read it", _v9),
+    (9, "each passkey records the name it was made on (passkeys.rp_id), and business items can be attached to a calendar event (also in the minutes) or closed as dropped: 1.3 can't read it", _v9),
 ]
 CURRENT = 1 + len(STEPS)  # 1: the shape of 1.0.0's data (and 0.x's, which is the same)
 COPY = "before-upgrade"

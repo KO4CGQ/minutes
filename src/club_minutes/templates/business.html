@@ -1,6 +1,6 @@
 {% extends "base.html" %}{% from "_icons.html" import icon, emoji %}{% from "_pictures.html" import pics %}{% from "_avatar.html" import avatar %}{% block title %}Business{% endblock %}{% block body %}
 <h1>Business items</h1>
-<p class="muted">Club business from the meetings: each item comes up in Old Business every week until it's marked done.</p>
+<p class="muted">Club business from the meetings: each item comes up in Old Business every week until it's marked done (or dropped, when it's no longer needed).</p>
 <nav class="tabs">{% for t, label in tabs %}<a href="/business?tab={{ t }}" class="{{ 'on' if tab == t }}">{{ label }}</a>{% endfor %}</nav>
 {% if error %}<p class="msg err">{{ error }}</p>{% endif %}
 {% if note %}<p class="msg ok">{{ note }}</p>{% endif %}
@@ -8,8 +8,8 @@
 {% from "_business_item.html" import timeline, history, shell, chips, open_item, item_script with context %}
 {# Each item is a small card; clicking it opens a dialog with everything else (#i<id> in the address opens it too). #}
 {% macro card(x, extra='') %}
-<article class="card bcard{{ ' overdue' if x.overdue }}{{ ' done' if x.status == 'done' }}" id="i{{ x.id }}" data-open="d{{ x.id }}">
-  <button type="button" class="cardopen" aria-haspopup="dialog"><span class="card-text">{% if x.status == 'done' %}{{ emoji('✅', 'check') }} {% endif %}{{ x.text|firstline }}</span></button>
+<article class="card bcard{{ ' overdue' if x.overdue }}{{ ' done' if x.status != 'open' }}" id="i{{ x.id }}" data-open="d{{ x.id }}">
+  <button type="button" class="cardopen" aria-haspopup="dialog"><span class="card-text">{% if x.status == 'done' %}{{ emoji('✅', 'check') }} {% elif x.status == 'dropped' %}{{ emoji('✖️', 'x') }} {% endif %}{{ x.text|firstline }}</span></button>
   <div class="card-meta">{{ caller() }}{% if (x.comments or [])|length %}<span class="chip">{{ emoji('💬', 'chat') }} {{ x.comments|length }}</span>{% endif %}</div>
 </article>{% endmacro %}
 {% if tab == 'open' %}
@@ -49,9 +49,9 @@
 
 {% elif tab == 'done' %}
 <div class="cards">{% for x in done %}
-{% call card(x) %}{% if x.owner %}<span class="chip">{{ avatar(x.owner, 'xs') }}{{ x.owner_name }}</span>{% endif %}<span class="chip">{{ emoji('✅', 'check') }} done {{ fmt(x.closed) }}</span>{% endcall %}
+{% call card(x) %}{% if x.owner %}<span class="chip">{{ avatar(x.owner, 'xs') }}{{ x.owner_name }}</span>{% endif %}<span class="chip">{% if x.status == 'dropped' %}{{ emoji('✖️', 'x') }} dropped{% else %}{{ emoji('✅', 'check') }} done{% endif %} {{ fmt(x.closed) }}</span>{% endcall %}
 {% call shell(x) %}
-  <div class="card-meta">{% if x.owner %}<span class="chip">{{ avatar(x.owner, 'xs') }}<a href="{{ club.member_url(x.owner) }}?from=business{% if x.status == 'done' %}&amp;tab=done{% endif %}">{{ x.owner_name }}</a></span>{% endif %}<span class="chip">{{ emoji('✅', 'check') }} done {{ fmt(x.closed) }}</span>
+  <div class="card-meta">{% if x.owner %}<span class="chip">{{ avatar(x.owner, 'xs') }}<a href="{{ club.member_url(x.owner) }}?from=business{% if x.status != 'open' %}&amp;tab=done{% endif %}">{{ x.owner_name }}</a></span>{% endif %}<span class="chip">{% if x.status == 'dropped' %}{{ emoji('✖️', 'x') }} dropped{% else %}{{ emoji('✅', 'check') }} done{% endif %} {{ fmt(x.closed) }}</span>
     <span class="chip">{{ emoji('📅', 'calendar') }} {% if is_meeting(x.opened) %}first mentioned <a href="/meetings/{{ x.opened }}?from=business">{{ fmt(x.opened) }}</a>{% else %}added {{ fmt(x.opened) }}{% endif %}</span></div>
   {% if leader or x.owner == me.id %}<div class="dacts"><form method="post" action="/business/{{ x.id }}/done" class="inline"><input type="hidden" name="done" value="0"><button class="act">{{ emoji('🔄', 'refresh') }} Reopen</button></form></div>{% endif %}
   {{ history(x, True) }}

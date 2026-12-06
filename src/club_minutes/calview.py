@@ -164,7 +164,7 @@ def entries(club: Club, archive, viewer: str | None, lo: dt.date, hi: dt.date, p
             if x.end >= lo and x.start <= hi:
                 x.key = d.isoformat()
                 if attached and not rec.get("cancelled"):
-                    x.items = [{"id": i["id"], "line": business.item_line(i, x.start.isoformat()), "body": business.item_line(i, x.start.isoformat(), mark=False), "done": i["done"], "text": " ".join(business.plain(i["text"]).split()), "mine": i["owner"] == viewer, "rel": i["id"] in rel, "due": i["due"]}
+                    x.items = [{"id": i["id"], "line": business.item_line(i, x.start.isoformat()), "body": business.item_line(i, x.start.isoformat(), mark=False), "done": i["done"], "dropped": i["dropped"], "text": " ".join(business.plain(i["text"]).split()), "mine": i["owner"] == viewer, "rel": i["id"] in rel, "due": i["due"]}
                                for i in business.event_items(attached, club, e["id"], x.key)]
                 out.append(x)
     minutes = []  # the minutes' dated Upcoming Events, on the calendar the leader picked (Club events by default)

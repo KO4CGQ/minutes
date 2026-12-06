@@ -186,6 +186,15 @@ def test_cancelling_unties_only_what_is_asked_and_a_kept_item_stays_on_planning(
     assert len(hit.items) == 1 and hit.items[0]["line"].startswith("Hat for")  # back under the meeting
 
 
+def test_cancelling_can_drop_a_tied_item(monkeypatch):
+    monkeypatch.setattr(meetings, "_notify", lambda *a: None)
+    e, s = night("2026-11-17")
+    iid = s["items"][0]["id"]
+    meetings.cancel(club(), e["id"], "2026-11-17", "", "sec", drop=[iid])
+    x = business.load()["items"][0]
+    assert x["status"] == "dropped" and x["closed"] and x["history"][-1]["what"] == "dropped" and x["history"][-1]["by"] == "sec"
+
+
 def test_only_an_officer_or_the_owner_of_every_item_unties_or_deletes(tmp_path, monkeypatch):
     from urllib.parse import unquote
     t, as_ = signed_in(tmp_path, monkeypatch, "lee")
@@ -195,17 +204,17 @@ def test_only_an_officer_or_the_owner_of_every_item_unties_or_deletes(tmp_path, 
     as_("lee")  # a leader, not an officer, and not the owner: cancelling goes ahead, the item stays tied
     page = t.get("/calendar?start=2026-11-17").text
     assert "an officer can untie them" in page
-    t.post("/calendar/meeting/cancel", data={**day, "untie": iid})
+    t.post("/calendar/meeting/cancel", data={**day, "tie": f"untie:{iid}"})
     assert events.load()[0]["changes"] and business.load()["items"][0]["event"]
     t.post("/calendar/meeting/restore", data=day)
     as_("sec")
     page = t.get("/calendar?start=2026-11-17").text
-    assert f'name="untie" value="{iid}"' in page
+    assert f'value="untie:{iid}"' in page and f'value="drop:{iid}"' in page
     assert 'data-confirm="Take “Hat for 2026-11-17” off this event?' in page  # Detach asks first, naming the item
     assert "its due date was set from the event, so it's cleared" in page  # and says the due date goes with it
     assert f'name="back" value="/calendar?start=2026-11-17#e-{e["id"]}@2026-11-17"' in page  # back with the window open
     assert '<details class="edit evadd" name="evadd' in page  # new and attach: a pair, opening one closes the other
-    t.post("/calendar/meeting/cancel", data={**day, "untie": iid})
+    t.post("/calendar/meeting/cancel", data={**day, "tie": f"untie:{iid}"})
     assert "event" not in business.load()["items"][0] and business.load()["items"][0]["due"] is None  # due on the event's day: cleared
     _, e, s = hunt("2026-11-17")  # a plain event now: deleting it
     one = {"id": e["id"], "scope": "all"}
