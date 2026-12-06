@@ -281,7 +281,7 @@
 <p class="hint">On community reports, business items and comments (up to 4 on each). Each is shrunk to 1600 px when saved, so a big photo ends up small; the largest file anyone can upload is on <a href="/admin/security/uploads">Security → Uploads</a>.</p>
 </div>
 <div class="card sitesec"><h2>Supporting Club Minutes {{ origin('club.supports_app') }}</h2>
-<label class="check"><input type="checkbox" name="supports_app" value="1"{{ ' checked' if club.info.get('supports_app') }}> <span><b>The club supports Club Minutes</b><br><span class="muted small">This club, {{ club.label }}, gives toward the maintenance and development of this app (<a href="https://github.com/sponsors/jflattery">GitHub Sponsors</a> or <a href="https://ko-fi.com/jflattery">Ko-fi</a>): the menu's Support Club Minutes link goes away for everyone, the PDFs drop their small "Made with Club Minutes" credit, and the About page thanks the club instead.</span></span></label>
+<label class="check"><input type="checkbox" name="supports_app" value="1"{{ ' checked' if club.info.get('supports_app') }}> <span><b>The club supports Club Minutes</b><br><span class="muted small">This club, {{ club.label }}, gives toward the maintenance and development of this app (<a href="https://github.com/sponsors/jflattery">GitHub Sponsors</a> or <a href="https://ko-fi.com/jflattery">Ko-fi</a>): the menu's Support Club Minutes link goes away for everyone, the PDFs and the sign-in page drop their small "Made with Club Minutes" credit, and the About page thanks the club instead.</span></span></label>
 </div>
 <p class="row"><button class="btn">Save</button> <button type="button" class="btn ghost" data-discard hidden>Discard changes</button></p>
 </form>

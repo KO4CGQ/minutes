@@ -659,7 +659,7 @@ def brand_picture(name: str):
 def login_page(request: Request, next: str = "/", sent: int = 0, error: str = "", note: str = ""):
     if request.state.member:
         return RedirectResponse(_safe_next(next), status_code=303)
-    return page(request, "login.html", next=_safe_next(next), sent=sent, error=error, note=LOGIN_NOTES.get(note, ""))
+    return page(request, "login.html", next=_safe_next(next), sent=sent, error=error, note=LOGIN_NOTES.get(note, ""), project_url=pdfmod.PROJECT_URL)
 
 
 LOGIN_NOTES = {"email": "Your email has changed, and you're signed out everywhere: sign in again."}  # codes, never text from the link
