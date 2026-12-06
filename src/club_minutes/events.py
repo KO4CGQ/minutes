@@ -5,7 +5,8 @@ events.json in the data folder: {"events": [event, ...]}. An event:
     start: "YYYY-MM-DD" (all day) or "YYYY-MM-DDTHH:MM", end: the same forms or None (the first date's end),
     repeat: None or {"freq": "daily" | "weekly" | "monthly" | "monthly_weekday" | "yearly" | "yearly_weekday", "interval": 1,
                      "last": False, "until": "YYYY-MM-DD" or None, "weeks": [1, 3] (monthly_weekday on several weeks:
-                     the 1st and 3rd Tuesday; with it, "last" adds the last one)},
+                     the 1st and 3rd Tuesday; with it, "last" adds the last one), "days": [1, 3] (weekly on several days,
+                     Monday 0: Tuesday and Thursday), "count": 10 (it ends after that many dates: "until" is the last one)},
     skip: [dates taken out of a repeating event], changes: {date: {title, where, notes, start, end}} (one date changed),
     tz: the IANA time zone start/end are in (timed events), when not the club's (club.yaml timezone), e.g. "UTC",
     uid: the .ics UID it was imported from, if any,
@@ -33,8 +34,12 @@ from . import atomic, auth
 from .club import DATA, show_date
 
 CALS = {"events": "Club events", "planning": "Planning", "community": "Community"}
-REPEATS = ("", "daily", "weekly", "biweekly", "monthly", "monthly_weekday", "monthly_last", "monthly_weeks", "yearly",
+WEEKSETS = {"weekend": (5, 6), "mwf": (0, 2, 4), "tuth": (1, 3), "weekdays": (0, 1, 2, 3, 4)}  # the form's "on Saturday & Sunday" and the like
+REPEATS = ("", "daily", "weekly", "biweekly", *WEEKSETS, "weekly_days", "monthly", "monthly_weekday", "monthly_last", "monthly_weeks", "yearly",
            "yearly_weekday")  # the form's choices
+UNITS = {"daily": "day", "weekly": "week", "biweekly": "week", **dict.fromkeys(WEEKSETS, "week"), "weekly_days": "week", "monthly": "month",
+         "monthly_weekday": "month", "monthly_last": "month", "monthly_weeks": "month", "yearly": "year", "yearly_weekday": "year"}  # the form's "every 2 [week]": which choices go with each
+DAYNAMES = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
 SCOPES = {"this": "This date only", "following": "This and following dates", "all": "Every date"}
 ORDINAL = {1: "1st", 2: "2nd", 3: "3rd", 4: "4th"}
 ONLINE_RE = re.compile(r"https?://[^\s<>\"']+")  # only a web link: it becomes a link's href
@@ -114,21 +119,32 @@ def length(e: dict) -> dt.timedelta:
     return _dt(e["end"]) - _dt(e["start"]) if e.get("end") else dt.timedelta(0)
 
 
+def _and(names: list[str]) -> str:
+    return " & ".join(names) if len(names) < 3 else f"{', '.join(names[:-1])} & {names[-1]}"
+
+
 def repeat_label(start: str, r: dict | None) -> str:
     if not r:
         return "Doesn't repeat"
     d = _dt(start)
+    n = r.get("interval", 1)
+    ends = f", {r['count']} times" if r.get("count") else f", until {show_date(_dt(r['until']).date())}" if r.get("until") else ""
     if r.get("weeks"):  # "Monthly on the 1st, 3rd and last Tuesday"
         names = [ORDINAL[k] for k in r["weeks"]] + (["last"] if r.get("last") else [])
-        return f"Monthly on the {', '.join(names[:-1])} and {names[-1]} {d:%A}".replace("the  and ", "the ") + (
-            f", until {show_date(_dt(r['until']).date())}" if r.get("until") else "")
+        every = f"Monthly on the {', '.join(names[:-1])} and {names[-1]} {d:%A}".replace("the  and ", "the ")
+        return every.replace("Monthly", f"Every {n} months" if n > 1 else "Monthly") + ends
+    if r.get("days"):  # "Every week on Tuesday & Thursday", "Every 2 weeks on weekdays"
+        on = "weekdays" if tuple(r["days"]) == WEEKSETS["weekdays"] else _and([DAYNAMES[k] for k in r["days"]])
+        return f"Every {'week' if n == 1 else f'{n} weeks'} on {on}{ends}"
     every = {"daily": "Every day" if r.get("interval", 1) == 1 else f"Every {r['interval']} days",
              "weekly": f"Every {d:%A}" if r.get("interval", 1) == 1 else f"Every {r['interval']} weeks on {d:%A}",
              "monthly": f"Monthly on the {d.day}{'th' if 10 <= d.day % 100 <= 20 else {1: 'st', 2: 'nd', 3: 'rd'}.get(d.day % 10, 'th')}",
              "monthly_weekday": f"Monthly on the {'last' if r.get('last') else ORDINAL.get((d.day - 1) // 7 + 1, 'last')} {d:%A}",
              "yearly": f"Every year on {show_date(d.date(), 'long')}",
              "yearly_weekday": f"Every year on the {'last' if r.get('last') else ORDINAL.get((d.day - 1) // 7 + 1, 'last')} {d:%A} of {d:%B}"}[r["freq"]]
-    return every + (f", until {show_date(_dt(r['until']).date())}" if r.get("until") else "")
+    if n > 1:  # every 3 months, every 2 years
+        every = every.replace("Monthly", f"Every {n} months").replace("Every year", f"Every {n} years")
+    return every + ends
 
 
 def _nth_weekday(year: int, month: int, weekday: int, n: int, last: bool) -> dt.date | None:
@@ -149,7 +165,13 @@ def dates(e: dict, lo: dt.date, hi: dt.date) -> list[dt.date]:
     until = min(hi, dt.date.fromisoformat(r["until"])) if r.get("until") else hi
     lo = max(lo - dt.timedelta(days=span), first)
     out, n = [], r.get("interval", 1)
-    if r["freq"] in ("weekly", "daily"):
+    if r.get("days"):  # weekly on several days: every n-th week from the start's, each of its days
+        monday = first - dt.timedelta(days=first.weekday())
+        w = monday + dt.timedelta(days=max(0, (lo - monday).days // (7 * n)) * 7 * n)
+        while w <= until:
+            out += [d for k in r["days"] if lo <= (d := w + dt.timedelta(days=k)) <= until]
+            w += dt.timedelta(days=7 * n)
+    elif r["freq"] in ("weekly", "daily"):
         step = (7 if r["freq"] == "weekly" else 1) * n
         k = max(0, -(-((lo - first).days) // step))
         d = first + dt.timedelta(days=k * step)
@@ -175,6 +197,25 @@ def dates(e: dict, lo: dt.date, hi: dt.date) -> list[dt.date]:
             i += 1
     skip = set(e.get("skip", []))
     return [d for d in out if d.isoformat() not in skip]
+
+
+def last_of(start: str, repeat: dict, count: int) -> str | None:
+    """The date of a repeat's count-th date ("occurs 10 times"; skipped dates count too), as its until."""
+    r = {**repeat, "until": None}
+    first = _dt(start).date()
+    per = 1 if r.get("days") or r["freq"] == "daily" else 7 if r["freq"] == "weekly" else 31 if r["freq"].startswith("monthly") else 366
+    hi = min(dt.date(9999, 12, 31) - dt.timedelta(days=400), first + dt.timedelta(days=per * r.get("interval", 1) * count * (7 if r.get("days") else 1) + 31))
+    got = dates({"start": start, "end": None, "repeat": r}, first, hi)
+    return got[min(count, len(got)) - 1].isoformat() if got else None
+
+
+def nearby(e: dict, d: dt.date) -> tuple[dt.date | None, dt.date | None]:
+    """A repeating event's dates before and after its date d (original dates; deleted ones left out)."""
+    r = e.get("repeat") or {}
+    far = dt.timedelta(days=366 * r.get("interval", 1) + 31)  # a yearly one every n years is the furthest apart
+    before = dates(e, d - far, d - dt.timedelta(days=1))
+    after = dates(e, d + dt.timedelta(days=1), d + far)
+    return before[-1] if before else None, after[0] if after else None
 
 
 def reach(e: dict) -> dt.timedelta:
@@ -232,6 +273,13 @@ def from_form(f: dict, club_tz: str = "") -> dict:
     if t and tz and tz not in ZONES:
         raise ValueError("Pick a time zone from the list, like UTC or America/Chicago.")
     rep = f.get("repeat") or ""
+    if "unit" in f:  # the form's Repeat row: a switch, "every [2] [week]", then what that unit allows, and when it ends
+        rep = "" if not f.get("repeat_on") else rep if UNITS.get(rep) == f["unit"] else \
+            {"day": "daily", "week": "weekly", "month": "monthly", "year": "yearly"}.get(f["unit"], "?")  # a unit changed without JavaScript
+        f = {**f, "repeat_until": f.get("repeat_until") if f.get("ends") == "until" else ""}
+    count = str(f.get("count") or "").strip() if f.get("ends") == "count" else ""
+    if count and not (count.isdigit() and 1 <= int(count) <= 999):
+        raise ValueError("It occurs 1 to 999 times.")
     if rep not in REPEATS:
         raise ValueError("Pick how it repeats.")
     repeat = None
@@ -239,8 +287,12 @@ def from_form(f: dict, club_tz: str = "") -> dict:
         until = f.get("repeat_until") or None
         if until and until < day.isoformat():
             raise ValueError("It stops repeating before it starts.")
-        repeat = {"freq": {"biweekly": "weekly", "monthly_last": "monthly_weekday", "monthly_weeks": "monthly_weekday"}.get(rep, rep),
-                  "interval": 2 if rep == "biweekly" else 1, "last": rep == "monthly_last" or (rep == "yearly_weekday" and day.day > 28), "until": until}
+        every, num = f.get("every") or "1", str(f.get("interval") or "").strip()  # form_values gives a number
+        n = 2 if rep == "biweekly" else int(every) if every in ("1", "2") else int(num) if num.isdigit() else 0
+        if not 1 <= n <= 99:
+            raise ValueError("Repeat every 1 to 99 days, weeks, months or years.")
+        repeat = {"freq": "weekly" if UNITS[rep] == "week" else {"monthly_last": "monthly_weekday", "monthly_weeks": "monthly_weekday"}.get(rep, rep),
+                  "interval": n, "last": rep == "monthly_last" or (rep == "yearly_weekday" and day.day > 28), "until": until}
         if rep == "monthly_weeks":
             weeks, last = [k for k in (1, 2, 3, 4) if f.get(f"week{k}")], bool(f.get("week_last"))
             if not weeks and not last:
@@ -249,6 +301,14 @@ def from_form(f: dict, club_tz: str = "") -> dict:
             if nth not in weeks and not (last and is_last):
                 raise ValueError(f"It starts on the {'last' if is_last else ORDINAL[nth]} {day:%A}: tick that week too.")
             repeat.update(weeks=weeks, last=last)
+        if rep in WEEKSETS or rep == "weekly_days":
+            days = list(WEEKSETS.get(rep) or [k for k in range(7) if f.get(f"day{k}")])
+            if day.weekday() not in days:
+                raise ValueError(f"It starts on a {day:%A}: tick {day:%A} too.")
+            if days != [day.weekday()]:
+                repeat["days"] = days
+        if count:
+            repeat.update(count=int(count), until=last_of(start, repeat, int(count)))
     online = (f.get("online") or "").strip()[:500]
     if online and not ONLINE_RE.fullmatch(online):
         raise ValueError("The online link starts with https:// (copy it from the meeting app's invite).")
@@ -261,13 +321,18 @@ def form_values(e: dict, d: str | None) -> dict:
     """The form's fields for an event (on date d, for a repeating one)."""
     o = occurrence(e, dt.date.fromisoformat(d)) if d else e
     r = e.get("repeat")
-    rep = ("" if not r else "monthly_weeks" if r.get("weeks") else "biweekly" if r.get("interval") == 2 and r["freq"] == "weekly"
-           else "monthly_last" if r.get("last") and r["freq"] == "monthly_weekday" else r["freq"])
+    days = tuple((r or {}).get("days") or ())
+    rep = ("" if not r else "monthly_weeks" if r.get("weeks") else "monthly_last" if r.get("last") and r["freq"] == "monthly_weekday" else
+           next((k for k, v in WEEKSETS.items() if v == days), "weekly_days") if days else r["freq"])
+    n = (r or {}).get("interval", 1)
+    wd = dt.date.fromisoformat(o["start"][:10]).weekday()
     weeks = {f"week{k}": k in (r or {}).get("weeks", []) for k in (1, 2, 3, 4)} | {"week_last": bool(r and r.get("weeks") and r.get("last"))}
+    weeks |= {f"day{k}": k in (days or (wd,)) for k in range(7)}  # the day boxes: the start's day ticked unless it has several
     end = o.get("end") or ""
     return {"title": o["title"], "where": o.get("where", ""), "online": o.get("online", ""), "notes": o.get("notes", ""), "cal": e["cal"],
             "date": o["start"][:10], "time": o["start"][11:16], "end_date": end[:10] if end[:10] != o["start"][:10] else "",
-            "end_time": end[11:16], "repeat": rep, "tz": e.get("tz") or "", "repeat_until": (r or {}).get("until") or "", "quiet": quiet(e),
+            "end_time": end[11:16], "repeat": rep, "repeat_on": bool(rep), "unit": UNITS.get(rep, "week"), "every": str(n) if n in (1, 2) else "n",
+            "interval": n, "ends": "count" if (r or {}).get("count") else "until" if (r or {}).get("until") else "forever", "count": (r or {}).get("count") or 10, "tz": e.get("tz") or "", "repeat_until": (r or {}).get("until") or "", "quiet": quiet(e),
             "meeting": bool(e.get("meeting")), "chow": e.get("chow", True) if e.get("meeting") else False, **weeks}
 
 
@@ -280,7 +345,8 @@ def add(evs: list[dict], cal: str, v: dict, by: str) -> dict:
 def follow(evs: list[dict], items: list[dict] | None, eid: str, to: str | None = None, shift: int = 0, since: str = "") -> None:
     """Business items attached to dates of event eid (from `since` on) follow a change: to event `to` (a series split in
     two) and `shift` days on (a series given new days). One whose date no longer exists on the event (deleted, skipped, or
-    outside the new pattern) is loosened: it stays a business item, due date kept, with no event."""
+    outside the new pattern) is loosened: it stays a business item with no event, keeping a due date set by hand (one
+    set from the event goes with it)."""
     for x in items or []:
         ev = x.get("event")
         if not ev or ev["id"] != eid or ev["date"] < since:
@@ -291,7 +357,8 @@ def follow(evs: list[dict], items: list[dict] | None, eid: str, to: str | None =
             x["event"] = {"id": e["id"], "date": day.isoformat()}
         else:
             del x["event"]
-            x.pop("due_offset", None)  # a fixed date from now on
+            if x.pop("due_offset", None) is not None:  # due from the event: no event, no due date
+                x["due"] = None
     redue(evs, items)
 
 
@@ -325,7 +392,7 @@ def change(evs: list[dict], eid: str, d: str | None, cal: str, v: dict, scope: s
             raise ValueError("To move one date to another calendar, choose This and following dates or Every date.")
         if "T" in v["start"] and v.get("tz") != e.get("tz"):
             raise ValueError("Unable to change the time zone of a single date in a series; choose This and following dates or Every date.")
-        same = lambda r: r and (r["freq"], r.get("interval", 1), r.get("until"), r.get("weeks")) or None
+        same = lambda r: r and (r["freq"], r.get("interval", 1), r.get("until"), r.get("weeks"), r.get("days")) or None
         if same(v.get("repeat")) != same(e["repeat"]):
             raise ValueError("To change how it repeats, choose This and following dates or Every date.")
         e["changes"][d] = {k: v[k] for k in FIELDS if k in v}
@@ -354,7 +421,7 @@ def change(evs: list[dict], eid: str, d: str | None, cal: str, v: dict, scope: s
         follow(evs, items, eid, shift=(_dt(e["start"]).date() - was_first).days if redated else 0)
         return
     old_until = e["repeat"].get("until")
-    e["repeat"] = {**e["repeat"], "until": (dt.date.fromisoformat(d) - dt.timedelta(days=1)).isoformat()}
+    e["repeat"] = {**{k: x for k, x in e["repeat"].items() if k != "count"}, "until": (dt.date.fromisoformat(d) - dt.timedelta(days=1)).isoformat()}  # cut short: ends on a date now
     later = {k: x for k, x in e["changes"].items() if k >= d}
     e["changes"] = {k: x for k, x in e["changes"].items() if k < d}
     rest = {"id": secrets.token_hex(5), **{k: x for k, x in e.items() if k not in ("id", "uid", "changes", "skip")}, **moved,
@@ -378,7 +445,7 @@ def delete(evs: list[dict], eid: str, d: str | None, scope: str = "all", items: 
         e.setdefault("skip", []).append(d)
         e["changes"].pop(d, None)
     elif e.get("repeat") and d and scope == "following" and d != first:
-        e["repeat"] = {**e["repeat"], "until": (dt.date.fromisoformat(d) - dt.timedelta(days=1)).isoformat()}
+        e["repeat"] = {**{k: x for k, x in e["repeat"].items() if k != "count"}, "until": (dt.date.fromisoformat(d) - dt.timedelta(days=1)).isoformat()}
     else:
         evs.remove(e)
     follow(evs, items, eid)
@@ -506,9 +573,7 @@ def _repeat(rule: str, start: dt.datetime, tz: ZoneInfo) -> tuple[dict | None, s
     if "UNTIL" in r:
         out["until"] = _when(r["UNTIL"], {}, tz)[0].date().isoformat()
     elif "COUNT" in r:
-        probe = {"start": start.isoformat(), "end": None, "repeat": {**out, "until": None}}
-        got = dates(probe, start.date(), start.date() + dt.timedelta(days=366 * 30))
-        out["until"] = got[min(int(r["COUNT"]), len(got)) - 1].isoformat() if got else None
+        out["until"] = last_of(start.isoformat(), out, int(r["COUNT"]))
     return out, None
 
 

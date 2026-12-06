@@ -3933,10 +3933,15 @@ def _calendar(request: Request, view: str, start: str, month: str, mid: str | No
         for d in e.days(lo, hi):
             by_day.setdefault(d, []).append(e)
     kinds = {k: v for k, v in calview.kinds(archive.club).items() if not public or k in calview.public_kinds(archive.club)}
-    repeats = {e["id"]: events.repeat_label(e["start"], e["repeat"]) for e in events.load() if e.get("repeat")}
+    series = {e["id"]: e for e in events.load() if e.get("repeat")}
+    repeats = {k: events.repeat_label(e["start"], e["repeat"]) for k, e in series.items()}
+    for x in items:  # the window's Previous and Next occurrence
+        if x.key and x.id in series:
+            e = series[x.id]
+            x.near = tuple((y.isoformat(), events.occurrence(e, y)["start"][:10]) if y else None for y in events.nearby(e, dt.date.fromisoformat(x.key)))
     return page(request, "calendar.html", view=view, lo=lo, hi=hi, first=first, today=today, by_day=by_day, note=CALENDAR_NOTES.get(request.query_params.get("note", ""), ""), public=public,
                 items=items, chat_cancel=webhooks.active("meeting_cancelled"), chat_move=webhooks.active("meeting_moved"), repeats=repeats, weekdays=[dt.date(2024, 1, 1 + (ws + i) % 7).strftime("%a") for i in range(7)],
-                kinds=kinds, base="/calendar/public" if public else "/calendar",
+                kinds=kinds, base="/calendar/public" if public else "/calendar", scopes=events.SCOPES,
                 can_edit=not public and can_edit_calendar_now(request), can_moderate=not public and moderates(request),
                 can_attach=(attach := not public and manages_business(request)),
                 open_items=_open_unattached() if attach else [], member_names=_member_names() if attach else [],
@@ -4052,26 +4057,35 @@ def _delete_notes(request: Request, id: str, d: str) -> tuple | None:
 
 
 def _event_form(request: Request, f: dict, id: str = "", d: str = "", error: str = "", repeats: bool = False, status: int = 200):
+    try:
+        day = dt.date.fromisoformat((f.get("date") or "")[:10])
+    except ValueError:  # none, or a refused one that isn't a date
+        day = dt.date.today()
     r = page(request, "calendar_edit.html", f=f, id=id, d=d, del_items=_delete_notes(request, id, d) if id else [], cals=events.CALS, error=error, repeats=repeats, scopes=events.SCOPES,
-             repeat_choices=_repeat_choices(f.get("date") or dt.date.today().isoformat()), zones=events.ZONES, club_tz=_club_tz(),
+             repeat_choices=_repeat_choices(day.isoformat()), wd=str(day.weekday()), zones=events.ZONES, club_tz=_club_tz(),
              plugin_links=[(label, base_url(request) + url if url.startswith("/") else url) for label, url in plugins.calendar_links(archive.club)])
     r.status_code = status
     return r
 
 
-def _repeat_choices(day: str) -> list[tuple[str, str]]:
-    """The Repeats menu, worded for the start day ("Monthly on the 2nd Tuesday")."""
-    start = day[:10]
-    lab = lambda freq, **k: events.repeat_label(start, {"freq": freq, "interval": 1, "last": False, "until": None, **k})
-    return [("", "Doesn't repeat"), ("daily", lab("daily")), ("weekly", lab("weekly")), ("biweekly", lab("weekly", interval=2)),
-            ("monthly_weekday", lab("monthly_weekday")), ("monthly_last", lab("monthly_weekday", last=True)),
-            ("monthly_weeks", f"Monthly on some {dt.date.fromisoformat(start):%A}s (pick the weeks)"),
-            ("monthly", lab("monthly")), ("yearly", lab("yearly")), ("yearly_weekday", lab("yearly_weekday"))]
+def _repeat_choices(day: str) -> list[tuple[str, str, str, str]]:
+    """The Repeat row's last menu (value, unit, words, the weekdays it's for: "" for any), worded for the start day:
+    "every [month] [on the 2nd Tuesday]", "every [week] [on Tuesday & Thursday]" (offered only for a Tuesday or Thursday)."""
+    d = dt.date.fromisoformat(day[:10])
+    th = lambda x: f"{x}{'th' if 10 <= x % 100 <= 20 else {1: 'st', 2: 'nd', 3: 'rd'}.get(x % 10, 'th')}"
+    nth = events.ORDINAL.get((d.day - 1) // 7 + 1, "last")
+    sets = [(k, "week", "on weekdays" if k == "weekdays" else "on " + events._and([events.DAYNAMES[x] for x in v]), ",".join(map(str, v)))
+            for k, v in events.WEEKSETS.items()]
+    return [("daily", "day", "every day", ""), ("weekly", "week", f"on {d:%A}", ""), *sets, ("weekly_days", "week", "on (select days)", ""),
+            ("monthly", "month", f"on the {th(d.day)}", ""), ("monthly_weekday", "month", f"on the {nth} {d:%A}", ""), ("monthly_last", "month", f"on the last {d:%A}", ""),
+            ("monthly_weeks", "month", f"on some {d:%A}s (pick the weeks)", ""), ("yearly", "year", f"on {d:%B} {d.day}", ""),
+            ("yearly_weekday", "year", f"on the {nth} {d:%A} of {d:%B}", "")]
 
 
 @app.get("/calendar/edit", response_class=HTMLResponse)
-def calendar_edit(request: Request, id: str = "", d: str = "", date: str = "", cal: str = "events", mid: str = Depends(me)):
-    """Add an event (no id), or change one (on date d, for a repeating event)."""
+def calendar_edit(request: Request, id: str = "", d: str = "", date: str = "", cal: str = "events", scope: str = "", mid: str = Depends(me)):
+    """Add an event (no id), or change one (on date d, for a repeating event: scope is which dates, picked on the
+    Calendar's Edit; not given, the form asks on Save)."""
     _calendar_editor(request)
     if not id:
         try:
@@ -4084,7 +4098,8 @@ def calendar_edit(request: Request, id: str = "", d: str = "", date: str = "", c
     except KeyError:
         raise HTTPException(404, "That event isn't on the calendar any more.")
     try:
-        return _event_form(request, events.form_values(e, d or None), id, d, repeats=bool(e.get("repeat")))
+        f = events.form_values(e, d or None) | {"scope": scope if scope in events.SCOPES and d and e.get("repeat") else ""}
+        return _event_form(request, f, id, d, repeats=bool(e.get("repeat")))
     except ValueError:  # d isn't a date
         raise HTTPException(404)
 
@@ -4097,11 +4112,15 @@ MEETING_LEADERS = "Meeting nights are cancelled or moved with Cancel or Move, by
 async def calendar_save(request: Request, mid: str = Depends(me)):
     _calendar_editor(request)
     f = dict((await request.form()).items())
+    if f.get("allday"):  # the form's All day: its time boxes are only hidden, so their values are dropped here
+        f["time"] = f["end_time"] = ""
     eid, d, cal, scope = f.get("id", ""), f.get("d", ""), f.get("cal", ""), f.get("scope") or "all"
     if cal not in events.CALS or scope not in events.SCOPES:
         raise HTTPException(404)
     try:
         v = events.from_form(f, _club_tz())
+        if eid and d and scope == "this":  # one date: the form leaves out the Repeat row; the series' stays
+            v["repeat"] = events.get(events.load(), eid).get("repeat")
         meeting = bool(f.get("meeting")) and cal == "events" and bool(v["repeat"])  # a repeating Club events entry
         if meeting or eid:
             v["meeting"] = meeting

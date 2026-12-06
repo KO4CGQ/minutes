@@ -256,7 +256,7 @@ def edit(s: dict, iid: str, by: str, meeting: str | None = None, **fields) -> di
     and new value in the item's history, with the meeting it was made at (if any)."""
     x = get(s, iid)
     changes = {}
-    old_off, given, on_day = x.get("due_offset"), "due_rel" in fields, False  # due_rel: "1 week before the event"; empty makes it a fixed date
+    old_off, given = x.get("due_offset"), "due_rel" in fields  # due_rel: "1 week before the event"; empty makes it a fixed date
     off = offset(fields.pop("due_rel", None))
     if off is not None:
         fields.pop("due", None)
@@ -269,12 +269,11 @@ def edit(s: dict, iid: str, by: str, meeting: str | None = None, **fields) -> di
             v = _date(v)
         elif k == "owner":
             v = v or None
-        elif k == "event":  # "id@date" attaches, "" detaches
+        elif k == "event":  # "id@date" attaches (the due date left as it is), "" detaches
             v = _event(v)
-            if v and "due" not in fields and not x["due"]:  # a new link starts the due date at the event's day
-                changes["due"] = [None, v["date"]]
-                x["due"] = v["date"]
-                on_day = True
+            if not v and x.get("event") and old_off is not None and "due" not in fields and not given and x["due"]:
+                changes["due"] = [x["due"], None]  # a due date set from the event goes with it; one set by hand stays
+                x["due"] = None
         else:
             continue
         if x.get(k) != v:
@@ -286,8 +285,6 @@ def edit(s: dict, iid: str, by: str, meeting: str | None = None, **fields) -> di
         if not x.get("event"):
             raise ValueError("A due date relative to an event needs the item tied to an event.")
         x["due_offset"] = off
-    elif on_day:
-        x["due_offset"] = 0  # attached with no due date: the event's day, moving with it
     elif given or "due" in changes or not x.get("event"):
         x.pop("due_offset", None)  # a fixed date again (or no event): the due date stays as it is
     if x.get("event") and x.get("due_offset") is not None and (due := _rel_due(x["event"], x["due_offset"])) != x["due"]:

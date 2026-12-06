@@ -380,6 +380,126 @@ def test_a_business_card_opens_its_dialog_and_comes_back_after_a_comment(tmp_pat
 
 
 @pytest.mark.parametrize("engine", ENGINES)
+def test_edit_and_add_open_the_event_form_in_the_calendars_window(tmp_path, monkeypatch, engine):
+    sync_api = pytest.importorskip("playwright.sync_api")
+    from fastapi.testclient import TestClient
+
+    from club_minutes import events, web
+    club = Club(FIX / "test-club.yaml", roster=[{"id": "n0admn", "first": "Amy", "last": "Appleseed", "email": "amy@example.org", "role": "President", "officer": True}])
+    a = Auth(club, tmp_path / "auth.sqlite")
+    monkeypatch.setattr(web, "authn", a)
+    monkeypatch.setattr(web.archive, "club", club)
+    c = TestClient(web.app)
+    c.cookies.set(web.COOKIE, a.new_session("n0admn"))
+    day = (dt.date.today() + dt.timedelta(days=3)).isoformat()
+    assert c.post("/calendar/save", data={"cal": "events", "title": "Antenna party", "date": day}, follow_redirects=False).status_code == 303
+    assert c.post("/calendar/save", data={"cal": "events", "title": "Net night", "date": day, "time": "20:00", "repeat": "weekly"},
+                  follow_redirects=False).status_code == 303
+    assert c.post("/calendar/save", data={"cal": "events", "title": "Hamfest", "date": day, "time": "09:00", "end_time": "10:00", "allday": "1"},
+                  follow_redirects=False).status_code == 303
+    assert len(next(e for e in events.load() if e["title"] == "Hamfest")["start"]) == 10  # All day: the hidden times dropped
+
+    def serve(route):
+        r = c.request(route.request.method, route.request.url.replace("http://testserver", ""), follow_redirects=False,
+                      content=route.request.post_data_buffer, headers=route.request.headers)
+        route.fulfill(status=r.status_code, headers=dict(r.headers), body=r.content)
+
+    with sync_api.sync_playwright() as p:
+        try:
+            browser = getattr(p, engine).launch()
+        except Exception as e:  # noqa: BLE001
+            pytest.skip(f"no {engine} for Playwright: {e}")
+        page = browser.new_page(viewport={"width": 375, "height": 800})
+        page.route("http://testserver/**", serve)
+        errors = []
+        page.on("pageerror", lambda e: errors.append(str(e)))
+        page.goto("http://testserver/calendar?view=agenda")
+        m = page.locator("#calmodal")
+        page.click("button.calopen >> text=Antenna party")
+        assert m.get_by_role("button", name="Close").bounding_box()["y"] < 60  # the top bar: Close, and •••
+        m.get_by_label("More for this event").click()
+        assert m.locator("a.evnav").count() == 0 and m.locator("details.evmenu button.danger").is_visible()  # one date: no other occurrences; Delete in red
+        m.get_by_role("link", name="Edit").click()
+        sync_api.expect(m.locator("h2")).to_have_text("Change an event")  # in the window, not a new page
+        assert page.url.endswith("/calendar?view=agenda") and m.locator("h1, nav.crumb").count() == 0
+        save = m.get_by_role("button", name="Save").bounding_box()
+        assert save["y"] < 60 and save["x"] > 250  # Save at the top right, as calendar apps have it
+        assert m.locator(".evcancel").inner_text() == "Cancel" and m.get_by_role("button", name="Delete").is_hidden()  # Delete is in •••
+        assert not m.locator("details.moreopts").evaluate("d => d.open") and m.locator("input[name=repeat_until]").is_hidden()  # shut; Until only when repeating
+        assert m.locator("select[name=unit]").is_hidden()  # Repeat off: nothing more
+        m.locator("input[name=repeat_on]").check()  # Fastmail's row: every [week] [on ...], Repeats forever
+        wd = dt.date.fromisoformat(day)
+        opts = m.locator("select[name=repeat] option").all_inner_texts()
+        assert opts[0] == f"on {wd:%A}" and opts[-1] == "on (select days)" and ("on weekdays" in opts) == (wd.weekday() < 5)  # what fits the day
+        assert m.locator("input[name=repeat_until]").is_hidden() and m.locator(".evcancel").inner_text() == "Discard"  # a change made
+        m.locator("select[name=repeat]").select_option("weekly_days")  # the day boxes, its own day ticked
+        assert m.locator("#days").is_visible() and m.locator(f"input[name=day{wd.weekday()}]").is_checked()
+        m.locator("select[name=ends]").select_option("count")
+        assert m.locator("input[name=count]").is_visible() and m.locator("input[name=repeat_until]").is_hidden()
+        m.locator("select[name=unit]").select_option("month")  # the form's own script runs in the window: the month's choices
+        assert len(m.locator("select[name=repeat] option").all()) == 4 and m.locator("#days").is_hidden()
+        m.locator("select[name=repeat]").select_option("monthly_weeks")
+        assert m.locator("#weeks").is_visible()
+        m.locator("select[name=every]").select_option("n")
+        assert m.locator("input[name=interval]").is_visible()
+        m.locator("select[name=ends]").select_option("until")
+        assert m.locator("input[name=repeat_until]").is_visible()
+        m.locator("input[name=repeat_on]").uncheck()
+        assert m.locator("input[name=allday]").is_checked()  # an all-day event: All day ticked, times hidden
+        m.locator("input[name=allday]").uncheck()
+        m.locator("input[name=time]").fill("19:00")
+        m.locator("input[name=end_time]").fill("18:00")
+        m.get_by_role("button", name="Save").click()  # refused: the reason shows in the window, what was typed kept
+        sync_api.expect(m.locator(".msg.err")).to_have_text("The end is before the start.")
+        assert m.locator("input[name=end_time]").input_value() == "18:00" and page.url.endswith("/calendar?view=agenda")
+        m.locator(".evcancel").click()  # Cancel: back to the event's details
+        sync_api.expect(m.locator("h2")).to_have_text("Antenna party")
+        page.keyboard.press("Escape")
+        page.get_by_role("link", name="+ Add an event").click()
+        sync_api.expect(m.locator("h2")).to_have_text("Add an event")
+        m.locator(".evcancel").click()  # a new event's Cancel just closes the window
+        sync_api.expect(m).to_be_hidden()
+        page.click("button.calopen >> text=Net night")  # a repeating event: Edit and Delete ask which dates first
+        when = m.locator("p.calwhen").inner_text()
+        m.get_by_label("More for this event").click()
+        assert m.get_by_role("link", name="Go to previous occurrence").count() == 0  # the first date
+        m.get_by_role("link", name="Go to next occurrence").click()  # a week on: on this page, so in the window at once
+        sync_api.expect(m.locator("h2")).to_have_text("Net night")
+        assert m.locator("p.calwhen").inner_text() != when and page.url.endswith("/calendar?view=agenda")
+        m.get_by_label("More for this event").click()
+        m.get_by_role("button", name="Delete").click()
+        pick = page.locator("dialog.scopepick[open]")
+        sync_api.expect(pick.locator("h2")).to_have_text("Delete a repeating event")  # instead of the Are you sure? box
+        pick.get_by_role("button", name="Cancel").click()
+        sync_api.expect(pick).to_have_count(0)
+        m.get_by_label("More for this event").click()
+        m.get_by_role("link", name="Edit").click()
+        sync_api.expect(pick.locator("h2")).to_have_text("Change a repeating event")
+        assert pick.get_by_role("button", name="This and following dates").is_visible()
+        pick.get_by_role("button", name="This date only").click()
+        sync_api.expect(m.locator("h2").first).to_have_text("Change an event")
+        assert m.locator("input[name=scope]").input_value() == "this" and m.locator("input[name=repeat_on]").count() == 0  # one date: no Repeat row
+        assert m.locator("input[name=scope][type=radio]").count() == 0  # the no-JavaScript radios aren't shown
+        m.locator("input[name=allday]").check()
+        assert m.locator("input[name=time]").is_hidden()  # All day hides the times
+        m.locator("input[name=allday]").uncheck()
+        m.locator(".evcancel").click()  # Discard: back to the event
+        sync_api.expect(m.locator("h2")).to_have_text("Net night")
+        scroll = lambda: page.evaluate("getComputedStyle(document.documentElement).overflow")
+        assert scroll() == "hidden"  # the page behind the window doesn't scroll
+        m.get_by_role("button", name="Close").click()
+        sync_api.expect(m).to_be_hidden()
+        assert scroll() != "hidden"
+        eid = next(e["id"] for e in events.load() if e["title"] == "Antenna party")  # back from adding, attaching or detaching an item: the window again
+        page.goto(f"http://testserver/calendar?start={day}#e-{eid}@{day}")
+        sync_api.expect(m.locator("h2")).to_have_text("Antenna party")
+        page.keyboard.press("Escape")
+        sync_api.expect(page).not_to_have_url(re.compile("#"))  # closed: a reload won't reopen it
+        assert not errors
+        browser.close()
+
+
+@pytest.mark.parametrize("engine", ENGINES)
 def test_a_name_after_a_minutes_line_never_splits(engine):
     """The member's name pill after a line ("Rich S") stays whole at any width; a long web address still wraps.
     Firefox broke it inside the word ("Ric" / "h S") while links in the minutes had word-break: break-all."""

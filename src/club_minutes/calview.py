@@ -41,6 +41,7 @@ class Entry:
     dup: str = ""  # another entry the same day that looks like the same event (a hint; nothing is hidden)
     key: str | None = None  # an app event's original date for this entry (what a business item attaches to)
     items: list[dict] = field(default_factory=list)  # business items attached to this date: {id, line} (members only)
+    near: tuple = ()  # a repeating event's dates before and after this one: (original date, the day it's held) or None each
 
     def days(self, lo: dt.date, hi: dt.date) -> list[dt.date]:
         """The days it covers within lo..hi (a long event is listed on each day, up to two weeks)."""
@@ -147,6 +148,7 @@ def entries(club: Club, archive, viewer: str | None, lo: dt.date, hi: dt.date, p
     tz = club.timezone
     evs = store.load()
     attached = {} if public else business.load()  # members see the items attached to an event's dates
+    rel = {x["id"] for x in attached.get("items", []) if x.get("due_offset") is not None and x["due"]}  # due from their event: Detach clears it
     for e in evs:
         if e["cal"] not in kinds:
             continue
@@ -162,7 +164,7 @@ def entries(club: Club, archive, viewer: str | None, lo: dt.date, hi: dt.date, p
             if x.end >= lo and x.start <= hi:
                 x.key = d.isoformat()
                 if attached and not rec.get("cancelled"):
-                    x.items = [{"id": i["id"], "line": business.item_line(i, x.start.isoformat()), "body": business.item_line(i, x.start.isoformat(), mark=False), "done": i["done"], "text": " ".join(business.plain(i["text"]).split()), "mine": i["owner"] == viewer}
+                    x.items = [{"id": i["id"], "line": business.item_line(i, x.start.isoformat()), "body": business.item_line(i, x.start.isoformat(), mark=False), "done": i["done"], "text": " ".join(business.plain(i["text"]).split()), "mine": i["owner"] == viewer, "rel": i["id"] in rel, "due": i["due"]}
                                for i in business.event_items(attached, club, e["id"], x.key)]
                 out.append(x)
     minutes = []  # the minutes' dated Upcoming Events, on the calendar the leader picked (Club events by default)

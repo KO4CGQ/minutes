@@ -85,7 +85,7 @@ def time_on(club: Club, day: dt.date) -> str:
 def _record(club: Club, eid: str, d: str, by: str, url: str, make, notes: list | None = None, untie: tuple | list = ()) -> bool:
     """Change the record of date d of series eid: make(e, old) returns the new record (None: remove it), or raises
     ValueError. Saves, logs, then fires and notifies; listeners' notes for the leader go in `notes`. False if nothing changed. KeyError: no such event.
-    Business items tied to the date: those whose ids are in `untie` are let go (due date kept); the others follow the day it's held (`due_offset`)."""
+    Business items tied to the date: those whose ids are in `untie` are let go (a due date set by hand kept, one from the event dropped); the others follow the day it's held (`due_offset`)."""
     day = dt.date.fromisoformat(d)  # ValueError for the route
     with events.locked(), business.locked():  # in this order, as the calendar's own saves
         evs = events.load()
@@ -105,9 +105,11 @@ def _record(club: Club, eid: str, d: str, by: str, url: str, make, notes: list |
         s = business.load()
         for x in s["items"]:
             if x.get("event") == {"id": eid, "date": d} and x["id"] in untie:
-                business._note(x, by, "changed event", changes={"event": [business._event_text(x["event"]), None]})  # untied as the night was cancelled
+                ch = {"event": [business._event_text(x["event"]), None]}
+                if x.pop("due_offset", None) is not None and x["due"]:  # due from the event: it goes with it
+                    ch["due"], x["due"] = [x["due"], None], None
+                business._note(x, by, "changed " + ", ".join(ch), changes=ch)  # untied as the night was cancelled
                 del x["event"]
-                x.pop("due_offset", None)
         if events.redue(evs, s["items"]) or untie:
             business.save(s)
     what = "restored one date of" if new is None else "cancelled one date of" if new.get("cancelled") else "moved one date of"
