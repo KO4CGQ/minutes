@@ -786,13 +786,13 @@ def business_page(request: Request, tab: str = "open", error: str = "", note: st
     today = dt.date.today().isoformat()
     items = [business.view(archive.club, x, today) for x in s["items"]]
     open_ = sorted((x for x in items if x["status"] == "open"), key=lambda x: (x["due"] or "9999", x["opened"]))
-    done = sorted((x for x in items if x["status"] == "done"), key=lambda x: x["closed"], reverse=True)[:50]
+    done = sorted((x for x in items if x["status"] != "open"), key=lambda x: x["closed"], reverse=True)[:50]
     members = sorted((m for m in archive.club.members.values() if m.status.lower() not in ("inactive", "silent key")),
                      key=lambda m: (m.last, m.first))
     leader_ = manages_business(request)
     my_notes = [n for n in s["notes"] if n["by"] == mid and n["status"] == "pending"]
     all_notes = [n for n in s["notes"] if n["status"] == "pending"] if leader_ else []
-    tabs = [("open", f"Open ({len(open_)})"), ("notes", "Notes for the next meeting"), ("done", "Done"), ("motions", "Motions")]
+    tabs = [("open", f"Open ({len(open_)})"), ("notes", "Notes for the next meeting"), ("done", "Done or dropped"), ("motions", "Motions")]
     if leader_:
         tabs.insert(1, ("add", "Add an item"))
     if tab not in dict(tabs):
@@ -1124,11 +1124,11 @@ def business_note_status(request: Request, nid: str, status: str, meeting: str =
 
 
 @app.post("/business/{iid}/done")
-def business_done(request: Request, iid: str, done: int = Form(1), meeting: str = Form(""), back: str = Form(""),
-                  mid: str = Depends(me)):
+def business_done(request: Request, iid: str, done: int = Form(1), how: str = Form("done"), meeting: str = Form(""),
+                  back: str = Form(""), mid: str = Depends(me)):
     def run(s):
         _may_edit_item(request, s, iid, meeting)
-        business.close(s, iid, mid, meeting or None) if done else business.reopen(s, iid, mid)
+        business.close(s, iid, mid, meeting or None, how) if done else business.reopen(s, iid, mid)
     home = "/" if back == "/" else None  # from Home: back there (the item has left the list)
     return business_change(request, run, meeting, back=home or ("/business?tab=done" if done else f"/business#i{iid}"))
 
@@ -4182,7 +4182,7 @@ def calendar_delete(request: Request, id: str = Form(...), d: str = Form(""), sc
 
 @app.post("/calendar/meeting/{what}")
 def calendar_meeting(request: Request, what: str, id: str = Form(...), d: str = Form(...), reason: str = Form(""),
-                     date: str = Form(""), time: str = Form(""), untie: Annotated[list[str] | None, Form()] = None, mid: str = Depends(me)):
+                     date: str = Form(""), time: str = Form(""), tie: Annotated[list[str] | None, Form()] = None, mid: str = Depends(me)):
     """Cancel a meeting date, move it to another day and time, or put it back (what: cancel, move, restore)."""
     _calendar_editor(request)
     if not can_lead_now(request):  # calendar editors edit events; calling off a meeting night is the leaders' call
@@ -4193,8 +4193,11 @@ def calendar_meeting(request: Request, what: str, id: str = Form(...), d: str = 
     try:
         if what == "cancel":
             tied = [x for x in business.load()["items"] if x.get("event") == {"id": id, "date": d}]
-            # only an officer, or whoever owns every tied item, may untie them (the form hides the choice from anyone else)
-            meetings.cancel(club, id, d, reason, mid, url, [x["id"] for x in tied if x["id"] in (untie or [])] if _owns_all(request, tied) else [])
+            # only an officer, or whoever owns every tied item, may untie or drop them (the form hides the choice from anyone else);
+            # each item's choice is "untie:ID" or "drop:ID" (kept tied if there is none)
+            may = _owns_all(request, tied)
+            pick = lambda how: [x["id"] for x in tied if may and f"{how}:{x['id']}" in (tie or [])]
+            meetings.cancel(club, id, d, reason, mid, url, pick("untie"), pick("drop"))
         elif what == "move":
             meetings.move(club, id, d, date, time, reason, mid, url, notes)
         else:
