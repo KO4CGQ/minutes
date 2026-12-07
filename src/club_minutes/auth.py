@@ -491,11 +491,12 @@ class Auth:
         return row
 
     def registration_options(self, member: str, rp_id: str | None = None) -> tuple[str, str]:
-        m = self.club.members[member]
+        m, rp = self.club.members[member], self._rp(rp_id)
+        cond, args = self._works_on(rp)  # only this name's: a password manager refuses a new one if any is listed
         existing = [PublicKeyCredentialDescriptor(id=base64url_to_bytes(r["id"]))
-                    for r in self.db.execute("select id from passkeys where member=?", (member,))]
+                    for r in self.db.execute(f"select id from passkeys where member=? and {cond}", (member, *args))]
         opts = generate_registration_options(
-            rp_id=self._rp(rp_id), rp_name=self._rp_name or branding.name(self.club),
+            rp_id=rp, rp_name=self._rp_name or branding.name(self.club),
             user_id=member.encode(), user_name=(m.callsign if self.club.ham else None) or m.email or m.name, user_display_name=m.name,
             exclude_credentials=existing,
             authenticator_selection=AuthenticatorSelectionCriteria(

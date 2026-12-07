@@ -108,6 +108,14 @@ def test_admin_confirm_offers_only_passkeys_that_work_on_this_name(two, tmp_path
     assert c._origins("example.org") == ["https://app.example.org", "android:apk-key-hash:abc"]
 
 
+def test_a_new_passkey_is_refused_only_for_one_that_works_on_this_name(two):
+    """A password manager won't make a passkey whose excluded list holds any of its own, whatever name it's for."""
+    _, a = two
+    a.db.execute("insert into passkeys (id, member, public_key, sign_count, created) values ('AAAA','n0aaaa',x'00',0,0)")  # from before 1.4
+    excluded = lambda name: [c["id"] for c in json.loads(a.registration_options("n0aaaa", name)[1])["excludeCredentials"]]
+    assert excluded(NEW) == [] and excluded(OLD) == ["AAAA"]
+
+
 def test_who_has_moved(two):
     _, a = two
     a.club.members["n0bbbb"].status = "Active"
