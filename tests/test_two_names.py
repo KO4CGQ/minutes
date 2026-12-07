@@ -42,6 +42,16 @@ def test_both_names_are_ours_and_a_forged_host_still_falls_back(two, monkeypatch
     assert web.link_host(f"https://{OLD}/page") == "on this site"
 
 
+def test_links_for_others_use_the_public_name_and_ones_for_the_asker_keep_theirs(two, monkeypatch):
+    """Minutes submitted on an old name email everyone the public name's link, which outlasts the old one."""
+    _, a = two
+    monkeypatch.setattr(a, "base_url", f"https://{NEW}")
+    assert web.base_url(req(OLD)) == f"https://{NEW}" and web.base_url(req(OLD), to_self=True) == f"https://{OLD}"
+    assert web.base_url(req(NEW)) == f"https://{NEW}" == web.base_url(req(NEW), to_self=True)
+    a.other_names = []  # not moving: as before
+    assert web.base_url(req("192.0.2.5")) == "http://192.0.2.5"
+
+
 def test_origins_default_to_every_name(tmp_path):
     club = Club(FIX / "test-club.yaml", roster=[])
     club.auth = {"rp_id": NEW, "other_names": [OLD.upper()]}
