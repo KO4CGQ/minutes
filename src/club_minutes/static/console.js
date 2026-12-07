@@ -569,6 +569,7 @@
   }
 
   // ---------- business: tracked items (business.py); every change is saved on the server at once ----------
+  const folded = new Set();  // business items collapsed to a line: kept across redraws and steps (this page only)
   function businessSection(sec) {
     const isNew = sec === "New Business";
     const box = h("div", {});
@@ -602,10 +603,13 @@
         onchange: (e) => send(`/business/${x.id}/edit`, { text: e.target.value }) });
       ta.value = x.text;
       // Type a name (the list filters as you type); the server matches it to a member.
-      const owner = makeCombo(h("input", { placeholder: "Owner", title: "Owner",
+      const ownerBox = makeCombo(h("input", { placeholder: "Owner", title: "Owner",
         value: x.owner ? (people[x.owner]?.name || "") : "", class: "ownerbox",
         onchange: (e) => send(`/business/${x.id}/edit`, { owner: e.target.value.trim() }) }),
         D.members.map((m) => ({ value: m.name, note: m.callsign || "" })), { empty: "(no owner)" });
+      // no owner yet: a button, as for the due date (Jim, 2026-12-06)
+      const owner = x.owner ? ownerBox : h("button", { class: "btn small ghost", type: "button",
+        onclick: (e) => { e.currentTarget.replaceWith(ownerBox); ownerBox.querySelector("input").focus(); } }, "+ Owner");
       // An empty date box looks like nothing at all on some phones, so until there's a date it's a button.
       const dateBox = h("input", { type: "date", value: x.due || "", "aria-label": "Due date",
         onchange: (e) => send(`/business/${x.id}/edit`, { due: e.target.value }) });
@@ -613,19 +617,33 @@
         onclick: (e) => { const l = h("label", { class: "due" }, "Due ", dateBox); e.target.replaceWith(l); dateBox.focus();
           try { dateBox.showPicker(); } catch (_) { /* older browsers: the focused box is enough */ } } }, "+ Due date");
       const evBox = eventPick(x.event_key, x.event_at && `${x.event_at[0]}, ${fmtDate(x.event_at[1])}`, (v) => send(`/business/${x.id}/edit`, { event: v }));
-      return h("div", { class: "bizitem" + (done ? " done" : "") + (x.overdue ? " overdue" : "") },
-        h("div", { class: "row" }, ta,
-          h("button", { class: "btn small" + (done ? "" : " ghost"), title: done ? (dropped ? "Not dropped after all" : "Not done after all") : "Mark done",
-            onclick: () => send(`/business/${x.id}/done`, { done: done ? 0 : 1 }) }, done ? (dropped ? [emo("✖️", "x"), " Dropped"] : [emo("✅", "check"), " Done"]) : "Done"),
-          done ? null : h("button", { class: "btn small ghost", title: "No longer needed: the minutes say Dropped",
-            onclick: () => send(`/business/${x.id}/done`, { done: 1, how: "dropped" }) }, "Drop it"),
-          isNew ? h("button", { class: "btn small ghost", title: "Delete (added by mistake)",
-            onclick: () => { if (confirm("Delete this item?")) send(`/business/${x.id}/delete`, {}); } }, emo("✖️", "x")) : null),
-        h("div", { class: "row meta" }, owner, due, evBox,
+      const ev = x.event_key ? evBox : h("button", { class: "btn small ghost", type: "button",  // no event: a button too (Jim, 2026-12-06)
+        onclick: (e) => { e.currentTarget.replaceWith(evBox); evBox.querySelector("input").focus(); } }, "+ Event");
+      // Done, Drop it and Delete in a ••• menu, as an event's window has them: on a line of its own at the top, above the
+      // toolbar, so the text keeps the full width (Jim, 2026-12-06)
+      const choice = (label, onclick, cls) => h("button", { type: "button", class: cls, onclick }, label);
+      const menu = h("details", { class: "evmenu" }, h("summary", { "aria-label": "More for this item" }, document.getElementById("more-tpl").content.cloneNode(true)),
+        h("div", { class: "menu" },
+          done ? choice(dropped ? "Not dropped after all" : "Not done after all", () => send(`/business/${x.id}/done`, { done: 0 }))
+            : [choice([emo("✅", "check"), " Mark done"], () => send(`/business/${x.id}/done`, { done: 1 })),
+              choice([emo("✖️", "x"), " Drop it"], () => send(`/business/${x.id}/done`, { done: 1, how: "dropped" }))],
+          isNew ? choice("Delete (added by mistake)", () => { if (confirm("Delete this item?")) send(`/business/${x.id}/delete`, {}); }, "danger") : null));
+      // ▾ folds the item to its first line, cut to fit (Jim, 2026-12-06): a long Old Business list reads at a glance
+      const first = x.text.split("\n")[0];
+      const fold = h("button", { type: "button", class: "fold", onclick: () => {
+        const on = el.classList.toggle("folded"); on ? folded.add(x.id) : folded.delete(x.id); label(on); } },
+        h("span", { class: "chev", "aria-hidden": "true" }, "▾"), h("span", { class: "peek" }, first));
+      const label = (on) => { fold.setAttribute("aria-expanded", !on); fold.setAttribute("aria-label", on ? `Expand: ${first}` : "Collapse this item"); };
+      label(folded.has(x.id));
+      const el = h("div", { class: "bizitem" + (done ? " done" : "") + (x.overdue ? " overdue" : "") + (folded.has(x.id) ? " folded" : "") },
+        h("div", { class: "itemtop" }, fold, done ? h("span", { class: "badge ok" }, dropped ? [emo("✖️", "x"), " Dropped"] : [emo("✅", "check"), " Done"]) : null, menu),
+        h("div", { class: "row" }, ta),
+        h("div", { class: "row meta" }, owner, due, ev,
           x.overdue ? h("span", { class: "badge warn" }, `overdue since ${fmtDate(x.due)}`) : null,
           !isNew ? h("span", { class: "hint" }, `first mentioned ${fmtDate(x.opened)}`) : null),
         comments(x),
         saidForm(x));
+      return el;
     };
     // Comments since the last meeting sit behind a "Comments (N)" button, in a window (Jim, 2026-11-29: shown under each
     // item they crowded Old Business). Each says when it was written; the leader picks which go in the minutes. Said at
@@ -666,25 +684,44 @@
     const saidForm = (x) => {
       const who = makeCombo(h("input", { placeholder: "Who said it", "aria-label": "Who said it", class: "ownerbox" }),
         [...D.members.map((m) => ({ value: m.name, note: m.callsign || "" })), ...M.guests.map((g) => ({ value: g.name, note: "guest" }))], { empty: "(or type a name)" });
-      const ta = h("textarea", { rows: 1, "data-format": true, maxlength: 5000, placeholder: "What they said", "aria-label": "What they said", oninput: (e) => grow(e.target) });
+      const ta = h("textarea", { rows: 1, "data-format": true, maxlength: 5000, placeholder: "What they said", "aria-label": "What they said", oninput: (e) => { grow(e.target); check(); } });
+      const btn = h("button", { class: "btn small", disabled: true, onclick: () => go() }, "Add to the item and the minutes");
+      const check = () => { btn.disabled = !(who.querySelector("input").value.trim() && ta.value.trim()); };  // off until both are there
+      who.addEventListener("input", check); who.addEventListener("change", check);
       const go = () => {
         const name = who.querySelector("input").value.trim();
         if (!name || !ta.value.trim()) { alert("Pick who said it and type what they said."); return; }
         send(`/business/${x.id}/said`, { who: name, text: ta.value });
       };
       return h("details", { class: "said" }, h("summary", {}, "Record what's said"), h("div", { class: "row" }, who), ta,
-        h("button", { class: "btn small", onclick: go }, "Add to the item and the minutes"));
+        btn);
     };
     const add = () => {
-      const ta = h("textarea", { rows: 1, "data-format": true, placeholder: "New item…", "aria-label": "New item", oninput: (e) => grow(e.target) });
+      const ta = h("textarea", { rows: 1, "data-format": true, placeholder: "New item…", "aria-label": "New item", oninput: (e) => { grow(e.target); addBtn.disabled = !ta.value.trim(); } });
       const due = document.getElementById("due-tpl").content.querySelector(".duechoice").cloneNode(true);  // the Due choice, from _macros.html
       due.hidden = true;  // only once an event is picked
-      const ev = eventPick("", null, (k) => { due.hidden = !k; due.dataset.event = k.split("@")[1] || ""; dueChoices(form); });
-      const go = async () => {
-        if (ta.value.trim() && await send("/business/add", { text: ta.value, event: ev.key(), ...(ev.key() ? Object.fromEntries(new FormData(form)) : {}) }))
-        { form.reset(); ev.clear(); due.hidden = true; dueChoices(form); grow(ta); }
+      // Owner and a due date, each behind its "+" button as on a staged item; an event's due choice replaces the plain date
+      const ownerIn = h("input", { placeholder: "Owner", "aria-label": "Owner", class: "ownerbox" });
+      const owner = makeCombo(ownerIn, D.members.map((m) => ({ value: m.name, note: m.callsign || "" })), { empty: "(no owner)" });
+      const dueIn = h("input", { type: "date", "aria-label": "Due date" }), dueL = h("label", { class: "due" }, "Due ", dueIn);
+      const plus = (label, box, input) => {
+        box.hidden = true;
+        const b = h("button", { class: "btn small ghost", type: "button", onclick: () => { b.hidden = true; box.hidden = false; input.focus();
+          if (input.type === "date") try { input.showPicker(); } catch (_) { /* older browsers: the focused box is enough */ } } }, label);
+        return b;
       };
-      const form = h("form", { onsubmit: (e) => e.preventDefault() }, h("div", { class: "row" }, ta), h("div", { class: "row meta" }, ev, h("button", { class: "btn small", type: "button", onclick: go }, "+ Add item")), due);
+      const ownerB = plus("+ Owner", owner, ownerIn), dueB = plus("+ Due date", dueL, dueIn), plainDue = h("span", { class: "duepart" }, dueB, dueL);
+      const ev = eventPick("", null, (k) => { due.hidden = !k; plainDue.hidden = !!k; due.dataset.event = k.split("@")[1] || ""; dueChoices(form); });
+      const evB = plus("+ Event", ev, ev.querySelector("input"));
+      // The boxes are there from the start; Add item puts the item in and leaves them empty for the next (Jim, 2026-12-06)
+      const close = () => { form.reset(); ev.clear(); due.hidden = true; dueChoices(form); grow(ta); addBtn.disabled = true;
+        ownerB.hidden = dueB.hidden = plainDue.hidden = evB.hidden = false; owner.hidden = dueL.hidden = ev.hidden = true; ta.focus(); };
+      const go = async () => {
+        if (ta.value.trim() && await send("/business/add", { text: ta.value, owner: ownerIn.value.trim(), event: ev.key(), ...(ev.key() ? Object.fromEntries(new FormData(form)) : { due: dueIn.value }) })) close();
+      };
+      const addBtn = h("button", { class: "btn small", type: "button", disabled: true, onclick: go }, "Add item");  // off until there's text
+      const form = h("form", { class: "addcard", onsubmit: (e) => e.preventDefault() }, h("div", { class: "addhead" }, "Add a new item"), h("div", { class: "row" }, ta), h("div", { class: "row meta" }, ownerB, owner, plainDue, evB, ev), due,
+        h("div", { class: "row" }, addBtn));
       return form;
     };
     // A motion: who moved it, what, who seconded, and how it went (no default: the leader picks the result).
@@ -717,25 +754,32 @@
         const q = quorum();
         note.hidden = !q;
         note.className = q && !q.ok ? "msg warn" : "hint";
-        note.textContent = !q ? "" : !q.ok ? "No quorum yet: motions shouldn't be brought up until there is one."
-          : `A motion needs ${q.majority} vote${q.majority === 1 ? "" : "s"} to pass (a majority of the members present).`;
+        note.replaceChildren(...(!q ? [] : !q.ok ? [emo("⚠️", "warn"), " No quorum yet: motions shouldn't be brought up until there is one."]
+          : [`A motion needs ${q.majority} vote${q.majority === 1 ? "" : "s"} to pass (a majority of the members present).`]));
       };
       refresh();
-      const box = h("div", { class: "bizitem motion" },
-        note,
+      // in a card of its own, like a new item's; Add motion is off until who moved it, what, and the result are in
+      const addM = h("button", { class: "btn small", disabled: true, onclick: go }, "Add motion");
+      const check = () => { addM.disabled = !(val(mover) && what.value.trim() && result.value); };
+      const box = h("div", { class: "addcard motion", oninput: check, onchange: check },
+        h("div", { class: "addhead" }, "Add a motion"), note,
         h("div", { class: "row" }, mover, h("span", {}, "moved to")), what, picker, thumbs,
-        h("div", { class: "row" }, second, result, h("button", { class: "btn small", onclick: go }, "Add motion")));
+        h("div", { class: "row" }, second, result, addM));
       box.refresh = refresh;
       return box;
     };
     // New Business: two cards, Items and Motions, both open, each with its box ready (Jim, 2026-11-20)
-    const card = (title, rows, form) => h("details", { class: "card bizcard", open: true }, h("summary", {}, h("h3", {}, title)), ...rows, form);
-    let addBox, mform;  // kept across redraws (any save redraws), so a half-typed item or motion isn't lost
+    const card = (title, rows, form, open = true, onclick = null) => h("details", { class: "card bizcard", open }, h("summary", { onclick }, h("h3", {}, title)), ...rows, form);
+    let addBox, mform, mopen = null;  // kept across redraws (any save redraws), so a half-typed item or motion isn't lost
+    // Motions starts folded, marked ⚠️, while there's no quorum (still allowed: the club's rule is advisory); once the leader opens or folds it, that sticks
+    const motions = (rows) => { const short = quorum()?.ok === false;
+      return card(short ? ["Motions ", h("span", { role: "img", "aria-label": "No quorum yet", title: "No quorum yet" }, emo("⚠️", "warn"))] : "Motions", rows, mform, mopen ?? !short,
+        (e) => { mopen = !e.currentTarget.parentElement.open; }); };
     const draw = () => {
       const items = isNew ? D.business.new : D.business.old, reopen = openFor;
       if (isNew) { addBox ??= add(); mform ??= motionForm(); mform.refresh(); }
       box.replaceChildren(...(isNew ? [card("Items", items.filter((x) => !x.motion).map(row), addBox),
-        card("Motions", items.filter((x) => x.motion).map(row), mform)]
+        motions(items.filter((x) => x.motion).map(row))]
         : [...(items.length ? items.map(row) : [h("p", { class: "muted" }, "No open items.")]),
           h("p", { class: "hint" }, "New items go in New Business. ", h("a", { href: "/business", target: "_blank", rel: "noopener" }, "All business items"))]));
       setTimeout(() => box.querySelectorAll("textarea").forEach(grow), 0);
