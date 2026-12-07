@@ -704,7 +704,7 @@ def logout(request: Request):
 @app.get("/account", response_class=HTMLResponse)
 def account(request: Request, mid: str = Depends(me)):
     return page(request, "account.html", passkeys=authn.passkeys(mid), sessions=authn.sessions(mid),
-                passkey_host=our_name(request) is not None, names_shown=bool(authn.other_names))
+                passkey_host=our_name(request) is not None, old_names=" or ".join(authn.other_names))  # where an unrecorded passkey works
 
 
 # ---------------- tracked business items ----------------
