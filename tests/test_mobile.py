@@ -363,9 +363,17 @@ def test_a_business_card_opens_its_dialog_and_comes_back_after_a_comment(tmp_pat
         d = f"#d{x['id']}"
         assert not page.is_visible(d)
         page.click(f"#i{x['id']}")  # the card
-        assert page.is_visible(d) and page.is_visible(f"{d} >> text=Mark done") and page.is_hidden(f"#e{x['id']}")
+        assert page.is_visible(d) and page.is_hidden(f"{d} >> text=Mark done") and page.is_hidden(f"#e{x['id']}")  # in its ••• menu
+        assert page.locator(d).bounding_box()["width"] >= 375 - 10  # a phone: all but a few pixels of the screen
+        assert page.evaluate("getComputedStyle(document.documentElement).overflow") == "hidden"  # the page behind holds still
+        assert page.locator(f"{d} form.needsome button").last.is_disabled()  # Add comment: nothing typed (really disabled)
+        page.locator(f"{d} textarea[name=text]").last.fill("Hello")
+        assert page.locator(f"{d} form.needsome button").last.is_enabled()
+        page.locator(f"{d} textarea[name=text]").last.fill("")
+        page.click(f"{d} >> summary[aria-label='More for this item']")
+        assert page.is_visible(f"{d} >> text=Mark done") and page.is_visible(f"{d} >> text=Drop it")
         page.click(f"{d} >> text=Edit")
-        assert page.is_visible(f"#e{x['id']}")
+        assert page.is_visible(f"#e{x['id']}") and page.is_hidden(f"{d} >> text=Mark done")  # the menu shut behind its choice
         # after a comment the app sends you back to /business#i<id> (Playwright can't follow a faked redirect, so go there)
         r = c.post(f"/business/{x['id']}/comment", data={"text": "On it this weekend"}, follow_redirects=False)
         assert r.headers["location"] == f"/business#i{x['id']}"
@@ -592,6 +600,119 @@ def test_console_comments_open_in_a_window_that_stays_open(tmp_path, monkeypatch
                 sync_api.expect(item.get_by_role("button", name="Comments (1)")).to_have_count(0)
         browser.close()
     assert "Comments (1)" in focused and not alerts, (focused, alerts)
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_console_business_items_keep_done_drop_and_delete_in_a_menu(tmp_path, monkeypatch, engine):
+    """console.js business (Jim, 2026-12-06): Done, Drop it and Delete sit in each item's ••• menu, and New Business
+    shows its boxes from the start: Add item (off until there's text) adds one and leaves them empty for the next. An item
+    folds to its first line, and stays folded across redraws and steps."""
+    sync_api = pytest.importorskip("playwright.sync_api")
+    from fastapi.testclient import TestClient
+
+    from club_minutes import business, console, web
+    club = Club(FIX / "test-club.yaml", roster=[{"id": "n0admn", "first": "Jane", "last": "Doe", "email": "jane@example.org", "role": "President", "officer": True},
+                                                {"id": "n0john", "first": "John", "last": "Doe", "status": "Active"}])
+    a = Auth(club, tmp_path / "auth.sqlite")
+    monkeypatch.setattr(web, "authn", a)
+    monkeypatch.setattr(web.archive, "club", club)
+    s = business.load()
+    business.add(s, "Fix the tower light", "n0admn", opened="2026-11-05")
+    business.save(s)
+    m = console.start(web.archive, dt.date(2026, 11, 12), "n0admn", recorder="n0admn")
+    c = TestClient(web.app)
+    c.cookies.set(web.COOKIE, a.new_session("n0admn"))
+
+    def serve(route):
+        r = c.request(route.request.method, route.request.url.replace("http://testserver", ""), data=route.request.post_data_buffer,
+                      headers={k: v for k, v in route.request.headers.items() if k.lower() in ("content-type", "accept")}, follow_redirects=False)
+        route.fulfill(status=r.status_code, headers=dict(r.headers), body=r.content)
+
+    with sync_api.sync_playwright() as p:
+        try:
+            browser = getattr(p, engine).launch()
+        except Exception as e:  # noqa: BLE001
+            pytest.skip(f"no {engine} for Playwright: {e}")
+        page = browser.new_page(viewport={"width": 375, "height": 800})
+        page.route("http://testserver/**", serve)
+        page.on("dialog", lambda d: d.accept())
+        page.goto(f"http://testserver/console/{m.slug}")
+        page.get_by_role("button", name=re.compile("Old Business")).click()
+        item = page.locator(".bizitem").first
+        sync_api.expect(item.get_by_role("button", name=re.compile("Mark done"))).to_be_hidden()  # in the menu
+        item.locator("textarea").first.focus()  # its toolbar shows: the ••• is above it, the text box keeps the full width
+        dots, bar, box = (page.locator(s).bounding_box() for s in (".bizitem >> nth=0 >> .itemtop summary", ".fmtbar", ".bizitem >> nth=0 >> textarea >> nth=0"))
+        assert dots["y"] + dots["height"] <= bar["y"] + 1 and bar["y"] + bar["height"] <= box["y"] + 1
+        assert box["width"] >= item.bounding_box()["width"] - 40
+        item.get_by_label("More for this item").click()
+        item.get_by_role("button", name=re.compile("Mark done")).click()
+        sync_api.expect(page.locator(".bizitem .badge", has_text="Done")).to_be_visible()  # redrawn: done
+        page.locator(".bizitem").first.get_by_label("More for this item").click()
+        page.get_by_role("button", name="Not done after all").click()
+        sync_api.expect(page.locator(".bizitem .badge")).to_have_count(0)
+        page.get_by_label("Collapse this item").click()  # folded: its first line only
+        sync_api.expect(page.locator(".bizitem textarea").first).to_be_hidden()
+        sync_api.expect(page.get_by_label("Expand: Fix the tower light")).to_be_visible()
+        page.get_by_role("button", name=re.compile("New Business")).click()
+        sync_api.expect(page.get_by_label("New item")).to_be_visible()  # the boxes are there from the start
+        add = page.locator("form.addcard")
+        sync_api.expect(add.get_by_label("Owner", exact=True)).to_be_hidden()  # Owner, Due date and Event behind their buttons
+        sync_api.expect(add.locator("input.eventbox")).to_be_hidden()
+        add.get_by_role("button", name="+ Event").click()
+        sync_api.expect(add.locator("input.eventbox")).to_be_focused()
+        page.keyboard.press("Escape")  # its list shut
+        add.get_by_role("button", name="+ Owner").click()
+        sync_api.expect(add.get_by_label("Owner", exact=True)).to_be_focused()
+        page.keyboard.press("Escape")  # its list shut
+        add.get_by_role("button", name="+ Due date").click()
+        add.get_by_label("Due date", exact=True).fill("2026-12-24")
+        page.keyboard.press("Escape")  # the date picker it opened, shut (Chromium's would take the next keys)
+        sync_api.expect(page.get_by_role("button", name="Add item", exact=True)).to_be_disabled()  # nothing typed yet
+        motion = page.get_by_role("button", name="Add motion")  # off until who moved it, what, and the result are in
+        sync_api.expect(motion).to_be_disabled()
+        page.get_by_label("Moved by").fill("Jane Doe"); page.get_by_label("Moved to").fill("buy a mast")
+        sync_api.expect(motion).to_be_disabled()
+        page.get_by_label("Result").select_option("Passed")
+        sync_api.expect(motion).to_be_enabled()
+        page.get_by_label("Moved to").fill("")
+        sync_api.expect(motion).to_be_disabled()
+        page.get_by_label("New item").fill("Order a new mast")
+        page.get_by_role("button", name="Add item", exact=True).click()
+        new = page.locator(".bizitem:not(.motion)").first
+        sync_api.expect(new.locator("textarea").first).to_have_value("Order a new mast")
+        sync_api.expect(page.get_by_label("New item")).to_have_value("")  # empty, ready for the next
+        sync_api.expect(new.get_by_label("Due date", exact=True)).to_have_value("2026-12-24")  # its due date went with it
+        sync_api.expect(new.get_by_role("button", name="+ Owner")).to_be_visible()  # no owner: the button, as on the form
+        sync_api.expect(add.get_by_role("button", name="+ Owner")).to_be_visible()  # the form's back to its buttons
+        sync_api.expect(add.get_by_role("button", name="+ Event")).to_be_visible()
+        sync_api.expect(new.get_by_role("button", name="+ Event")).to_be_visible()  # no event: the button
+        sync_api.expect(page.get_by_role("button", name="Add item", exact=True)).to_be_disabled()
+        page.get_by_label("New item").fill("Paint the shack")
+        page.get_by_role("button", name="Add item", exact=True).click()
+        sync_api.expect(page.locator(".bizitem:not(.motion)")).to_have_count(2)
+        bg = [page.locator(".bizitem:not(.motion)").nth(i).evaluate("e => getComputedStyle(e).backgroundColor") for i in (0, 1)]
+        assert bg[0] != bg[1]  # every other item a shade apart
+        new.get_by_label("More for this item").click()
+        new.get_by_role("button", name="Delete (added by mistake)").click()
+        sync_api.expect(page.locator(".bizitem:not(.motion)")).to_have_count(1)
+        new.get_by_label("More for this item").click()
+        new.get_by_role("button", name="Delete (added by mistake)").click()  # the confirm is accepted
+        sync_api.expect(page.locator(".bizitem:not(.motion)")).to_have_count(0)
+        assert page.evaluate("document.documentElement.scrollWidth") <= 375
+        page.get_by_role("button", name=re.compile("Old Business")).click()  # back: still folded
+        page.get_by_label("Expand: Fix the tower light").click()
+        sync_api.expect(page.locator(".bizitem textarea").first).to_be_visible()
+        club._configure({**club.yaml, "meeting": {"quorum": {"percent": 100}}})  # the recorder alone, of two: no quorum
+        page.reload()
+        page.get_by_role("button", name=re.compile("New Business")).click()
+        sync_api.expect(page.get_by_label("Moved by")).to_be_hidden()  # Motions starts folded, marked
+        page.locator("summary", has=page.get_by_role("img", name="No quorum yet")).click()  # ⚠️, its name for screen readers and on hover
+        sync_api.expect(page.get_by_label("Moved by")).to_be_visible()
+        page.get_by_label("New item").fill("Order a new mast")
+        page.get_by_role("button", name="Add item", exact=True).click()
+        sync_api.expect(page.locator(".bizitem:not(.motion)")).to_have_count(1)  # saved and redrawn: Motions stays open
+        sync_api.expect(page.get_by_label("Moved by")).to_be_visible()
+        browser.close()
 
 
 @pytest.mark.parametrize("engine", ENGINES)

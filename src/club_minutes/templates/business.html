@@ -19,7 +19,7 @@
 {% else %}<p class="muted">Nothing open.</p>{% endfor %}</div>
 
 {% elif tab == 'add' %}
-<form method="post" action="/business/add" class="modern card" enctype="multipart/form-data">
+<form method="post" action="/business/add" class="modern card needsome" enctype="multipart/form-data">
   <label>Item<textarea data-format data-pic="new" name="text" rows="3" required maxlength="5000" data-count placeholder="e.g. Ask the park about using the pavilion for Field Day"></textarea></label>
   <div class="formrow">
     <label>Owner<input name="owner" data-combo="roster-names" placeholder="Type a name…"></label>
@@ -36,7 +36,7 @@
 <div class="cards">{% for n in my_notes %}<article class="card"><div class="muted small">Your note for {{ fmt(n.meeting) }}
   <form method="post" action="/business/notes/{{ n.id }}/withdrawn" class="inline" data-confirm="Withdraw this note?"><button class="linkbtn">Withdraw</button></form></div>
   <div class="ctext">{{ n.text|rich }}</div>{{ pics(n.pictures, label="Picture with your note") }}</article>{% endfor %}</div>
-<form method="post" action="/business/notes" class="modern card" enctype="multipart/form-data">
+<form method="post" action="/business/notes" class="modern card needsome" enctype="multipart/form-data">
   <label>For the meeting on<select name="meeting">{% for d in next_meetings %}<option value="{{ d.isoformat() }}">{{ d|date('weekday') }}</option>{% endfor %}</select></label>
   <label>Note<textarea data-format data-pic="note" name="text" rows="4" required maxlength="5000" data-count placeholder="e.g. I'll be away for this one. Since last time I finished my 40 m dipole and made a few contacts with it."></textarea></label>
   <label class="small picfield">Pictures (optional) <input type="file" data-picker="note" name="files" accept="image/jpeg,image/png,image/webp" multiple></label>

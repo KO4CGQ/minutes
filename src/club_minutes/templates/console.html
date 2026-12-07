@@ -18,7 +18,7 @@
   <button class="btn small ghost danger" type="submit">Discard draft</button></form></div>
 <script type="application/json" id="mentions">{{ club.mentionable()|tojson }}</script>
 <script nonce="{{ csp_nonce }}">window.CONSOLE = {{ data|safe }};</script>
-<template id="due-tpl">{{ due_choice('console', new=True) }}</template>
+<template id="due-tpl">{{ due_choice('console', new=True) }}</template><template id="more-tpl">{{ icon('more') }}</template>
 <script src="/static/combo.js?v={{ ASSETS }}"></script><script src="/static/duechoice.js?v={{ ASSETS }}"></script>
 <script src="/static/console.js?v={{ ASSETS }}"></script>
 <script nonce="{{ csp_nonce }}">

@@ -154,6 +154,13 @@ markTheme();
   tick(); setInterval(tick, 10000); })();
 // close the name menu when clicking elsewhere
 document.addEventListener("click", (e) => document.querySelectorAll("details.menu[open]").forEach((d) => { if (!d.contains(e.target)) d.open = false; }));
+// and a ••• menu (a business item's) when a choice in it is tapped, or anywhere else
+document.addEventListener("click", (e) => document.querySelectorAll("details.evmenu[open]").forEach((d) => { if (!d.querySelector("summary").contains(e.target)) d.open = false; }));
+// a form's Add button stays disabled (truly: screen readers say so) until the form has what it needs (form.needsome)
+const needsome = (f) => { const off = !!f.querySelector(":invalid"); f.querySelectorAll("button:not([type=button])").forEach((b) => b.disabled = off); };
+addEventListener("pageshow", () => document.querySelectorAll("form.needsome").forEach(needsome));  // also after Back brings typed text back
+for (const t of ["input", "change", "reset"]) document.addEventListener(t, (e) => { const f = e.target.form || e.target;
+  if (f.matches?.("form.needsome")) setTimeout(() => needsome(f)); });  // reset: after the values go back
 document.addEventListener("keydown", (e) => { if (e.key !== "Escape") return;
   document.querySelectorAll("details.menu[open], details.iconpick[open]").forEach((d) => { d.open = false; d.querySelector("summary").focus(); }); });
 </script>

@@ -12,7 +12,7 @@
 {% endif %}
 <p>Bring in events from Google Calendar, Outlook, Apple Calendar or anything else that exports an <b>.ics</b> file.
 In Google Calendar (on a computer): Settings → Import &amp; export → Export, which downloads a .zip with one .ics per calendar; or a calendar's settings → Export calendar.</p>
-<form method="post" action="/calendar/import" enctype="multipart/form-data" class="profile">
+<form method="post" action="/calendar/import" enctype="multipart/form-data" class="profile needsome">
 <label>The .ics file <input type="file" name="file" accept=".ics,text/calendar" required></label>
 <label>Into <select name="cal">{% for k, label in cals.items() %}<option value="{{ k }}" {{ 'selected' if k == cal }}>{{ label }}</option>{% endfor %}</select></label>
 <label>Skip events that ended before <input type="date" name="since" value="{{ since }}"></label>
