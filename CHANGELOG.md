@@ -7,19 +7,22 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 ## Unreleased
 
 ### Added
-- **Business items for an event:** a business item can be tied to one date of a calendar event ("I'm making a special hat for the Fox Hunt"), from the Calendar or the leader console. It's listed under that event on the Calendar, Home, the week's email and in members' calendar apps, instead of as its own due date, and follows the event if its date moves; its due date can be the event's day or a number of days or weeks before or after it, and moves with it. Taken off the event, it's an ordinary business item again, without a due date that came from the event. Cancelling a meeting asks whether to keep each of its items or untie it. Minutes list an event's items under Upcoming Events as they stood that night.
-- **Moving the app to a new address:** the app can answer on its new address and its old one at once. Links, PDFs and calendar feeds use the new address, pages on the old one point members to the new one, and passkeys made on the old address keep working there while members add one on the new address. Admins can see who has moved. Steps in the server admin guide.
-- **Dropped business items:** an item that's no longer needed can be closed as **Dropped** instead of Done, on the Business page, Home or the leader console, or when cancelling a meeting it's tied to. That night's minutes say "Dropped.", and it leaves Old Business as a done item does.
+- **Business items for an event:** a business item can belong to one date of a calendar event ("a special hat for the Fox Hunt"). It's listed with that event on the Calendar, Home, the weekly email and members' calendar apps, and its due date moves with the event. The minutes list each upcoming event's items as they stood that night.
+- **Dropped business items:** an item that's no longer needed can be closed as Dropped instead of Done, and the minutes say so.
+- **Moving to a new address:** while a club moves, the app answers on its new address and its old one. Links, PDFs and calendar feeds use the new one, the old one points members to it, and passkeys made on the old address keep working there until members add one on the new.
 
 ### Changed
-- On the calendar, an event's **Edit** opens its form in the same window as its details instead of a separate page, and **+ Add an event** opens in a window too. The window has a bar along the top, as calendar apps do: Close and a ••• menu (Edit, Delete, and the previous or next date of a repeating event), and on the form Cancel (Discard once something's changed) and Save. If a save can't go through, the reason shows right there, with what was typed kept. The form is laid out like a calendar app's: a row per part with its icon, an All day switch, a Repeat row that can repeat every so many days, weeks, months or years (every 3 months, say), on several days of the week (Tuesday & Thursday, weekdays, or the days you tick), forever, until a date or a number of times, help behind ⓘ, and the settings few events need under More options. For a repeating event, Edit and Delete first ask which dates in a small window.
-- Business items are tidier on a phone: in an item's window and in the leader console, Edit, Mark done, Drop it and Delete are in a ••• menu, as on the calendar (in the console, above the item, so its text keeps the full width); in the console, an Old or New Business item folds to its first line with ▾, every other item is lightly shaded, and New Business's boxes for a new item or motion sit in a card of their own (**Add item** leaves them empty for the next one); Add buttons (an item, a motion, a comment, pictures, a note, an account and others) stay disabled until there's something to add, and screen readers say so; and an item's window, like an event's, fills the phone's screen but for a thin edge. The formatting buttons over a text box wrap onto a second line on a phone instead of running off the side.
-- Windows that open over a page (a business item's, an event's) hold the page behind them still instead of letting it scroll, and the large ones (an item's, an event's, the console's comments, a guest's application) share one size and shape. In the console, a new business item can have an owner, a due date and an event before it's added, each behind a **+** button, as on an item with none yet. While there's no quorum, the console's Motions card starts folded and is marked ⚠️ (a motion can still be added).
-- A business item's due date on the calendar reads "Order the banner (due)" instead of "Due: Order the banner", so Home's Coming up no longer shows two colons in a row.
+- **The calendar's event window** works like a calendar app's: events are added and edited right in it, and they can repeat in more ways (every 3 months, on Tuesdays and Thursdays, until a date or a number of times).
+- **Business items on a phone** are tidier, in an item's window and the leader console: their actions are in a ••• menu, as on the calendar, leaving the text the full width.
+- A business item's due date on the calendar reads "Order the banner (due)" instead of "Due: Order the banner".
 
 ### Fixed
-- Sorting a table by a column puts every row in order: numbers as numbers, dates by date, empty cells last either way. A column heading can also be sorted from the keyboard.
-- On the calendar, business items' due dates and election days no longer show an Edit button that led to "Page not found".
+- Sorting a table by a column puts every row in order: numbers as numbers, dates by date, empty cells last. Column headings can be sorted from the keyboard too.
+- On the calendar, due dates and election days no longer show an Edit button that led to "Page not found".
+- On a phone, the formatting buttons over a text box wrap onto a second line instead of running off the side.
+
+### For server admins
+- This release upgrades the data, so going back to 1.3 means restoring a backup made before updating. Moving to a new address is in the server admin guide.
 
 ## 1.3.2 (2026-12-05)
 
