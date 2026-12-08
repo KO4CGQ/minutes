@@ -332,8 +332,9 @@ def undo(was: int, data: Path = DATA) -> bool:
     copy = data / COPY
     if not (copy / "data-version").exists() or version(copy) != was:
         return False
-    # No data-version means an undo stopped halfway (it goes first, and comes back last): run it again
-    if (data / "data-version").exists() and version(data) <= was:
+    # No data-version means an undo stopped halfway (it goes first, and comes back last): run it again. The marker
+    # means a step may have run before its data-version was written (a full disk, a kill): moved on, too
+    if (data / "data-version").exists() and version(data) <= was and not (data / STARTED).exists():
         return False
     with _locked(data):
         # Copy to a folder inside the data folder first (the data stays as it was if that fails), then swap by renames
