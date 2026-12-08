@@ -48,7 +48,7 @@ import time
 import unicodedata
 from zoneinfo import ZoneInfo
 
-from . import auth, branding, meetings, richtext, signatures, theme
+from . import atomic, auth, branding, meetings, richtext, signatures, theme
 from .club import (
     DATA,
     DATES,
@@ -98,10 +98,7 @@ def edit():
         fcntl.flock(lock, fcntl.LOCK_EX)
         s = load()
         yield s["items"]
-        tmp = _path().with_name("applications.tmp")
-        with os.fdopen(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as f:  # never readable by others, even briefly
-            f.write(json.dumps(s, indent=1))
-        tmp.replace(_path())
+        atomic.write(_path(), json.dumps(s, indent=1))  # 0600 from the start, on disk before the rename
 
 
 def _hash(token: str) -> str:
