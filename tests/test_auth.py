@@ -177,12 +177,13 @@ def test_a_ban_cant_tell_a_members_address_from_an_unknown_one(a, monkeypatch):
     assert not a.banned("9.9.9.8") and not a.banned("198.51.100.9")
 
 
-def test_one_address_cant_mail_the_whole_roster(a, monkeypatch):
+@pytest.mark.parametrize("ip", ["9.9.9.7", None])  # None: a trusted proxy's unreadable X-Forwarded-For, one bucket
+def test_one_address_cant_mail_the_whole_roster(a, monkeypatch, ip):
     monkeypatch.setattr(auth_mod, "REPEAT_SECONDS", 0)
     for i in range(auth_mod.IP_LINKS_PER_HOUR + 5):  # a fresh member each time: no per-member cap applies
         a.club.members[f"member-{i}"] = dataclasses.replace(a.club.members["n0aaaa"], id=f"member-{i}", email=f"x{i}@example.org")
-        a.send_link(f"x{i}@example.org", ip="9.9.9.7")
-    assert len(a.sent) == auth_mod.IP_LINKS_PER_HOUR and not a.banned("9.9.9.7")
+        a.send_link(f"x{i}@example.org", ip=ip)
+    assert len(a.sent) == auth_mod.IP_LINKS_PER_HOUR and not a.banned(ip)
 
 
 def test_failed_attempts_ban_internet_addresses_only(a):
