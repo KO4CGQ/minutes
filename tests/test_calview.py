@@ -517,7 +517,7 @@ def test_holidays_due_dates_editors_and_the_change_log(tmp_path, monkeypatch):
     business.save(s)
     due = [e for e in calview.entries(c, Archive(tmp_path, c), "n0bbbb", *NOV)[0] if (e.id or "").startswith("due-")]
     assert [(e.start.isoformat(), e.kind, e.title) for e in due] == [("2026-11-20", "planning", "Order the Field Day banner (due)")]
-    assert "Bob Bloggs" in due[0].notes
+    assert "looked after by Bob." in due[0].notes  # the name as the club shows it (short here), as elsewhere on the calendar
     # calendar editors: a member ticked calendar_editor may change events; others may not
     m, c2, _ = signed_in(tmp_path, monkeypatch, "n0bbbb")
     assert m.get("/calendar/edit").status_code == 403

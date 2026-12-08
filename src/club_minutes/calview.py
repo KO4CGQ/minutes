@@ -122,7 +122,7 @@ def due_dates(club: Club, lo: dt.date, hi: dt.date) -> list[Entry]:
         ev = x.get("event")  # an attached item is listed under its event, unless that date is cancelled
         if x["status"] == "open" and x.get("due") and (not ev or (ev["id"], ev["date"]) in off) and lo.isoformat() <= x["due"] <= hi.isoformat():
             d = dt.date.fromisoformat(x["due"])
-            who = f", looked after by {club.name(x['owner'])}" if x.get("owner") else ""
+            who = f", looked after by {club.shown_name(x['owner'])}" if x.get("owner") else ""
             out.append(Entry(d, d, f"{plain(x['text'])[:80]}{'…' if len(plain(x['text'])) > 80 else ''} (due)", "planning", id=f"due-{x['id']}",
                              notes=f"An open business item{who}. It's on the Business page."))
     return out

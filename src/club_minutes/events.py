@@ -354,11 +354,19 @@ def follow(evs: list[dict], items: list[dict] | None, eid: str, to: str | None =
         day = dt.date.fromisoformat(ev["date"]) + dt.timedelta(days=shift)
         e = next((y for y in evs if y["id"] == (to or eid)), None)
         if e and day in dates(e, day, day):
-            x["event"] = {"id": e["id"], "date": day.isoformat()}
+            new = {"id": e["id"], "date": day.isoformat()}
+            if new != ev:
+                x.setdefault("was", []).append(ev)  # a draft's link to the old date finds it again (business.current_link)
+                x["event"] = new
         else:
-            del x["event"]
+            from . import business  # imported here: business imports this module
+            ch = {"event": [business._event_text(ev), None]}
             if x.pop("due_offset", None) is not None:  # due from the event: no event, no due date
+                if x["due"]:
+                    ch["due"] = [x["due"], None]
                 x["due"] = None
+            business._note(x, None, "changed " + ", ".join(ch), changes=ch)
+            del x["event"]
     redue(evs, items)
 
 
@@ -597,7 +605,7 @@ def import_ics(evs: list[dict], text: str, cal: str, by: str, tz_name: str, sinc
     masters, overrides = [], []
     for b in blocks:
         (overrides if "RECURRENCE-ID" in b else masters).append(b)
-    by_uid = {}
+    by_uid, shifts = {}, {}
     for b in masters:
         title = _text(one(b, "SUMMARY")[1] or "(no title)")[:200]
         if (one(b, "STATUS")[1] or "").upper() == "CANCELLED":
@@ -644,6 +652,8 @@ def import_ics(evs: list[dict], text: str, cal: str, by: str, tz_name: str, sinc
         uid = one(b, "UID")[1]
         known = next((x for x in evs if uid and x.get("uid") == uid), None)
         if known:
+            if not known.get("repeat") and not repeat:  # a single date that moved: its items go with it
+                shifts[known["id"]] = (_dt(v["start"]).date() - _dt(known["start"]).date()).days
             known.update(cal=cal, **v, skip=skips, changes={})
             report["updated"].append(title)
             by_uid[uid] = known
@@ -674,5 +684,5 @@ def import_ics(evs: list[dict], text: str, cal: str, by: str, tz_name: str, sinc
                              "notes": _plain(_text(one(b, "DESCRIPTION")[1] or ""))[:2000], "start": _iso(s, timed),
                              "end": _iso(f, timed) if f > s else None}
     for e in by_uid.values():  # a re-import replaced changes and added skips: items on dates that are gone are loosened
-        follow(evs, items, e["id"])
+        follow(evs, items, e["id"], shift=shifts.get(e["id"], 0))
     return report
