@@ -3,7 +3,8 @@
 # then it's labelled security-hold, the maintainer is told (a comment, and a review request to the SECURITY_CONTACT
 # variable), and every 6 hours its run is re-run; a `release-now` label releases it at once (dev/dependabot.py
 # decides; developers.md). The App's secrets are needed as Dependabot secrets and as Actions secrets (a label added
-# by a person starts the run as them, and such a run sees only the Actions ones).
+# by a person starts the run as them, and such a run sees only the Actions ones). Any other PR waits for review as a
+# draft, so it can't be merged by accident: Ready for review, then Merge.
 # Needs the repository's GitHub App (AUTOMERGE_APP_ID and AUTOMERGE_APP_KEY, as Dependabot secrets): a PR changed or
 # merged with the built-in token wouldn't start the required checks. Without them this does nothing.
 name: Dependabot
@@ -62,6 +63,13 @@ jobs:
           UPDATED: ${{ steps.meta.outputs.updated-dependencies-json }}
           RELEASE_NOW: ${{ contains(github.event.pull_request.labels.*.name, 'release-now') && '1' || '' }}
         run: python3 dev/dependabot.py decide
+      - name: Waits for review, as a draft
+        # when opened, not on each rebase: one marked ready stays ready
+        if: steps.decide.outputs.verdict == 'wait' && (github.event.action == 'opened' || github.event.action == 'reopened')
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          PR: ${{ github.event.pull_request.html_url }}
+        run: gh pr ready --undo "$PR"
       - name: Held (the fixed version is under 48 hours old), and the maintainer told once
         if: steps.decide.outputs.verdict == 'hold'
         env:
