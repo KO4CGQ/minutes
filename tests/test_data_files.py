@@ -207,7 +207,6 @@ def test_every_data_file_is_backed_up_or_left_out_on_purpose(tmp_path):
 # A fixed temp-file name (two writers would share it) is fine only under a lock that holds across processes (the website
 # and the daily jobs): (file, function) -> that lock. Everything else uses atomic.write (a unique name), or a pid/random name.
 FIXED_TMP_UNDER_LOCK = {
-    ("applications.py", "edit"): "applications.lock (flock, held around the read and this write)",
     ("calview.py", "_feeds"): "calendar-feeds.lock (flock, held around the read and this write)",
     ("upgrade.py", "_roles_file"): "upgrade.lock (flock held by run() across all the steps)",
     ("upgrade.py", "_v5"): "upgrade.lock (flock held by run() across all the steps)",
