@@ -637,6 +637,27 @@ def test_console_business_items_keep_done_drop_and_delete_in_a_menu(tmp_path, mo
         page.route("http://testserver/**", serve)
         page.on("dialog", lambda d: d.accept())
         page.goto(f"http://testserver/console/{m.slug}")
+        page.get_by_role("button", name=re.compile("Bills and Communications")).click()  # a plain list tab: in a card
+        more = page.locator(".card").get_by_role("button", name="+ Add item")
+        sync_api.expect(more).to_be_disabled()  # its one box is empty: nothing to add a second for
+        card = page.locator(".card .addcard")  # the newest line and + Add item share New Business's dashed card
+        sync_api.expect(card.locator("textarea")).to_have_count(1)
+        sync_api.expect(card.get_by_role("button", name="+ Add item")).to_have_count(1)
+        assert page.evaluate("getComputedStyle(document.querySelector('.card .addcard')).borderTopStyle") == "dashed"
+        page.locator(".card textarea").first.fill("A letter from the city")
+        page.locator(".card textarea").first.focus()  # its formatting bar shows: the line's ✖ is top right, above it
+        line = page.locator(".card .itemline").first
+        line, x, bar = line.bounding_box(), line.locator("> .calclose").bounding_box(), line.locator(".fmtbar").bounding_box()
+        assert abs(x["y"] - line["y"]) < 1 and abs((x["x"] + x["width"]) - (line["x"] + line["width"])) < 1, (line, x)
+        assert x["y"] + x["height"] <= bar["y"] + 1, (bar, x)
+        sync_api.expect(more).to_be_enabled()
+        more.click()
+        sync_api.expect(page.locator(".card textarea")).to_have_count(2)
+        sync_api.expect(card.locator("textarea")).to_have_count(1)  # the filled line moved up out of the card
+        sync_api.expect(card.locator("textarea")).to_have_value("")
+        sync_api.expect(more).to_be_disabled()
+        page.locator(".card").get_by_title("Remove").first.click()  # gone again: the next browser's run starts empty
+        sync_api.expect(page.locator(".card textarea")).to_have_count(1)
         page.get_by_role("button", name=re.compile("Old Business")).click()
         item = page.locator(".bizitem").first
         sync_api.expect(item.get_by_role("button", name=re.compile("Mark done"))).to_be_hidden()  # in the menu
@@ -706,6 +727,8 @@ def test_console_business_items_keep_done_drop_and_delete_in_a_menu(tmp_path, mo
         page.reload()
         page.get_by_role("button", name=re.compile("New Business")).click()
         sync_api.expect(page.get_by_label("Moved by")).to_be_hidden()  # Motions starts folded, marked
+        h3, warn = (page.locator(s).bounding_box() for s in ("summary h3:has([role=img])", "summary h3 [role=img]"))
+        assert abs((h3["y"] + h3["height"] / 2) - (warn["y"] + warn["height"] / 2)) <= 1.5  # the ⚠️ on the heading's line
         page.locator("summary", has=page.get_by_role("img", name="No quorum yet")).click()  # ⚠️, its name for screen readers and on hover
         sync_api.expect(page.get_by_label("Moved by")).to_be_visible()
         page.get_by_label("New item").fill("Order a new mast")
