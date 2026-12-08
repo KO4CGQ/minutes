@@ -7,7 +7,7 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 ## Unreleased
 
 ### Added
-- **Business items for an event:** a business item can belong to one date of a calendar event ("a special hat for the Fox Hunt"). It's listed with that event on the Calendar, Home, the weekly email and members' calendar apps, and its due date moves with the event. The minutes list each upcoming event's items as they stood that night.
+- **Business items for an event:** a business item can belong to one date of a calendar event. It's listed with that event on the Calendar, Home, the weekly email and members' calendar apps, and its due date moves with the event. The minutes list each upcoming event's items as they stood that night.
 - **Dropped business items:** an item that's no longer needed can be closed as Dropped instead of Done, and the minutes say so.
 - **Moving to a new address:** while a club moves, the app answers on its new address and its old one. Links, PDFs and calendar feeds use the new one, the old one points members to it, and passkeys made on the old address keep working there until members add one on the new.
 
