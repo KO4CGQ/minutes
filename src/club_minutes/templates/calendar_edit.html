@@ -2,8 +2,9 @@
 {% set picks = repeats and d and not f.scope %}{# a date of a repeating event opened without a choice of dates (its own page): asked on Save or Delete #}
 <form method="post" action="/calendar/save" class="profile evform"{% if picks %} data-scope-pick{% endif %}>
 {# as calendar apps have it: Cancel (Discard once something's changed), the title, Save; it stays at the top #}
-<div class="evbar"><a class="btn ghost evcancel" href="/calendar{% if f.date %}?start={{ f.date }}{% endif %}">Cancel</a><h1>{{ 'Change' if id else 'Add' }} an event</h1><button class="btn">Save</button></div>
-{% if error %}<p class="msg err">{{ error }}</p>{% endif %}
+<div class="evbar"><a class="btn ghost evcancel" href="/calendar{% if f.date %}?start={{ f.date }}{% endif %}">Cancel</a><h1>{{ 'Change' if id else 'Add' }} an event</h1><button class="btn">{{ 'Save anyway' if untie else 'Save' }}</button></div>
+{% if untie %}<p class="msg warn" role="alert">{{ error }} Save anyway, or Cancel to leave them tied.</p><input type="hidden" name="untie_ok" value="{{ untie }}">
+{% elif error %}<p class="msg err">{{ error }}</p>{% endif %}
 <input type="hidden" name="id" value="{{ id }}"><input type="hidden" name="d" value="{{ d }}">{% if repeats %}<input type="hidden" name="was_repeating" value="1">{% endif %}
 {% if repeats and d %}<input type="hidden" name="scope" value="{{ f.scope or '' }}">{% if f.scope %}<p class="muted small evscope">{{ scopes[f.scope] }}</p>{% endif %}{% endif %}
 {% if picks %}<noscript><fieldset><legend>This event repeats. Change which dates?</legend>{% for k, label in scopes.items() %}<label class="check"><input type="radio" name="scope" value="{{ k }}" {{ 'checked' if k == 'this' }}> {{ label }}</label>{% endfor %}</fieldset></noscript>{% endif %}

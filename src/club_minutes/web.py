@@ -4060,12 +4060,12 @@ def _delete_notes(request: Request, id: str, d: str) -> tuple | None:
     return rows, None if not bad else "" if len(bad) == len(scopes) else " for " + " or ".join(bad), stays
 
 
-def _event_form(request: Request, f: dict, id: str = "", d: str = "", error: str = "", repeats: bool = False, status: int = 200):
+def _event_form(request: Request, f: dict, id: str = "", d: str = "", error: str = "", repeats: bool = False, status: int = 200, untie: str = ""):
     try:
         day = dt.date.fromisoformat((f.get("date") or "")[:10])
     except ValueError:  # none, or a refused one that isn't a date
         day = dt.date.today()
-    r = page(request, "calendar_edit.html", f=f, id=id, d=d, del_items=_delete_notes(request, id, d) if id else [], cals=events.CALS, error=error, repeats=repeats, scopes=events.SCOPES,
+    r = page(request, "calendar_edit.html", f=f, id=id, d=d, del_items=_delete_notes(request, id, d) if id else [], cals=events.CALS, error=error, untie=untie, repeats=repeats, scopes=events.SCOPES,
              repeat_choices=_repeat_choices(day.isoformat()), wd=str(day.weekday()), zones=events.ZONES, club_tz=_club_tz(),
              plugin_links=[(label, base_url(request, to_self=True) + url if url.startswith("/") else url) for label, url in plugins.calendar_links(archive.club)])
     r.status_code = status
@@ -4109,16 +4109,29 @@ def calendar_edit(request: Request, id: str = "", d: str = "", date: str = "", c
 
 
 ASK_OFFICER = "Ask an officer to delete this date: it has business items tied to it."
-def _refuse_untying(request: Request, evs: list[dict], items: list[dict], run) -> None:
+class Untying(ValueError):
+    """A calendar change the member may make, but that takes business items off their event dates: asked first. `ids`: those items."""
+    def __init__(self, msg: str, ids: str):
+        super().__init__(msg)
+        self.ids = ids
+
+
+def _refuse_untying(request: Request, evs: list[dict], items: list[dict], run, ok: str = "") -> None:
     """Run a calendar change (`run(evs, items)`) on copies, and refuse it (ValueError, listing them) when it would take the
-    event date away from business items that aren't all the member's own: only an officer may, as with Delete."""
+    event date away from business items that aren't all the member's own: only an officer may, as with Delete. Anyone who
+    may is asked first (Untying), unless `ok` (the form's untie_ok) already names every one of those items."""
     import copy
     evs2, items2 = copy.deepcopy(evs), copy.deepcopy(items)
     run(evs2, items2)
     gone = [x for x, y in zip(items, items2) if x.get("event") and "event" not in y]
-    if gone and not _owns_all(request, gone):
-        rows = "; ".join(f"{richtext.title(x['text'])[:80]} ({show_date(x['event']['date'], 'day')})" for x in gone)
+    if not gone:
+        return
+    rows = "; ".join(f"{richtext.title(x['text'])[:80]} ({show_date(x['event']['date'], 'day')})" for x in gone)
+    if not _owns_all(request, gone):
         raise ValueError(f"Ask an officer to make this change: it would take business items off their event dates: {rows}.")
+    ids = ",".join(x["id"] for x in gone)
+    if not set(ids.split(",")) <= set(ok.split(",")):  # an item tied since they agreed asks again
+        raise Untying(f"This takes business items off their event dates: {rows}. They stay on the Business page, no longer tied to an event.", ids)
 
 
 MEETING_LEADERS = "Meeting nights are cancelled or moved with Cancel or Move, by a meeting leader; only a leader can change a meeting series."
@@ -4147,7 +4160,7 @@ async def calendar_save(request: Request, mid: str = Depends(me)):
             if not can_lead_now(request) and (f.get("meeting") or (eid and events.get(evs, eid).get("meeting"))):
                 raise ValueError(MEETING_LEADERS)
             if eid:
-                _refuse_untying(request, evs, s["items"], lambda e2, i2: events.change(e2, eid, d or None, cal, v, scope, i2))
+                _refuse_untying(request, evs, s["items"], lambda e2, i2: events.change(e2, eid, d or None, cal, v, scope, i2), f.get("untie_ok", ""))
                 events.change(evs, eid, d or None, cal, v, scope, s["items"])
                 action = "changed" if not d else {"this": "changed one date of", "following": "changed this and following dates of",
                                                   "all": "changed every date of"}[scope]
@@ -4157,7 +4170,7 @@ async def calendar_save(request: Request, mid: str = Depends(me)):
             events.save(evs)
             business.save(s)
     except ValueError as x:
-        return _event_form(request, f, eid, d, str(x), repeats=bool(f.get("was_repeating")), status=400)
+        return _event_form(request, f, eid, d, str(x), repeats=bool(f.get("was_repeating")), status=400, untie=getattr(x, "ids", ""))
     except KeyError:
         raise HTTPException(404, "That event isn't on the calendar any more.")
     events.log(mid, action, {"cal": cal, **v})
@@ -4255,12 +4268,13 @@ async def calendar_import(request: Request, mid: str = Depends(me)):
         with events.locked(), business.locked():  # a re-import can take an item's date away
             evs, s = events.load(), console.business_state(archive)
             run = lambda e2, i2: events.import_ics(e2, text, cal, mid, archive.club.timezone, since, i2)
-            _refuse_untying(request, evs, s["items"], run)
+            _refuse_untying(request, evs, s["items"], run, form.get("untie_ok", ""))
             report = run(evs, s["items"])
             events.save(evs)
             business.save(s)
     except ValueError as x:
-        return page(request, "calendar_import.html", cals=events.CALS, report=None, error=str(x), since=form.get("since", ""))
+        return page(request, "calendar_import.html", cals=events.CALS, report=None, error=str(x), untie=getattr(x, "ids", ""), cal=cal,
+                    since=form.get("since", ""))
     events.log(mid, f"imported {len(report['added'])} new and {len(report['updated'])} updated events into", {"cal": cal, "title": f.filename})
     return page(request, "calendar_import.html", cals=events.CALS, report=report, cal=cal, since=form.get("since", ""))
 

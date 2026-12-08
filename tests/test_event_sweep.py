@@ -83,8 +83,14 @@ def test_a_change_that_unties_someone_elses_items_needs_an_officer(monkeypatch):
     with pytest.raises(ValueError, match="Ask an officer"):
         web._refuse_untying(None, evs, s["items"], run)
     assert s["items"][0]["event"]  # nothing was changed
-    monkeypatch.setattr(web, "_owns_all", lambda request, items: True)  # an officer, or the items' owner
-    web._refuse_untying(None, evs, s["items"], run)
+    monkeypatch.setattr(web, "_owns_all", lambda request, items: True)  # an officer, or the items' owner: asked first
+    with pytest.raises(web.Untying, match="off their event dates") as asked:
+        web._refuse_untying(None, evs, s["items"], run)
+    assert asked.value.ids == s["items"][0]["id"]
+    web._refuse_untying(None, evs, s["items"], run, asked.value.ids)  # agreed: goes ahead
+    business.add(s, "Raffle", "sec", event=f"{e['id']}@2026-11-17")  # tied since they agreed: asked again
+    with pytest.raises(web.Untying):
+        web._refuse_untying(None, evs, s["items"], run, asked.value.ids)
 
 
 def test_a_damaged_file_or_line_cannot_stop_things_loading():
