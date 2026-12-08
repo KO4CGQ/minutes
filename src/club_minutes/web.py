@@ -582,12 +582,16 @@ def is_https(request: Request) -> bool:
     return request.url.scheme == "https" or our_name(request) is not None
 
 
-def base_url(request: Request) -> str:
+def base_url(request: Request, to_self: bool = False) -> str:
     """Where this member reached us (LAN address or the HTTPS tailnet name), for links in emails.
     Only our own names count: a forged Host header would otherwise put a working sign-in link
-    pointing at someone else's server into a member's inbox."""
+    pointing at someone else's server into a member's inbox. On an old name (auth.other_names), links for other
+    people use the public name, which outlasts it; `to_self` (a link back to the person asking, or on their page)
+    keeps the old name, where their passkey works."""
     host = request.headers.get("host", "")
     ip, port = request.scope.get("server") or ("", 0)  # the address this connection actually reached
+    if host.lower() in authn.other_names and not to_self and authn.base_url:
+        return authn.base_url.rstrip("/")
     if host.lower() in authn.names or host == f"{ip}:{port}" or (host == ip and port in (80, 443)):
         return f"{'https' if is_https(request) else 'http'}://{host}"
     return (authn.base_url or f"http://{ip}:{port}").rstrip("/")
@@ -668,7 +672,7 @@ LOGIN_NOTES = {"email": "Your email has changed, and you're signed out everywher
 @app.post("/login/email")
 def login_email(request: Request, background: BackgroundTasks, email: str = Form(...), next: str = Form("/")):
     # After the reply: a member's address (an email to send) and anyone else's must answer alike, or the time tells
-    background.add_task(authn.send_link, email, next, base_url=base_url(request), ip=client_ip(request),
+    background.add_task(authn.send_link, email, next, base_url=base_url(request, to_self=True), ip=client_ip(request),
                         agent=request.headers.get("user-agent", ""), browser=request.cookies.get(KNOWN_COOKIE))
     return RedirectResponse(f"/login?sent=1&next={quote(_safe_next(next))}", status_code=303)
 
@@ -704,7 +708,7 @@ def logout(request: Request):
 @app.get("/account", response_class=HTMLResponse)
 def account(request: Request, mid: str = Depends(me)):
     return page(request, "account.html", passkeys=authn.passkeys(mid), sessions=authn.sessions(mid),
-                passkey_host=our_name(request) is not None, names_shown=bool(authn.other_names))
+                passkey_host=our_name(request) is not None, old_names=" or ".join(authn.other_names))  # where an unrecorded passkey works
 
 
 # ---------------- tracked business items ----------------
@@ -1552,7 +1556,7 @@ def admin_confirm_email(request: Request, next: str = Form("/"), mid: str = Depe
     m = archive.club.members[mid]
     if not m.email:
         raise HTTPException(400, "There's no email address for you on the roster.")
-    url = f"{base_url(request)}/admin/confirm/link?t={authn.step_up_link(mid)}&next={quote(_safe_next(next))}"
+    url = f"{base_url(request, to_self=True)}/admin/confirm/link?t={authn.step_up_link(mid)}&next={quote(_safe_next(next))}"
     if PREVIEW:  # no email leaves a preview, and its email log is behind admin mode: go straight through
         return RedirectResponse(url, status_code=303)
     # Only ever to the admin themself, so test mode (email.only_to) doesn't apply.
@@ -1662,7 +1666,7 @@ def recover_confirm_email(request: Request, mid: str = Depends(real_me)):
     m = archive.club.members[mid]
     if not m.email:
         raise HTTPException(400, "There's no email address for you on the roster.")
-    url = f"{base_url(request)}/recover/confirm/link?t={authn.step_up_link(mid, 'recover-email')}"
+    url = f"{base_url(request, to_self=True)}/recover/confirm/link?t={authn.step_up_link(mid, 'recover-email')}"
     if PREVIEW:
         return RedirectResponse(url, status_code=303)
     authmod.send_email(m.email, "Confirm it's you", f"Hi {m.first},\n\nSomeone signed in as you asked to confirm it's you, to "
@@ -1909,7 +1913,7 @@ async def profile_save(request: Request, background: BackgroundTasks, mid: str =
         return RedirectResponse("/profile?error=" + quote(str(e)), status_code=303)
     email = form.get("email", "").strip()
     if email and email.lower() != (m.email or "").lower():
-        err = await run_in_threadpool(authn.start_email_change, mid, email, base_url(request), later=background.add_task)
+        err = await run_in_threadpool(authn.start_email_change, mid, email, base_url(request, to_self=True), later=background.add_task)
         if err:
             return RedirectResponse("/profile?saved=1&error=" + quote(err), status_code=303)
         return RedirectResponse("/profile?saved=1&email_sent=" + quote(email), status_code=303)
@@ -4063,7 +4067,7 @@ def _event_form(request: Request, f: dict, id: str = "", d: str = "", error: str
         day = dt.date.today()
     r = page(request, "calendar_edit.html", f=f, id=id, d=d, del_items=_delete_notes(request, id, d) if id else [], cals=events.CALS, error=error, repeats=repeats, scopes=events.SCOPES,
              repeat_choices=_repeat_choices(day.isoformat()), wd=str(day.weekday()), zones=events.ZONES, club_tz=_club_tz(),
-             plugin_links=[(label, base_url(request) + url if url.startswith("/") else url) for label, url in plugins.calendar_links(archive.club)])
+             plugin_links=[(label, base_url(request, to_self=True) + url if url.startswith("/") else url) for label, url in plugins.calendar_links(archive.club)])
     r.status_code = status
     return r
 

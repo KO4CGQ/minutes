@@ -42,6 +42,16 @@ def test_both_names_are_ours_and_a_forged_host_still_falls_back(two, monkeypatch
     assert web.link_host(f"https://{OLD}/page") == "on this site"
 
 
+def test_links_for_others_use_the_public_name_and_ones_for_the_asker_keep_theirs(two, monkeypatch):
+    """Minutes submitted on an old name email everyone the public name's link, which outlasts the old one."""
+    _, a = two
+    monkeypatch.setattr(a, "base_url", f"https://{NEW}")
+    assert web.base_url(req(OLD)) == f"https://{NEW}" and web.base_url(req(OLD), to_self=True) == f"https://{OLD}"
+    assert web.base_url(req(NEW)) == f"https://{NEW}" == web.base_url(req(NEW), to_self=True)
+    a.other_names = []  # not moving: as before
+    assert web.base_url(req("192.0.2.5")) == "http://192.0.2.5"
+
+
 def test_origins_default_to_every_name(tmp_path):
     club = Club(FIX / "test-club.yaml", roster=[])
     club.auth = {"rp_id": NEW, "other_names": [OLD.upper()]}
@@ -84,7 +94,7 @@ def test_the_moving_notice_shows_only_on_another_name(two):
         c.cookies.set(web.COOKIE, t.cookies.get(web.COOKIE))
         text = c.get("/account").text
         assert ("This site is moving to" in text and f'href="https://{NEW}/"' in text) is notice
-        assert "the old address" in text
+        assert f"<td>{OLD}</td>" in text  # made before names were recorded: the old name, by name
     a.other_names = []
     assert "This site is moving" not in TestClient(web.app, base_url=f"https://{NEW}").get("/login").text
 
@@ -106,6 +116,14 @@ def test_admin_confirm_offers_only_passkeys_that_work_on_this_name(two, tmp_path
     club.auth = {"rp_id": "example.org", "origins": ["https://app.example.org", "android:apk-key-hash:abc"]}
     c = auth_mod.Auth(club, tmp_path / "c.sqlite")
     assert c._origins("example.org") == ["https://app.example.org", "android:apk-key-hash:abc"]
+
+
+def test_a_new_passkey_is_refused_only_for_one_that_works_on_this_name(two):
+    """A password manager won't make a passkey whose excluded list holds any of its own, whatever name it's for."""
+    _, a = two
+    a.db.execute("insert into passkeys (id, member, public_key, sign_count, created) values ('AAAA','n0aaaa',x'00',0,0)")  # from before 1.4
+    excluded = lambda name: [c["id"] for c in json.loads(a.registration_options("n0aaaa", name)[1])["excludeCredentials"]]
+    assert excluded(NEW) == [] and excluded(OLD) == ["AAAA"]
 
 
 def test_who_has_moved(two):
