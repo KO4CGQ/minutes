@@ -23,7 +23,7 @@
 <div class="evrow repeats">{{ icon('repeat') }}<div>
   <label class="evswitch">Repeat <input type="checkbox" role="switch" name="repeat_on" value="1" {{ 'checked' if f.repeat }}></label>
   <div class="repgrid">
-    <span class="every"><select name="every" aria-label="How often">{% for v, label in (('1', 'every'), ('2', 'every other'), ('n', 'every (number)')) %}<option value="{{ v }}" {{ 'selected' if v == (f.every or '1') }}>{{ label }}</option>{% endfor %}</select>
+    <span class="every"><select name="every" aria-label="How often">{% for v, label in (('1', 'every'), ('2', 'every other'), ('n', 'every …')) %}<option value="{{ v }}" {{ 'selected' if v == (f.every or '1') }}>{{ label }}</option>{% endfor %}</select>
       <input class="evnum" type="number" name="interval" min="1" max="99" value="{{ f.interval if f.every == 'n' else 3 }}" aria-label="Every how many"></span>
     <select name="unit" aria-label="Repeat by">{% for v in ('day', 'week', 'month', 'year') %}<option value="{{ v }}" {{ 'selected' if v == unit }}>{{ v }}</option>{% endfor %}</select>
     <select name="repeat" aria-label="Repeats on">{% for v, u, label, ds in repeat_choices if u == unit and (not ds or wd in ds.split(',')) %}<option value="{{ v }}" {{ 'selected' if v == f.repeat }}>{{ label }}</option>{% endfor %}</select>
@@ -32,7 +32,7 @@
   <p class="row evdays" id="days"{% if f.repeat != 'weekly_days' %} hidden{% endif %}>{% for k in range(7) %}<label class="check"><input type="checkbox" name="day{{ k }}" value="1" {{ 'checked' if (f['day' ~ k] if f.repeat == 'weekly_days' else k|string == wd) }}> {{ ('Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun')[k] }}</label>{% endfor %}</p>
   <p class="row" id="weeks"{% if f.repeat != 'monthly_weeks' %} hidden{% endif %}>{% for k, label in (('week1', '1st'), ('week2', '2nd'), ('week3', '3rd'), ('week4', '4th'), ('week_last', 'Last')) %}<label class="check"><input type="checkbox" name="{{ k }}" value="1" {{ 'checked' if f[k] }}> {{ label }}</label>{% endfor %}</p>
   {% set ends = f.ends or ('until' if f.repeat_until else 'forever') %}
-  <div class="repend"><select name="ends" aria-label="Ends">{% for v, label in (('forever', 'Repeats forever'), ('until', 'Last occurs on (date)'), ('count', 'Occurs (number) times')) %}<option value="{{ v }}" {{ 'selected' if v == ends }}>{{ label }}</option>{% endfor %}</select>
+  <div class="repend"><select name="ends" aria-label="Ends">{% for v, label in (('forever', 'Repeats forever'), ('until', 'Ends on a date'), ('count', 'Ends after … times')) %}<option value="{{ v }}" {{ 'selected' if v == ends }}>{{ label }}</option>{% endfor %}</select>
     <input type="date" name="repeat_until" value="{{ f.repeat_until }}" aria-label="Last date it occurs" data-noclear><input class="evnum" type="number" name="count" min="1" max="999" value="{{ f.count or 10 }}" aria-label="How many times"></div>
 </div></div>{% endif %}
 <div class="evrow">{{ icon('calendar') }}<div class="evline">

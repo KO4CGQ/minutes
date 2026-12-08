@@ -7,7 +7,7 @@
   const STEPS = ["Attendance", ...D.sections, "Review"];  // the club's agenda (club.yaml meeting: sections:)
   const EMPTY_NOTE = "Leave it empty if there's nothing this week; empty sections are left out of the minutes.";
   const HINTS = {
-    "Old Business": "Every business item still open, carried from meeting to meeting until it's marked done. Update the text, give it an owner or a due date, or mark it done; done items show as done in tonight's minutes, then drop off.",
+    "Old Business": "Every business item still open, carried from meeting to meeting until it's marked done. Update the text, give it an owner or a due date, mark it done, or drop it if it's no longer needed; done items show as done in tonight's minutes, then drop off.",
     "New Business": "Each item you add here is tracked: next week it's in Old Business, and it stays there until it's marked done.",
     "Upcoming Events": "Past dates drop off by themselves; a dated event goes on the calendar beside it (add an end for a range).",
     "Upcoming Chow": "This section comes from the chow schedule and is updated when you submit. To change who brings chow, use the Chow page.",
@@ -627,11 +627,14 @@
       // Done, Drop it and Delete in a ••• menu, as an event's window has them: on a line of its own at the top, above the
       // toolbar, so the text keeps the full width
       const choice = (label, onclick, cls) => h("button", { type: "button", class: cls, onclick }, label);
+      // the redraw replaces this row, and the focused menu button with it: focus the same row's ••• again, or the next row's
+      const mark = async (data) => { const i = [...box.querySelectorAll(".bizitem")].indexOf(el);
+        if (await send(`/business/${x.id}/done`, data)) box.querySelectorAll(".bizitem")[i]?.querySelector(".itemtop summary")?.focus(); };
       const menu = h("details", { class: "evmenu" }, h("summary", { "aria-label": "More for this item" }, document.getElementById("more-tpl").content.cloneNode(true)),
         h("div", { class: "menu" },
-          done ? choice(dropped ? "Not dropped after all" : "Not done after all", () => send(`/business/${x.id}/done`, { done: 0 }))
-            : [choice([emo("✅", "check"), " Mark done"], () => send(`/business/${x.id}/done`, { done: 1 })),
-              choice([emo("✖️", "x"), " Drop it"], () => send(`/business/${x.id}/done`, { done: 1, how: "dropped" }))],
+          done ? choice(dropped ? "Not dropped after all" : "Not done after all", () => mark({ done: 0 }))
+            : [choice([emo("✅", "check"), " Mark done"], () => mark({ done: 1 })),
+              choice([emo("✖️", "x"), " Drop it"], () => mark({ done: 1, how: "dropped" }))],
           isNew ? choice("Delete (added by mistake)", () => { if (confirm("Delete this item?")) send(`/business/${x.id}/delete`, {}); }, "danger") : null));
       // ▾ folds the item to its first line, cut to fit: a long Old Business list reads at a glance
       const first = x.text.split("\n")[0];
