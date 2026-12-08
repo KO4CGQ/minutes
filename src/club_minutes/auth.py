@@ -372,7 +372,8 @@ class Auth:
         # stranger on the same network could use up), so a stranger can't use up a member's
         if (count(3600, source="known") >= KNOWN_PER_HOUR if known
                 else count(3600, True, "web") >= EMAILS_PER_HOUR or count(3600, source="web") >= LINKS_PER_HOUR_ALL
-                or ip and self.db.execute("select count(*) from links where ip is ? and created>? and source='web'",
+                # no address (a trusted proxy sent one it couldn't read): one shared bucket, never no cap
+                or self.db.execute("select count(*) from links where ip is ? and created>? and source='web'",
                                           (ip, now - 3600)).fetchone()[0] >= IP_LINKS_PER_HOUR):
             log.warning("login link rate limit hit for %s", member)
             self.event("link_limit", ip, member, agent=agent)
