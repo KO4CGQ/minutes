@@ -325,7 +325,7 @@ def test_a_correction_that_fails_to_save_changes_nothing(tmp_path, monkeypatch):
 
 def test_removed_lines_are_never_quoted_and_private_hides_the_version_before(tmp_path, monkeypatch):
     from club_minutes import web
-    """Security and privacy sweeps, Jim's middle way (2026-11-15): the notice never quotes a removed line, shows the few
+    """Security and privacy sweeps, the middle way: the notice never quotes a removed line, shows the few
     words a changed line replaced, and with "This removes private details" no old words at all; the version before a
     private correction (and its PDF) is only for those who may correct."""
     a = archive(tmp_path)

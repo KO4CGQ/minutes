@@ -25,7 +25,7 @@ from . import atomic, branding, events
 from .club import DATA, Club, show_date
 from .richtext import plain, render
 
-MAX_TEXT = 5000  # an item's text, a comment or a note (Jim, 2026-11-20: a drafted email fits); longer is refused, never cut
+MAX_TEXT = 5000  # an item's text, a comment or a note (a drafted email fits); longer is refused, never cut
 
 
 def _fit(text: str, what: str) -> str:
@@ -179,7 +179,7 @@ def add(s: dict, text: str, by: str | None, owner: str | None = None, due: str |
     if off is not None and not ev:
         raise ValueError("A due date relative to an event needs the item tied to an event.")
     if ev and off is None and due_rel is None and _date(due) in (None, ev["date"]):
-        off = 0  # due on the event's day, and moving with it (Jim, 2026-12-05); due_rel "": a fixed date, chosen
+        off = 0  # due on the event's day, and moving with it; due_rel "": a fixed date, chosen
     x = {"id": secrets.token_hex(5), "text": text, "owner": owner or None,
          "due": _rel_due(ev, off) if off is not None else _date(due) or (ev["date"] if ev else None),  # due: the event's day, to start
          "agenda": _date(agenda), "opened": _date(opened) or dt.date.today().isoformat(),
@@ -324,7 +324,7 @@ def comment(s: dict, iid: str, by: str, text: str, pics: list[str] | None = None
 
 
 def said(s: dict, iid: str, recorder: str, meeting: str, text: str, speaker: str | None = None, guest: str | None = None) -> dict:
-    """Something said about the item at a meeting, typed by whoever takes the minutes (Jim, 2026-11-20): a comment by the
+    """Something said about the item at a meeting, typed by whoever takes the minutes: a comment by the
     speaker (a member, or a guest by name: then it's the recorder's, with the guest's name), and in that meeting's minutes."""
     text = _fit(text.replace("\r\n", "\n").strip(), "comment")
     if not text:
@@ -458,7 +458,7 @@ def for_meeting(s: dict, date: str, since: str | None = None) -> tuple[list[dict
 
 
 def line(club: Club, x: dict, date: str, evs: list[dict] | None = None) -> str:
-    """One bullet for the minutes: the text with its formatting (Jim, 2026-11-20), who has it and by when, and Done if
+    """One bullet for the minutes: the text with its formatting, who has it and by when, and Done if
     closed tonight; those end its first line, not a list the text may hold. evs: the calendar's events, to name the
     event an attached item is for (only given for minutes from `event_notes_from` on)."""
     meta = [club.shown_name(x["owner"]) if x["owner"] else None,

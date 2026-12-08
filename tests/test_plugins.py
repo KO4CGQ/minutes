@@ -347,7 +347,7 @@ def test_features_and_the_data_page_show_declarations_escaped_and_visitors_see_o
     assert "About members" in mine and "About visitors" in mine and "a member&#39;s first name" in mine
     anon = client(a).get("/privacy")
     assert anon.status_code == 200 and "&lt;b&gt;Pat&lt;/b&gt;" in anon.text and "to run the hello board" not in anon.text
-    assert "/privacy" not in client(a, "m1").get("/help").text  # not linked until the app's own sections are written (#68)
+    assert "/privacy" not in client(a, "m1").get("/help").text  # not linked until the app's own sections are written
 
 
 def test_send_only_to_a_declared_https_host_and_logs_no_path_query_or_body(env, monkeypatch):

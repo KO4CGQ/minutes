@@ -393,7 +393,7 @@ def test_membership_settings_defaults_save_and_back_to_club_yaml(env, monkeypatc
 
 
 def test_the_form_preview_opens_filled_in_and_makes_its_pdf_from_what_is_typed(env, monkeypatch):
-    """Jim, 2026-11-29: Preview the form opens filled in with Preview the PDF's made-up applicant, and its own Preview
+    """Preview the form opens filled in with Preview the PDF's made-up applicant, and its own Preview
     the PDF makes the PDF from what's typed there, checked as a guest's form is, with the tab's settings as typed
     (carried as s.<name>). Preview PDFs are watermarked; a real application's isn't."""
     club, as_, _, _ = env

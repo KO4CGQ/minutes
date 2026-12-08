@@ -628,7 +628,7 @@ def email_minutes(archive: Archive, slug: str, make_pdf, url: str) -> dict:
     club = archive.club
     leader = club.members.get(m.leader or "")
     recorder = club.members.get(m.recorder or "") if m.recorder != m.leader else None
-    repliers = [x for x in (recorder or leader, leader) if reply_address(x)]  # the recorder and the leader (Jim, 2026-11-16)
+    repliers = [x for x in (recorder or leader, leader) if reply_address(x)]  # the recorder and the leader
     repliers = list({x.id: x for x in repliers}.values())
     date = show_date(m.date, "document")
     body = (f"Here are the minutes of the {club.label} meeting of {date}"

@@ -178,7 +178,7 @@ def test_a_removed_members_choices_are_dropped_and_no_one_elses(tmp_path, monkey
     prefs.save("n0gone", {"minutes": "link"})
     prefs.save("n0bbbb", {"minutes": "link"})
     prefs.save_settings("n0gone", {"support_link": "hide"})
-    prefs.save_settings("n0cccc", {"support_link": "hide"})  # a Silent Key: theirs go too (Jim, 2026-11-16)
+    prefs.save_settings("n0cccc", {"support_link": "hide"})  # a Silent Key: theirs go too
     from club_minutes import auth
     monkeypatch.setattr(auth, "DATA", tmp_path)  # its own sign-in database, not the session's shared one
     a = auth.Auth(club())

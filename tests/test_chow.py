@@ -425,7 +425,7 @@ def test_a_notice_goes_to_members_once_per_change(env, monkeypatch):
 
 
 def test_home_shows_the_chow_of_the_next_meeting_night_only(env, monkeypatch, tmp_path):
-    """Jim, 2026-11-22: with this Thursday cancelled, Home's Next meeting card said "Chow Thu …: none" for it."""
+    """With this Thursday cancelled, Home's Next meeting card said "Chow Thu …: none" for it."""
     from fastapi.testclient import TestClient
 
     from club_minutes import web

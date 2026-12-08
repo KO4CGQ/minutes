@@ -295,7 +295,7 @@ def test_an_item_added_between_meetings_links_no_missing_meeting(monkeypatch):
 
 
 def test_long_text_is_refused_never_cut():
-    """Jim, 2026-11-20: a drafted email in a comment was cut at 1,000 characters without a word. Up to 5,000 now (a
+    """A drafted email in a comment was cut at 1,000 characters without a word. Up to 5,000 now (a
     form's \r\n counts as one), and more is refused with a message, for an item, a comment and a note."""
     s = {"items": [], "notes": []}
     x = business.add(s, "Field Day", "amy")
@@ -309,7 +309,7 @@ def test_long_text_is_refused_never_cut():
 
 
 def test_comments_in_the_minutes(env, monkeypatch):
-    """Jim, 2026-11-20: at a meeting the leader picks members' written comments for the minutes, and records what's said
+    """At a meeting the leader picks members' written comments for the minutes, and records what's said
     (a member's comment, or a guest's by name); both show indented under the item, kept in the minutes file."""
     from fastapi.testclient import TestClient
 
@@ -382,7 +382,7 @@ def test_never_record_names_are_refused_in_items_notes_and_motions(env, monkeypa
 
 
 def test_a_comments_quote_and_code_keep_their_formatting_in_the_minutes(env):
-    """Jim, 2026-11-21: a comment's lines sit indented under its bullet; its quote and code block still show as such."""
+    """A comment's lines sit indented under its bullet; its quote and code block still show as such."""
     from club_minutes import richtext
     club, _a = env
     x = {"text": "Field Day at the park", "owner": None, "due": None, "status": "open", "closed": None, "comments": [

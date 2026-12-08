@@ -136,7 +136,7 @@ def test_a_new_callsign_keeps_a_suspension_and_an_open_recovery(club, tmp_path):
 
 
 def test_it_lapses_after_30_days_and_a_majority_can_call_it_off(club):
-    """Jim, 2026-11-15: one officer, or a nominee who never accepts, can't hold it forever."""
+    """One officer, or a nominee who never accepts, can't hold it forever."""
     r = recovery.start(club, "pres", "n0call", [], "", "https://x")
     assert not recovery.tick(club, "https://x", now=r["at"] + 29 * DAY) and recovery.load()
     assert not recovery.tick(club, "https://x", now=r["at"] + 30 * DAY) and recovery.load() is None

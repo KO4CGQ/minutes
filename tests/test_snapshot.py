@@ -164,7 +164,7 @@ def test_a_never_record_mention_is_not_frozen_or_shown(tmp_path):
 def test_minutes_from_before_1_2_keep_1_1s_report_layout(tmp_path, monkeypatch):
     """Found on stage 2026-11-21: 1.2's name pill and formatting changed minutes published under 1.1. The upgrade marks
     them; they show each report as typed, with the short name after it (on screen only). A correction is made today: the new layout
-    (Jim, 2026-11-21); version 1 keeps the old."""
+    and version 1 keeps the old."""
     a, c = web_as(tmp_path, monkeypatch, "n0call")
     m = a.by_slug[SLUG]
     m.sections["Community Reports"] = [Item("Sam K - net at *8pm` on https://example.org", "kim")]
@@ -185,7 +185,7 @@ def test_minutes_from_before_1_2_keep_1_1s_report_layout(tmp_path, monkeypatch):
 
 
 def test_only_minutes_made_now_get_a_line_between_every_sections_items(tmp_path, monkeypatch):
-    """Jim, 2026-11-22: the line between items in every section leaves minutes made before it as they were."""
+    """The line between items in every section leaves minutes made before it as they were."""
     a, c = web_as(tmp_path, monkeypatch, "n0call")
     m = a.by_slug[SLUG]
     m.shown = snapshot.take(a.club, m)
@@ -198,7 +198,7 @@ def test_only_minutes_made_now_get_a_line_between_every_sections_items(tmp_path,
 
 
 def test_published_minutes_keep_their_logo_and_colours_and_a_correction_takes_todays(tmp_path, monkeypatch):
-    """Jim, 2026-11-21: old minutes keep the logo and colours they were published with; an edited version takes the new."""
+    """Old minutes keep the logo and colours they were published with; an edited version takes the new."""
     import io
 
     from PIL import Image

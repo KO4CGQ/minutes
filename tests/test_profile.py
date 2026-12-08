@@ -138,7 +138,7 @@ def test_keeper_email_change_names_nobody_to_the_new_address(tmp_path, monkeypat
         {"id": "n0aaaa", "first": "Jane", "last": "Doe", "email": "jane@example.org"}])
     auth_mod.Auth(club, tmp_path / "auth.sqlite").start_email_change("n0cccc", "typo@example.com", by="n0aaaa")
     got = dict(sent)
-    # the officer is named, so a member trusts it (Jim, 2026-12-04); the member never is, the address may be a typo
+    # the officer is named, so a member trusts it; the member never is, the address may be a typo
     assert "Jane Doe added this address" in got["typo@example.com"] and "Bob" not in got["typo@example.com"]
     assert "Jane Doe" in got["bob@example.org"] and "typo@example.com" in got["bob@example.org"]  # the old address is told
 
