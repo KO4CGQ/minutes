@@ -62,6 +62,8 @@ fieldset.howbox .row { align-items: center; flex-wrap: wrap; margin: .5rem 0 0; 
 div.bizitem:not(.done):nth-of-type(even) { background: color-mix(in srgb, var(--accent) 6%, var(--surface)); }
 /* New Business's boxes for the next item: a card of their own, like an item's */
 .addcard { background: var(--surface); border: 1px dashed var(--border-strong); border-radius: var(--radius); padding: .7rem .9rem; margin: .6rem 0; }
+/* a line's remove ✖: top right, on its own line above the formatting bar and the text box */
+.itemline > .calclose { display: block; margin: 0 0 0 auto; }
 .addcard .addhead { font-weight: 600; margin-bottom: .4rem; } .addcard .duepart { display: contents; }  /* + Due date in line with + Owner */
 .bizitem > .itemtop > .fold { all: unset; display: flex; align-items: center; gap: .4rem; flex: 1; min-width: 0; min-height: 2.6rem; cursor: pointer; color: var(--muted); }
 .bizitem > .itemtop > .fold:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: .3rem; }
@@ -83,5 +85,5 @@ div.bizitem:not(.done):nth-of-type(even) { background: color-mix(in srgb, var(--
 }
 .bizitem label.due .clearwrap > input[type=date] { min-width: 11.5rem; }  /* a business item's Due: room for the date beside the ✕ */
 .calhead { align-items: center; }  /* Upcoming Events: "From the calendar", how far ahead and the repeating-events tick, on one line */
-.bizcard summary { cursor: pointer; } .bizcard summary h3 { display: inline; margin: 0; font-size: 1.05rem; } .bizcard[open] summary { margin-bottom: .5rem; }  /* New Business: Items and Motions */
+.bizcard summary { cursor: pointer; } .bizcard summary h3 { display: inline-flex; align-items: center; gap: .3em; margin: 0; font-size: 1.05rem; }  /* Motions' ⚠️ on its line */ .bizcard[open] summary { margin-bottom: .5rem; }  /* New Business: Items and Motions */
 .othercard { margin-top: 1.2rem; }  /* Community Reports: Other reports, under the floor */

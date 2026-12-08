@@ -399,19 +399,25 @@
   }
 
   // ---------- plain list sections ----------
+  // a line's remove ✖: the dialogs' close button (.calclose), in the line's top-right corner
+  const lineX = (remove) => h("button", { class: "calclose", type: "button", title: "Remove", "aria-label": "Remove", onclick: remove }, emo("✖️", "x"));
   function itemRows(arr, setArr, pics, counted) {  // counted: show "n / 5,000 characters" (as format.js does for data-count boxes); pics: a list kept in step with arr (Other reports' pictures), shown as a count
     const wrap = h("div", {});
-    const draw = () => wrap.replaceChildren(
-      ...(arr.length ? arr : arr.concat("")).map((t, i) => {  // an empty section: one box ready to type in (a blank is never saved)
+    // + Add item is off while the last box is empty: there's already one to type in
+    const add = h("button", { class: "btn small ghost", onclick: () => { arr.push(""); setArr(arr); draw(); wrap.querySelectorAll("textarea")[arr.length - 1].focus(); } }, "+ Add item");
+    const ready = () => { add.disabled = !(arr[arr.length - 1] || "").trim(); };
+    const draw = () => { const rows = (arr.length ? arr : arr.concat("")).map((t, i) => {  // an empty section: one box ready to type in (a blank is never saved)
         const cnt = counted ? h("small", { class: "fmtcount" }) : null;
         const show = () => { if (cnt) cnt.textContent = `${ta.value.length.toLocaleString()} / ${ta.maxLength.toLocaleString()} characters`; };
-        const ta = h("textarea", { rows: 1, "data-format": true, ...(counted && { maxlength: 5000 }), oninput: (e) => { arr[i] = e.target.value; setArr(arr); grow(e.target); show(); save(); } });
+        const ta = h("textarea", { rows: 1, "data-format": true, ...(counted && { maxlength: 5000 }), oninput: (e) => { arr[i] = e.target.value; setArr(arr); grow(e.target); show(); ready(); save(); } });
         ta.value = t; show();
         const n = pics?.[i]?.length;
-        return h("div", { class: "row" }, cnt ? h("div", { style: "flex:1 1 12rem" }, ta, cnt) : ta, n ? h("span", { class: "hint" }, `${n} picture${n === 1 ? "" : "s"}`) : null,
-          h("button", { class: "btn small ghost", title: "Remove", onclick: () => { arr.splice(i, 1); pics?.splice(i, 1); setArr(arr); draw(); save(); } }, emo("✖️", "x")));
-      }),
-      h("button", { class: "btn small ghost", onclick: () => { arr.push(""); setArr(arr); draw(); wrap.querySelectorAll("textarea")[arr.length - 1].focus(); } }, "+ Add item"));
+        return h("div", { class: "itemline" }, lineX(() => { arr.splice(i, 1); pics?.splice(i, 1); setArr(arr); draw(); save(); }),
+          h("div", { class: "row" }, cnt ? h("div", { style: "flex:1 1 12rem" }, ta, cnt) : ta, n ? h("span", { class: "hint" }, `${n} picture${n === 1 ? "" : "s"}`) : null));
+      });
+      // the newest line and + Add item share New Business's dashed card (.addcard); the lines above are plain
+      const last = rows.pop();
+      wrap.replaceChildren(...rows, h("div", { class: "addcard" }, last, h("div", { class: "row" }, add))); ready(); };
     draw();
     setTimeout(() => wrap.querySelectorAll("textarea").forEach(grow), 0);
     return wrap;
@@ -430,7 +436,7 @@
     const treasurer = paid.length ? h("div", { class: "card" }, h("p", { class: "hint" }, "The Treasurer recorded these as paid since the last meeting:"),
       h("ul", {}, paid.map((t) => h("li", {}, t))),
       h("button", { class: "btn small ghost", onclick: () => { set(arr.concat(paid)); render(); save(); } }, "Add to tonight's bills")) : null;
-    return h("div", {}, h("h2", {}, sec), shint(hint), treasurer, rows);
+    return h("div", {}, h("h2", {}, sec), shint(hint), treasurer, h("div", { class: "card" }, rows));  // in a card, as the other tabs
   }
 
   // ---------- membership applications: the candidates, and the vote from the paper ballot (applications.py) ----------
@@ -510,8 +516,7 @@
         const ta = h("textarea", { rows: 1, "data-format": true, placeholder: "What, and where", "aria-label": "Event",
           oninput: (ev) => { e.text = ev.target.value; grow(ev.target); save(); } });
         ta.value = e.text;
-        return h("div", { class: "bizitem event" }, h("div", { class: "row" }, ta,
-            h("button", { class: "btn small ghost", title: "Remove", onclick: () => { evs.splice(i, 1); draw(); save(); } }, emo("✖️", "x"))),
+        return h("div", { class: "bizitem event itemline" }, lineX(() => { evs.splice(i, 1); draw(); save(); }), h("div", { class: "row" }, ta),
           h("div", { class: "when" }, h("span", { class: "evlabel" }, "Starts"), date, h("span", { class: "hint" }, "at"), time,
             h("span", { class: "evlabel" }, "Ends"), endDate, h("span", { class: "hint" }, "at"), endTime),
           h("p", { class: "hint" }, "The time and the end are optional."),
