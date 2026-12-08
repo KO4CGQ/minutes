@@ -538,7 +538,7 @@ def test_a_name_after_a_minutes_line_never_splits(engine):
 
 @pytest.mark.parametrize("engine", ENGINES)
 def test_console_comments_open_in_a_window_that_stays_open(tmp_path, monkeypatch, engine):
-    """console.js Old Business: an item's comments sit behind "Comments (N)" (Jim, 2026-11-29: shown under it they crowded
+    """console.js Old Business: an item's comments sit behind "Comments (N)" (shown under it they crowded
     the step); putting one in the minutes keeps its window open, and closing it returns to the button."""
     sync_api = pytest.importorskip("playwright.sync_api")
     from fastapi.testclient import TestClient
@@ -651,7 +651,7 @@ def test_console_review_warns_of_missing_reports_and_come_back_to(tmp_path, monk
 
 @pytest.mark.parametrize("engine", ENGINES)
 def test_console_business_items_keep_done_drop_and_delete_in_a_menu(tmp_path, monkeypatch, engine):
-    """console.js business (Jim, 2026-12-06): Done, Drop it and Delete sit in each item's ••• menu, and New Business
+    """console.js business: Done, Drop it and Delete sit in each item's ••• menu, and New Business
     shows its boxes from the start: Add item (off until there's text) adds one and leaves them empty for the next. An item
     folds to its first line, and stays folded across redraws and steps."""
     sync_api = pytest.importorskip("playwright.sync_api")
@@ -1269,7 +1269,7 @@ def test_site_membership_adds_a_question_and_the_application_form_opens(tmp_path
         page.on("pageerror", lambda e: errors.append(str(e)))
         page.on("console", lambda m: errors.append(m.text) if "Content Security Policy" in m.text else None)
         page.goto("http://testserver/admin/site/membership")
-        # the page's sections fold (Jim, 2026-11-29: it was very long); only the first starts open
+        # the page's sections fold (it was very long); only the first starts open
         folds = page.eval_on_selector_all("form.sitemembership > details.sitesec", "ds => ds.map(d => d.open)")
         assert len(folds) > 5 and folds[0] and not any(folds[1:]), folds
         # a wrong box in a folded section isn't `required` (the browser would block Save with nothing shown): the server says what's wrong

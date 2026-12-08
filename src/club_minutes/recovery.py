@@ -222,7 +222,7 @@ def tick(club: Club, url: str, now: float | None = None) -> bool:
 
 
 def _tell(club: Club, subject: str, what: str, r: dict, url: str, first: bool = False) -> None:
-    """Every active member (Jim, 2026-11-14: all of them, at every step), and the suspended admins."""
+    """Every active member (all of them, at every step), and the suspended admins."""
     st = state(club, r) if load() else None
     how = (f"\n\nApprovals: {st['have']} of the {st['need']} needed ({len(st['officers'])} officers)"
            + (f"; it completes on {show_date(time.strftime('%Y-%m-%d', time.localtime(st['ready_at'])), 'document')} unless an admin objects"

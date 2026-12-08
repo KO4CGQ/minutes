@@ -25,7 +25,7 @@ textarea { resize: vertical; min-height: 2.4rem; }
 .floor h3 { margin: 0 0 .4rem; font-size: 1.3rem; }
 .past { background: var(--warn-soft); border-left: 3px solid var(--warn-edge); border-radius: .3rem; padding: .4rem .7rem; margin: .5rem 0; font-size: .9rem; }
 .past b { color: var(--warn-text); }
-.shint { background: var(--info-soft); border-left: 3px solid var(--accent); border-radius: .3rem; padding: .4rem .7rem; }  /* a section's hint (Jim, 2026-11-20): boxed like "past", in blue */
+.shint { background: var(--info-soft); border-left: 3px solid var(--accent); border-radius: .3rem; padding: .4rem .7rem; }  /* a section's hint: boxed like "past", in blue */
 .counter { display: inline-flex; align-items: center; gap: .4rem; }
 .floor textarea { width: 100%; margin: .5rem 0; }
 .invite { display: inline-block; margin-left: .4rem; padding: 0 .45rem; border-radius: .6rem; background: var(--warn-soft); color: var(--warn-text); font-size: .75rem; }
@@ -58,7 +58,7 @@ fieldset.howbox .row { align-items: center; flex-wrap: wrap; margin: .5rem 0 0; 
 .bizitem .evlabel { min-width: 3.2rem; align-self: center; }
 .bizitem input[type=time] { padding: .25rem .45rem; min-height: 2rem; }
 .bizitem > .itemtop { display: flex; align-items: center; justify-content: flex-end; gap: .5rem; margin: -.4rem -.5rem .1rem 0; }  /* the item's ••• (and Done), above its toolbar */
-/* every other item a shade of the theme's colour, so one ends where the next begins (Jim, 2026-12-06); done ones stay grey */
+/* every other item a shade of the theme's colour, so one ends where the next begins; done ones stay grey */
 div.bizitem:not(.done):nth-of-type(even) { background: color-mix(in srgb, var(--accent) 6%, var(--surface)); }
 /* New Business's boxes for the next item: a card of their own, like an item's */
 .addcard { background: var(--surface); border: 1px dashed var(--border-strong); border-radius: var(--radius); padding: .7rem .9rem; margin: .6rem 0; }

@@ -546,7 +546,7 @@ dialog#calmodal, dialog.modal, .modal[popover] { border: 0; border-radius: var(-
 dialog#calmodal .body, dialog.modal .body, .modal[popover] .body { padding: 1.1rem 1.25rem 1rem; } dialog#calmodal h2, dialog.modal h2, .modal[popover] h2 { margin: .1rem 2rem .6rem 0; font-size: 1.25rem; }
 dialog.modal form.x { position: absolute; top: .5rem; right: .5rem; margin: 0; }
 /* The big windows (an event's, a business item's, its comments in the console, a guest's application): one size and
-   shape, most of the screen; on a phone all but a few pixels, so the edge and rounded corners show (Jim, 2026-12-06).
+   shape, most of the screen; on a phone all but a few pixels, so the edge and rounded corners show.
    Small ones (a question, a link) stay small. */
 :is(dialog#calmodal, dialog.modal.wide, .modal[popover].wide) { width: min(48rem, calc(100vw - 4rem)); max-width: none; min-height: min(36rem, calc(100dvh - 4rem)); max-height: calc(100dvh - 4rem); }
 @media (max-width: 40rem) { :is(dialog#calmodal, dialog.modal.wide, .modal[popover].wide) { width: calc(100vw - 8px); height: calc(100dvh - 8px); max-height: calc(100dvh - 8px); min-height: 0; margin: auto; }
@@ -618,7 +618,7 @@ dialog#calmodal details.edit label:not(.duechoice *) { display: block; } dialog#
 dialog#calmodal details.edit { display: block; margin: .45rem 0; padding: .65rem .85rem; background: var(--surface-2); border: 1px solid var(--border); border-radius: var(--radius-sm); }
 dialog#calmodal details.edit > summary { font-size: 1rem; font-weight: 600; color: var(--text); } dialog#calmodal details.edit[open] > summary { margin-bottom: .5rem; }
 /* the page behind an open window stays put (iOS scrolled it) */
-/* any open window holds the page behind it still (Jim, 2026-12-06: the Business page scrolled under an item's) */
+/* any open window holds the page behind it still (the Business page scrolled under an item's) */
 html:has(dialog:modal) { overflow: hidden; } html:has(.modal[popover]:popover-open) { overflow: hidden; }  /* two rules: a browser without :popover-open drops only the second */ :is(dialog, .modal[popover]) { overscroll-behavior: contain; }
 /* an event's business items in the Calendar's window: one card each, its Detach button inside */
 ul.evcards { list-style: none; padding: 0; margin: .3rem 0 .7rem; display: grid; gap: .4rem; }
@@ -870,7 +870,7 @@ input:is([type=date], [type=time]) { min-height: 2.4rem; min-width: 8.5rem; }
   input:is([type=date], [type=time])::-webkit-date-and-time-value { text-align: left; }
 }
 /* The Business forms' date boxes (Due, Hold): a real width on iPhones too, where the rule above lets an empty one
-   shrink to a sliver (Jim, 2026-11-20); and a line under it, since Safari's date box shows no mm/dd/yyyy hint */
+   shrink to a sliver; and a line under it, since Safari's date box shows no mm/dd/yyyy hint */
 input[type=date].datebox { width: 100%; max-width: 14rem; min-width: 10rem; box-sizing: border-box; }
 .datehint { font-weight: normal; font-size: .8rem; color: var(--muted); }
 /* Lead a meeting → Start a new meeting: each label above its box, the button after with room to breathe; on a phone the
@@ -913,7 +913,7 @@ form.correct .rm { width: fit-content; }
 /* Pictures on reports, business items and comments (pictures.py) */
 .pics { display: flex; flex-wrap: wrap; gap: .5rem; margin: .4rem 0; }
 .pics .pic { display: inline-flex; flex-direction: column; align-items: flex-start; gap: .2rem; position: relative; }
-/* Remove: a round × on the picture's corner (Jim, 2026-11-21); 44px to tap on a touch screen */
+/* Remove: a round × on the picture's corner; 44px to tap on a touch screen */
 .picx { position: absolute; top: .25rem; right: .25rem; width: 1.9rem; height: 1.9rem; padding: 0; display: grid; place-items: center;
   border-radius: 50%; border: 1px solid var(--border-strong); background: var(--surface); color: var(--danger-text);
   font: inherit; font-size: 1.25rem; line-height: 1; cursor: pointer; box-shadow: 0 1px 3px rgb(0 0 0 / .35); }

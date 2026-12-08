@@ -840,7 +840,7 @@ async def business_add(request: Request, text: str = Form(...), owner: str = For
         if not business.tidy(text):
             raise ValueError("The item needs some text.")
         _unrecorded(text)  # before any picture is stored
-        pics = await _uploads(mid, files)  # pictures with a new item (Jim, 2026-11-20): checked above, before storing
+        pics = await _uploads(mid, files)  # pictures with a new item: checked above, before storing
     except ValueError as e:
         return business_change(request, _refuse(e), meeting, back=refused)
 
@@ -1104,7 +1104,7 @@ async def business_note_add(request: Request, text: str = Form(...), meeting: st
         if not text.strip():
             raise ValueError("The note is empty.")  # before any picture is stored
         _unrecorded(text)
-        pics = await _uploads(mid, files)  # a note's pictures (Jim, 2026-11-20): they go in the minutes with it
+        pics = await _uploads(mid, files)  # a note's pictures: they go in the minutes with it
     except ValueError as e:
         return business_change(request, _refuse(e), back="/business?tab=notes")
     def run(s):
@@ -2158,7 +2158,7 @@ def home(request: Request, error: str = "", mid: str = Depends(me)):
     coming = [e for e in coming if e.kind != "chow"][:8]
     # Upcoming Events the minutes give without a date (all of them before events had dates) still show, as written
     undated = [richtext.title(i.text) for i in (latest.items("Upcoming Events") if latest else []) if not i.when]
-    return page(request, "home.html", dues=treasurer.standing(club, ts, mid) if treasurer.members_see(ts := treasurer.load()) else None, certificate_note=treasurer.certificate_note(club), money=treasurer.money, next_meeting=nights[0] if nights else None, chow_next=next((x for d, x in upcoming if nights and d == nights[0].isoformat()), None),  # that night's chow only (Jim, 2026-11-22)
+    return page(request, "home.html", dues=treasurer.standing(club, ts, mid) if treasurer.members_see(ts := treasurer.load()) else None, certificate_note=treasurer.certificate_note(club), money=treasurer.money, next_meeting=nights[0] if nights else None, chow_next=next((x for d, x in upcoming if nights and d == nights[0].isoformat()), None),  # that night's chow only
                 my_chow=next(((d, x) for d, x in upcoming if x.get("member") == mid and x.get("status") != "none"), None),
                 swaps=[r for r in s["swaps"] if r["status"] == "pending" and r["with"] == mid],
                 sponsoring=applications.to_answer(applications.load()["items"], mid),
@@ -2332,7 +2332,7 @@ def pdf(request: Request, slug: str, v: str = ""):
     if m.status == "draft":
         raise HTTPException(409, "This meeting is still in progress; the PDF is available once the minutes are submitted.")
     fname, data = render_pdf(m)
-    # octet-stream, not application/pdf: iPhone Safari opened a PDF in the tab even as an attachment (#157)
+    # octet-stream, not application/pdf: iPhone Safari opened a PDF in the tab even as an attachment
     return Response(data, media_type="application/octet-stream",
                     headers={"Content-Disposition": f'attachment; filename="{fname}"'})
 
@@ -2510,7 +2510,7 @@ def why_not_change(club, mid: str, who: str, perm: str, what: str) -> str | None
         return f"Your roles don't allow changing a member's {what}."
     if club.is_admin(who) and who != mid:
         return f"Only an admin, in admin mode, can change an admin's {what}."
-    if club.holds_office(who) and who != mid:  # even if an admin trimmed what offices allow (Jim, 2026-11-15)
+    if club.holds_office(who) and who != mid:  # even if an admin trimmed what offices allow
         return f"Locked: {club.members[who].first} holds an office, so an admin changes their {what}."
     if more := club.perms(who) - club.perms(mid):
         return f"Locked: {club.members[who].first} can {PERMISSIONS[min(more)].split(' (')[0]}, which you can't."
@@ -2741,7 +2741,7 @@ def help_picture(name: str):
 
 def members_changelog(text: str) -> list[tuple[str, Markup]]:
     """CHANGELOG.md for About's What's new: one (version, notes) per release, newest first, without the file's own title
-    and intro. Each release's "### Security" and "### For server admins" are left out (Jim, 2026-11-21): they're for
+    and intro. Each release's "### Security" and "### For server admins" are left out: they're for
     admins, who see the whole section on Admin → Updates; a release with nothing else (a security patch) isn't listed."""
     import markdown
     out = []

@@ -437,7 +437,7 @@ class Auth:
         if not (other and other != member):  # in use: everything as usual but this mail, so nobody can test an address
             link = f"{base}/email/confirm?t={token}"
             body = (f"Someone asked to use this address for a {app} account. If that's you, open this link within "  # no names: may be a stranger's (a typo)
-                    f"{LINK_MINUTES} minutes:" if own else  # an officer's: named, so the member knows it's real (Jim, 2026-12-04)
+                    f"{LINK_MINUTES} minutes:" if own else  # an officer's: named, so the member knows it's real
                     f"{who} added this address to your {app} account. To start using it, open this link within "
                     f"{SET_BY_OFFICER_DAYS} days:")
             later(send_email, email, f"Confirm your new {app} email", only_to=self.club.email_only_to(), to_self=own,

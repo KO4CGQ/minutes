@@ -531,7 +531,7 @@
       cals.replaceChildren(calendarCard(evs, draw));
     };
     draw();
-    return h("div", {}, h("h2", {}, sec), shint(HINTS[sec]), cals, wrap);  // what's on the calendar first, to read out (Jim, 2026-11-20)
+    return h("div", {}, h("h2", {}, sec), shint(HINTS[sec]), cals, wrap);  // what's on the calendar first, to read out
   }
 
   // Two titles that look like the same event: half the shorter one's words in the other (calview.similar)
@@ -612,7 +612,7 @@
         value: x.owner ? (people[x.owner]?.name || "") : "", class: "ownerbox",
         onchange: (e) => send(`/business/${x.id}/edit`, { owner: e.target.value.trim() }) }),
         D.members.map((m) => ({ value: m.name, note: m.callsign || "" })), { empty: "(no owner)" });
-      // no owner yet: a button, as for the due date (Jim, 2026-12-06)
+      // no owner yet: a button, as for the due date
       const owner = x.owner ? ownerBox : h("button", { class: "btn small ghost", type: "button",
         onclick: (e) => { e.currentTarget.replaceWith(ownerBox); ownerBox.querySelector("input").focus(); } }, "+ Owner");
       // An empty date box looks like nothing at all on some phones, so until there's a date it's a button.
@@ -622,10 +622,10 @@
         onclick: (e) => { const l = h("label", { class: "due" }, "Due ", dateBox); e.target.replaceWith(l); dateBox.focus();
           try { dateBox.showPicker(); } catch (_) { /* older browsers: the focused box is enough */ } } }, "+ Due date");
       const evBox = eventPick(x.event_key, x.event_at && `${x.event_at[0]}, ${fmtDate(x.event_at[1])}`, (v) => send(`/business/${x.id}/edit`, { event: v }));
-      const ev = x.event_key ? evBox : h("button", { class: "btn small ghost", type: "button",  // no event: a button too (Jim, 2026-12-06)
+      const ev = x.event_key ? evBox : h("button", { class: "btn small ghost", type: "button",  // no event: a button too
         onclick: (e) => { e.currentTarget.replaceWith(evBox); evBox.querySelector("input").focus(); } }, "+ Event");
       // Done, Drop it and Delete in a ••• menu, as an event's window has them: on a line of its own at the top, above the
-      // toolbar, so the text keeps the full width (Jim, 2026-12-06)
+      // toolbar, so the text keeps the full width
       const choice = (label, onclick, cls) => h("button", { type: "button", class: cls, onclick }, label);
       const menu = h("details", { class: "evmenu" }, h("summary", { "aria-label": "More for this item" }, document.getElementById("more-tpl").content.cloneNode(true)),
         h("div", { class: "menu" },
@@ -633,7 +633,7 @@
             : [choice([emo("✅", "check"), " Mark done"], () => send(`/business/${x.id}/done`, { done: 1 })),
               choice([emo("✖️", "x"), " Drop it"], () => send(`/business/${x.id}/done`, { done: 1, how: "dropped" }))],
           isNew ? choice("Delete (added by mistake)", () => { if (confirm("Delete this item?")) send(`/business/${x.id}/delete`, {}); }, "danger") : null));
-      // ▾ folds the item to its first line, cut to fit (Jim, 2026-12-06): a long Old Business list reads at a glance
+      // ▾ folds the item to its first line, cut to fit: a long Old Business list reads at a glance
       const first = x.text.split("\n")[0];
       const fold = h("button", { type: "button", class: "fold", onclick: () => {
         const on = el.classList.toggle("folded"); on ? folded.add(x.id) : folded.delete(x.id); label(on); } },
@@ -650,7 +650,7 @@
         saidForm(x));
       return el;
     };
-    // Comments since the last meeting sit behind a "Comments (N)" button, in a window (Jim, 2026-11-29: shown under each
+    // Comments since the last meeting sit behind a "Comments (N)" button, in a window (shown under each
     // item they crowded Old Business). Each says when it was written; the leader picks which go in the minutes. Said at
     // this meeting: in them already (✖ takes back a mistyped one).
     const short = (t) => { t = t.split("\n")[0]; const cut = t.lastIndexOf(" ", 80); return t.length <= 80 ? t : t.slice(0, cut > 40 ? cut : 80) + "…"; };  // the window's heading: the item's first line, at a word
@@ -718,7 +718,7 @@
       const ownerB = plus("+ Owner", owner, ownerIn), dueB = plus("+ Due date", dueL, dueIn), plainDue = h("span", { class: "duepart" }, dueB, dueL);
       const ev = eventPick("", null, (k) => { due.hidden = !k; plainDue.hidden = !!k; due.dataset.event = k.split("@")[1] || ""; dueChoices(form); });
       const evB = plus("+ Event", ev, ev.querySelector("input"));
-      // The boxes are there from the start; Add item puts the item in and leaves them empty for the next (Jim, 2026-12-06)
+      // The boxes are there from the start; Add item puts the item in and leaves them empty for the next
       const close = () => { form.reset(); ev.clear(); due.hidden = true; dueChoices(form); grow(ta); addBtn.disabled = true;
         ownerB.hidden = dueB.hidden = plainDue.hidden = evB.hidden = false; owner.hidden = dueL.hidden = ev.hidden = true; ta.focus(); };
       const go = async () => {
@@ -773,7 +773,7 @@
       box.refresh = refresh;
       return box;
     };
-    // New Business: two cards, Items and Motions, both open, each with its box ready (Jim, 2026-11-20)
+    // New Business: two cards, Items and Motions, both open, each with its box ready
     const card = (title, rows, form, open = true, onclick = null) => h("details", { class: "card bizcard", open }, h("summary", { onclick }, h("h3", {}, title)), ...rows, form);
     let addBox, mform, mopen = null;  // kept across redraws (any save redraws), so a half-typed item or motion isn't lost
     // Motions starts folded, marked ⚠️, while there's no quorum (still allowed: the club's rule is advisory); once the leader opens or folds it, that sticks
@@ -857,7 +857,7 @@
 
   function review() {
     const box = h("div", { class: "hint" }, "Loading preview…");
-    const top = submit(), end = submit();  // hidden until the minutes are on screen: never submitted sight unseen (Jim, 2026-11-22)
+    const top = submit(), end = submit();  // hidden until the minutes are on screen: never submitted sight unseen
     top.hidden = end.hidden = true;
     save(true).then(async () => {
       const r = await fetch(`/api/meetings/${M.slug}/live`);
@@ -881,7 +881,7 @@
       chowOpen ? warnBox(`Chow: nothing recorded for ${D.chow.name}. Mark it Provided or Not provided on the Chow step.`) : null,
       top,
       box,
-      end);  // at the end too, where Next is on the other steps (Jim, 2026-11-21)
+      end);  // at the end too, where Next is on the other steps
   }
   function warnBox(text) { return h("div", { class: "invitebox missingbox", role: "status" }, emo("⚠️", "warn"), " ", text); }
   function submit() {

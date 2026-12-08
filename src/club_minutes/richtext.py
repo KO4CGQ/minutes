@@ -1,4 +1,4 @@
-"""Formatting in community reports, business items and comments (Jim, 2026-11-15/20): bold, italic, lists, web
+"""Formatting in community reports, business items and comments: bold, italic, lists, web
 addresses, quotes ("> " lines) and code (`code` and ``` blocks), stored as Markdown marks (the toolbar adds them), never HTML. A link always shows its full address, so a
 printed copy keeps it: a word made a link by hand ([text](https://…)) shows as "text (https://…)". An address gets a
 QR code only when marked, "https://… [QR]" (the toolbar's QR button): the address shows once, in the text, and its QR in
@@ -127,7 +127,7 @@ def render(text: str, pdf: bool = False, names=None) -> Markup:
         except Exception:  # noqa: BLE001 - segno's DataOverflowError and the like: never take the page down
             svg = None
         n = ""
-        if svg:  # numbered, in the text and under its code, with a caption: its words, or the short address (Jim, 2026-11-21)
+        if svg:  # numbered, in the text and under its code, with a caption: its words, or the short address
             n = len(codes) + 1
             cap = html.unescape(re.sub("<[^>]*>", "", label))  # its words without their marks; a mention in them: the address
             if cap == href or re.search("[\ue000-\ue004]", cap):
