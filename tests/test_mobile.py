@@ -602,6 +602,53 @@ def test_console_comments_open_in_a_window_that_stays_open(tmp_path, monkeypatch
     assert "Comments (1)" in focused and not alerts, (focused, alerts)
 
 
+def test_console_review_warns_of_missing_reports_and_come_back_to(tmp_path, monkeypatch):
+    """console.js review (a warning, never a block): who has no report, and who's still on Come
+    back to, each in the warning box; submitting stays possible."""
+    sync_api = pytest.importorskip("playwright.sync_api")
+    from fastapi.testclient import TestClient
+
+    from club_minutes import console, web
+    club = Club(FIX / "test-club.yaml", roster=[{"id": "n0admn", "first": "Jane", "last": "Doe", "email": "jane@example.org", "role": "President", "officer": True},
+                                                {"id": "n0john", "first": "John", "last": "Doe", "status": "Active"},
+                                                {"id": "n0mary", "first": "Mary", "last": "Major", "status": "Active"}])
+    a = Auth(club, tmp_path / "auth.sqlite")
+    monkeypatch.setattr(web, "authn", a)
+    monkeypatch.setattr(web.archive, "club", club)
+    m = console.start(web.archive, dt.date(2026, 11, 12), "n0admn", recorder="n0admn")  # the date the other console tests use: one open meeting at a time
+    m.in_person = ["n0john", "n0mary"]
+    m.save(web.archive.root)
+    # John is on chow tonight and nobody has marked it
+    monkeypatch.setattr(console, "chow_tonight", lambda archive, mt: {"date": mt.slug, "member": "n0john", "name": "John Doe", "status": "scheduled",
+                                                                   "covered_by": None, "note": "", "next": None, "section": [], "missed_note": ""})
+    c = TestClient(web.app)
+    c.cookies.set(web.COOKIE, a.new_session("n0admn"))
+
+    def serve(route):
+        r = c.request(route.request.method, route.request.url.replace("http://testserver", ""), data=route.request.post_data_buffer,
+                      headers={k: v for k, v in route.request.headers.items() if k.lower() in ("content-type", "accept")}, follow_redirects=False)
+        route.fulfill(status=r.status_code, headers=dict(r.headers), body=r.content)
+
+    with sync_api.sync_playwright() as p:
+        browser = p.chromium.launch()
+        page = browser.new_page(viewport={"width": 375, "height": 800})
+        page.route("http://testserver/**", serve)
+        page.goto(f"http://testserver/console/{m.slug}")
+        page.get_by_role("button", name=re.compile("Community Reports")).first.click()
+        page.locator("li", has_text="Mary Major").get_by_role("button", name="Call on").click()
+        page.get_by_role("button", name="Come back later").click()
+        page.get_by_role("button", name=re.compile("Review")).first.click()
+        boxes = page.locator(".missingbox")  # one box per warning (first names, as the console says them)
+        sync_api.expect(boxes).to_have_count(3)
+        sync_api.expect(boxes.nth(0)).to_contain_text("No report recorded for: John.")
+        sync_api.expect(boxes.nth(1)).to_contain_text("Still on Come back to: Mary.")
+        sync_api.expect(boxes.nth(2)).to_contain_text("Chow: nothing recorded for John Doe.")
+        sync_api.expect(page.get_by_role("button", name="Submit minutes").first).to_be_enabled()  # a warning, not a block
+        assert page.evaluate("document.documentElement.scrollWidth") <= 375
+        browser.close()
+    console.discard(web.archive, m.slug)  # the archive is shared: the next test starts a meeting of its own
+
+
 @pytest.mark.parametrize("engine", ENGINES)
 def test_console_business_items_keep_done_drop_and_delete_in_a_menu(tmp_path, monkeypatch, engine):
     """console.js business (Jim, 2026-12-06): Done, Drop it and Delete sit in each item's ••• menu, and New Business

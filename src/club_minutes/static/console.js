@@ -859,18 +859,26 @@
       if (!r.ok) throw new Error(r.status);
       box.className = ""; box.innerHTML = await r.text(); top.hidden = end.hidden = false;
     }).catch(() => { box.className = "msg warn"; box.textContent = "The preview didn't load, so the minutes can't be submitted yet. Go back a step and return to Review to try again."; });
+    // who hasn't reported: a warning, never a block
     const missing = present().filter((k) => !S.done.includes(k));
+    const later = missing.filter((k) => S.skipped.includes(k)), none = missing.filter((k) => !S.skipped.includes(k));
+    // chow: tonight's member scheduled, and nobody recorded whether it came (a warning too)
+    const chowOpen = STEPS.includes("Upcoming Chow") && D.chow?.member && (!D.chow.status || D.chow.status === "scheduled");
     const invites = M.guests.filter(inviteDue), applied = M.guests.filter((g) => visitNo(g) >= D.invite_after && appStep(g));
     return h("div", {},
       h("h2", {}, "Review"),
       applied.length ? h("p", { class: "hint" }, applied.map((g) => `${g.name}: ${appStep(g).toLowerCase()}.`).join(" ")) : null,
       invites.length ? h("div", { class: "invitebox" }, `Before closing: invite ${invites.map((g) => `${g.name} (${ordinal(visitNo(g))} visit)`).join(", ")} to apply for membership.`,
         invites.map(inviteRow)) : null,
-      missing.length ? h("p", { class: "hint" }, `No report recorded for: ${missing.map(label).join(", ")}.`) : null,
+      // one box per warning: each sends the leader to a different step
+      none.length ? warnBox(`No report recorded for: ${none.map(label).join(", ")}.`) : null,
+      later.length ? warnBox(`Still on Come back to: ${later.map(label).join(", ")}. Call on them from Community Reports.`) : null,
+      chowOpen ? warnBox(`Chow: nothing recorded for ${D.chow.name}. Mark it Provided or Not provided on the Chow step.`) : null,
       top,
       box,
       end);  // at the end too, where Next is on the other steps (Jim, 2026-11-21)
   }
+  function warnBox(text) { return h("div", { class: "invitebox missingbox", role: "status" }, emo("⚠️", "warn"), " ", text); }
   function submit() {
     return h("p", {}, h("button", { class: "btn warn", onclick: async () => {
       const E = D.email, who = E.only_to ? `TEST MODE: only to ${E.only_to.join(", ")}` : `all ${E.roster} members on the roster`;
