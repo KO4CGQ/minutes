@@ -4250,10 +4250,12 @@ async def calendar_import(request: Request, mid: str = Depends(me)):
     """Add the events of an .ics file (exported from Google, Outlook, Apple...) to one of the club calendars."""
     _calendar_editor(request)
     form = await request.form()
-    cal, f = form.get("cal", ""), form.get("file")
-    if cal not in events.CALS or f is None or not hasattr(f, "read"):
+    cal, f, kept = form.get("cal", ""), form.get("file"), form.get("ics")  # kept: the file's text, sent back by Import anyway
+    picked = f is not None and hasattr(f, "read") and bool(f.filename)
+    if cal not in events.CALS or not (picked or isinstance(kept, str)):
         raise HTTPException(400, "Pick a calendar and an .ics file.")
-    raw = await f.read(limits.max_upload() + 1)
+    name = f.filename if picked else str(form.get("filename", ""))[:200]
+    raw = await f.read(limits.max_upload() + 1) if picked else kept.encode()
     try:
         if len(raw) > limits.max_upload():
             raise ValueError(f"That file is over {limits.upload_mb()} MB.")
@@ -4274,8 +4276,8 @@ async def calendar_import(request: Request, mid: str = Depends(me)):
             business.save(s)
     except ValueError as x:
         return page(request, "calendar_import.html", cals=events.CALS, report=None, error=str(x), untie=getattr(x, "ids", ""), cal=cal,
-                    since=form.get("since", ""))
-    events.log(mid, f"imported {len(report['added'])} new and {len(report['updated'])} updated events into", {"cal": cal, "title": f.filename})
+                    since=form.get("since", ""), ics=text, filename=name)
+    events.log(mid, f"imported {len(report['added'])} new and {len(report['updated'])} updated events into", {"cal": cal, "title": name})
     return page(request, "calendar_import.html", cals=events.CALS, report=report, cal=cal, since=form.get("since", ""))
 
 
