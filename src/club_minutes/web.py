@@ -4060,12 +4060,12 @@ def _delete_notes(request: Request, id: str, d: str) -> tuple | None:
     return rows, None if not bad else "" if len(bad) == len(scopes) else " for " + " or ".join(bad), stays
 
 
-def _event_form(request: Request, f: dict, id: str = "", d: str = "", error: str = "", repeats: bool = False, status: int = 200):
+def _event_form(request: Request, f: dict, id: str = "", d: str = "", error: str = "", repeats: bool = False, status: int = 200, untie: str = ""):
     try:
         day = dt.date.fromisoformat((f.get("date") or "")[:10])
     except ValueError:  # none, or a refused one that isn't a date
         day = dt.date.today()
-    r = page(request, "calendar_edit.html", f=f, id=id, d=d, del_items=_delete_notes(request, id, d) if id else [], cals=events.CALS, error=error, repeats=repeats, scopes=events.SCOPES,
+    r = page(request, "calendar_edit.html", f=f, id=id, d=d, del_items=_delete_notes(request, id, d) if id else [], cals=events.CALS, error=error, untie=untie, repeats=repeats, scopes=events.SCOPES,
              repeat_choices=_repeat_choices(day.isoformat()), wd=str(day.weekday()), zones=events.ZONES, club_tz=_club_tz(),
              plugin_links=[(label, base_url(request, to_self=True) + url if url.startswith("/") else url) for label, url in plugins.calendar_links(archive.club)])
     r.status_code = status
@@ -4109,6 +4109,31 @@ def calendar_edit(request: Request, id: str = "", d: str = "", date: str = "", c
 
 
 ASK_OFFICER = "Ask an officer to delete this date: it has business items tied to it."
+class Untying(ValueError):
+    """A calendar change the member may make, but that takes business items off their event dates: asked first. `ids`: those items."""
+    def __init__(self, msg: str, ids: str):
+        super().__init__(msg)
+        self.ids = ids
+
+
+def _refuse_untying(request: Request, evs: list[dict], items: list[dict], run, ok: str = "") -> None:
+    """Run a calendar change (`run(evs, items)`) on copies, and refuse it (ValueError, listing them) when it would take the
+    event date away from business items that aren't all the member's own: only an officer may, as with Delete. Anyone who
+    may is asked first (Untying), unless `ok` (the form's untie_ok) already names every one of those items."""
+    import copy
+    evs2, items2 = copy.deepcopy(evs), copy.deepcopy(items)
+    run(evs2, items2)
+    gone = [x for x, y in zip(items, items2) if x.get("event") and "event" not in y]
+    if not gone:
+        return
+    rows = "; ".join(f"{richtext.title(x['text'])[:80]} ({show_date(x['event']['date'], 'day')})" for x in gone)
+    if not _owns_all(request, gone):
+        raise ValueError(f"Ask an officer to make this change: it would take business items off their event dates: {rows}.")
+    ids = ",".join(x["id"] for x in gone)
+    if not set(ids.split(",")) <= set(ok.split(",")):  # an item tied since they agreed asks again
+        raise Untying(f"This takes business items off their event dates: {rows}. They stay on the Business page, no longer tied to an event.", ids)
+
+
 MEETING_LEADERS = "Meeting nights are cancelled or moved with Cancel or Move, by a meeting leader; only a leader can change a meeting series."
 
 
@@ -4135,6 +4160,7 @@ async def calendar_save(request: Request, mid: str = Depends(me)):
             if not can_lead_now(request) and (f.get("meeting") or (eid and events.get(evs, eid).get("meeting"))):
                 raise ValueError(MEETING_LEADERS)
             if eid:
+                _refuse_untying(request, evs, s["items"], lambda e2, i2: events.change(e2, eid, d or None, cal, v, scope, i2), f.get("untie_ok", ""))
                 events.change(evs, eid, d or None, cal, v, scope, s["items"])
                 action = "changed" if not d else {"this": "changed one date of", "following": "changed this and following dates of",
                                                   "all": "changed every date of"}[scope]
@@ -4144,7 +4170,7 @@ async def calendar_save(request: Request, mid: str = Depends(me)):
             events.save(evs)
             business.save(s)
     except ValueError as x:
-        return _event_form(request, f, eid, d, str(x), repeats=bool(f.get("was_repeating")), status=400)
+        return _event_form(request, f, eid, d, str(x), repeats=bool(f.get("was_repeating")), status=400, untie=getattr(x, "ids", ""))
     except KeyError:
         raise HTTPException(404, "That event isn't on the calendar any more.")
     events.log(mid, action, {"cal": cal, **v})
@@ -4196,12 +4222,10 @@ def calendar_meeting(request: Request, what: str, id: str = Form(...), d: str = 
     club, url, notes = archive.club, base_url(request), []
     try:
         if what == "cancel":
-            tied = [x for x in business.load()["items"] if x.get("event") == {"id": id, "date": d}]
-            # only an officer, or whoever owns every tied item, may untie or drop them (the form hides the choice from anyone else);
-            # each item's choice is "untie:ID" or "drop:ID" (kept tied if there is none)
-            may = _owns_all(request, tied)
-            pick = lambda how: [x["id"] for x in tied if may and f"{how}:{x['id']}" in (tie or [])]
-            meetings.cancel(club, id, d, reason, mid, url, pick("untie"), pick("drop"))
+            # only an officer, or whoever owns every tied item, may untie or drop them (the form hides the choice from anyone else;
+            # checked inside the lock, on the items as they are then); each item's choice is "untie:ID" or "drop:ID" (kept tied if there is none)
+            pick = lambda how: [t[len(how) + 1:] for t in tie or [] if t.startswith(how + ":")]
+            meetings.cancel(club, id, d, reason, mid, url, pick("untie"), pick("drop"), may=lambda tied: _owns_all(request, tied))
         elif what == "move":
             meetings.move(club, id, d, date, time, reason, mid, url, notes)
         else:
@@ -4226,10 +4250,12 @@ async def calendar_import(request: Request, mid: str = Depends(me)):
     """Add the events of an .ics file (exported from Google, Outlook, Apple...) to one of the club calendars."""
     _calendar_editor(request)
     form = await request.form()
-    cal, f = form.get("cal", ""), form.get("file")
-    if cal not in events.CALS or f is None or not hasattr(f, "read"):
+    cal, f, kept = form.get("cal", ""), form.get("file"), form.get("ics")  # kept: the file's text, sent back by Import anyway
+    picked = f is not None and hasattr(f, "read") and bool(f.filename)
+    if cal not in events.CALS or not (picked or isinstance(kept, str)):
         raise HTTPException(400, "Pick a calendar and an .ics file.")
-    raw = await f.read(limits.max_upload() + 1)
+    name = f.filename if picked else str(form.get("filename", ""))[:200]
+    raw = await f.read(limits.max_upload() + 1) if picked else kept.encode()
     try:
         if len(raw) > limits.max_upload():
             raise ValueError(f"That file is over {limits.upload_mb()} MB.")
@@ -4240,12 +4266,29 @@ async def calendar_import(request: Request, mid: str = Depends(me)):
     except (UnicodeDecodeError, ValueError) as x:
         return page(request, "calendar_import.html", cals=events.CALS, report=None, error=str(x) if isinstance(x, ValueError) else
                     "That file isn't text; is it an .ics file?", since=form.get("since", ""))
-    with events.locked(), business.locked():  # a re-import can take an item's date away
-        evs, s = events.load(), console.business_state(archive)
-        report = events.import_ics(evs, text, cal, mid, archive.club.timezone, since, s["items"])
-        events.save(evs)
-        business.save(s)
-    events.log(mid, f"imported {len(report['added'])} new and {len(report['updated'])} updated events into", {"cal": cal, "title": f.filename})
+    others_ok, untie_ok = bool(form.get("others_ok")), form.get("untie_ok", "")  # answers to the questions below, carried along as asked
+    again = {"cals": events.CALS, "report": None, "cal": cal, "since": form.get("since", ""), "ics": text, "filename": name, "others": others_ok,
+             "untie": untie_ok}
+    try:
+        with events.locked(), business.locked():  # a re-import can take an item's date away
+            evs, s = events.load(), console.business_state(archive)
+            run = lambda e2, i2: events.import_ics(e2, text, cal, mid, archive.club.timezone, since, i2, others_ok=others_ok)
+            _refuse_untying(request, evs, s["items"], run, untie_ok)
+            report = run(evs, s["items"])
+            if report["elsewhere"]:  # asked first: nothing is saved
+                from collections import Counter
+                n = Counter(events.CALS[c] for _t, c in report["elsewhere"])
+                where = " and ".join(c if len(n) == 1 else f"{c} ({k})" for c, k in n.items())
+                k = len(report["elsewhere"])
+                return page(request, "calendar_import.html", **{**again, "others": True}, ask=f"To add them to {events.CALS[cal]} as well, press Import anyway.",
+                            error=f"{k} of the file's events {'is' if k == 1 else 'are'} already on {where}, with the same title on the same day. "
+                                  "Nothing was imported.")
+            events.save(evs)
+            business.save(s)
+    except ValueError as x:
+        ids = getattr(x, "ids", "")
+        return page(request, "calendar_import.html", **{**again, "untie": ids or untie_ok}, error=str(x), ask="To go ahead, press Import anyway." if ids else "")
+    events.log(mid, f"imported {len(report['added'])} new and {len(report['updated'])} updated events into", {"cal": cal, "title": name})
     return page(request, "calendar_import.html", cals=events.CALS, report=report, cal=cal, since=form.get("since", ""))
 
 

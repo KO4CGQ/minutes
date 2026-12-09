@@ -122,7 +122,7 @@ def due_dates(club: Club, lo: dt.date, hi: dt.date) -> list[Entry]:
         ev = x.get("event")  # an attached item is listed under its event, unless that date is cancelled
         if x["status"] == "open" and x.get("due") and (not ev or (ev["id"], ev["date"]) in off) and lo.isoformat() <= x["due"] <= hi.isoformat():
             d = dt.date.fromisoformat(x["due"])
-            who = f", looked after by {club.name(x['owner'])}" if x.get("owner") else ""
+            who = f", looked after by {club.shown_name(x['owner'])}" if x.get("owner") else ""
             out.append(Entry(d, d, f"{plain(x['text'])[:80]}{'…' if len(plain(x['text'])) > 80 else ''} (due)", "planning", id=f"due-{x['id']}",
                              notes=f"An open business item{who}. It's on the Business page."))
     return out
@@ -304,6 +304,8 @@ def ics(items: list[Entry], name: str, tz: str, members: bool = False) -> str:
             lines += [f"DTSTART;TZID={tz}:{e.starts:%Y%m%dT%H%M%S}", f"DTEND;TZID={tz}:{e.ends:%Y%m%dT%H%M%S}"]
         else:
             lines += [f"DTSTART;VALUE=DATE:{e.start:%Y%m%d}", f"DTEND;VALUE=DATE:{e.end + dt.timedelta(days=1):%Y%m%d}"]
+        if not e.id or e.id.startswith(("due-", "election-")):  # made by the app (chow, birthdays, holidays, elections, due dates, the minutes' list): an import of this file leaves it out
+            lines.append("X-CLUB-MINUTES-MADE:TRUE")
         if e.where:
             lines.append(f"LOCATION:{_ics_text(e.where)}")
         if e.online:  # URL for the apps that show it; DESCRIPTION for the many (Google among them) that don't

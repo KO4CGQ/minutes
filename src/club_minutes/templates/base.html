@@ -162,6 +162,7 @@ addEventListener("pageshow", () => document.querySelectorAll("form.needsome").fo
 for (const t of ["input", "change", "reset"]) document.addEventListener(t, (e) => { const f = e.target.form || e.target;
   if (f.matches?.("form.needsome")) setTimeout(() => needsome(f)); });  // reset: after the values go back
 document.addEventListener("keydown", (e) => { if (e.key !== "Escape") return;
+  document.querySelectorAll("details.evmenu[open]").forEach((d) => { d.open = false; d.querySelector("summary").focus(); e.preventDefault(); });  // just the menu: not the window around it
   document.querySelectorAll("details.menu[open], details.iconpick[open]").forEach((d) => { d.open = false; d.querySelector("summary").focus(); }); });
 </script>
 </body></html>

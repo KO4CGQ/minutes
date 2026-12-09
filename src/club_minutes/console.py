@@ -504,6 +504,7 @@ def submit(archive: Archive, slug: str, by: str | None = None) -> Meeting:
     s = business_state(archive)
     for i in m.items("Upcoming Events"):  # an event added from the calendar keeps the items attached to it as they stand tonight
         if i.event and i.when:
+            i.event = business.current_link(s, i.event)  # the event may have moved or split since the draft linked it
             eid, _, day = i.event.partition("@")
             i.frozen = [{"text": one_line(x["text"]), "who": one_line(x["who"] or "") or None, "due": x["due"], "done": x["done"], "dropped": x["dropped"]}
                         for x in business.event_items(s, archive.club, eid, day)]

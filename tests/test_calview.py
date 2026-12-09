@@ -517,7 +517,7 @@ def test_holidays_due_dates_editors_and_the_change_log(tmp_path, monkeypatch):
     business.save(s)
     due = [e for e in calview.entries(c, Archive(tmp_path, c), "n0bbbb", *NOV)[0] if (e.id or "").startswith("due-")]
     assert [(e.start.isoformat(), e.kind, e.title) for e in due] == [("2026-11-20", "planning", "Order the Field Day banner (due)")]
-    assert "Bob Bloggs" in due[0].notes
+    assert "looked after by Bob." in due[0].notes  # the name as the club shows it (short here), as elsewhere on the calendar
     # calendar editors: a member ticked calendar_editor may change events; others may not
     m, c2, _ = signed_in(tmp_path, monkeypatch, "n0bbbb")
     assert m.get("/calendar/edit").status_code == 403
@@ -758,3 +758,42 @@ def test_edit_asks_which_dates_first_and_the_window_has_a_menu(tmp_path, monkeyp
     e = events.load()[0]
     assert r.status_code == 303 and e["repeat"]["freq"] == "weekly" and e["changes"]["2026-11-17"]["title"] == "Net, at the park"
     assert "data-scope-pick" in t.get(f"/calendar/edit?id={eid}&d=2026-11-17").text  # its own page, no choice yet: asked on Save
+
+
+def test_importing_the_calendars_own_feed_back_adds_nothing(tmp_path, monkeypatch):
+    """Every date of a repeating event is its own event in the feed (a moved one on its new day, a cancelled meeting
+    night as "No meeting"), and chow comes from the app: none of it is new to the calendar it came from."""
+    from fastapi.testclient import TestClient
+
+    from club_minutes import web
+    today = dt.date.today()
+    s = chow.load()
+    s["nights"] = {(today + dt.timedelta(days=2)).isoformat(): {"member": "n0aaaa"}}
+    chow.save(s)
+    with events.locked():
+        evs = []
+        net = events.add(evs, "events", events.from_form({"title": "Evening net", "date": today.isoformat(), "time": "20:00",
+                                                          "repeat_on": "1", "unit": "week", "repeat": "weekly"}), "x")
+        night = events.add(evs, "events", events.from_form({"title": "Club meeting", "date": today.isoformat(), "time": "19:30",
+                                                            "repeat_on": "1", "unit": "week", "repeat": "weekly"}), "x")
+        night["meeting"] = True
+        week2, week3 = (today + dt.timedelta(days=7 * k) for k in (2, 3))
+        night["changes"] = {week2.isoformat(): {"cancelled": True, "reason": "snow"}}
+        net["changes"] = {week3.isoformat(): {"start": f"{week3 + dt.timedelta(days=1)}T20:00", "moved": True}}
+        events.add(evs, "events", events.from_form({"title": "Fox hunt", "date": (today + dt.timedelta(days=3)).isoformat()}), "x")
+        events.save(evs)
+    _m, c, a = signed_in(tmp_path, monkeypatch, "n0bbbb")
+    _m.cookies.set(web_cookie(), a.new_session("n0aaaa"))  # an officer, who may import
+    feed = TestClient(web.app).get(f"/calendar/feed/{calview.feed_token('n0bbbb')}.ics").text
+    assert feed.count("SUMMARY:Evening net") > 10 and "SUMMARY:No meeting" in feed and "Chow:" in feed
+    evs = events.load()
+    report = events.import_ics(evs, feed, "events", "n0bbbb", c.timezone, today)
+    assert report["added"] == [] and report["skipped"] == [] and report["elsewhere"] == [], report
+    assert len(evs) == 3
+    report = events.import_ics(evs, feed, "planning", "n0bbbb", c.timezone, today)  # into another calendar: asked first
+    assert report["added"] == [] and ("Fox hunt", "events") in report["elsewhere"] and len(evs) == 3
+    page = _m.post("/calendar/import", data={"cal": "planning"}, files={"file": ("c.ics", feed.encode())}).text
+    assert "already on Club events" in page and "Import anyway" in page and len(events.load()) == 3  # nothing saved
+    assert 'name="ics"' in page and "<b>c.ics</b>" in page  # the file comes back with Import anyway: not chosen twice
+    page = _m.post("/calendar/import", data={"cal": "planning", "others_ok": "1", "ics": feed, "filename": "c.ics"}).text
+    assert "Added " in page and len([x for x in events.load() if x["cal"] == "planning"]) > 10  # confirmed: in they go
