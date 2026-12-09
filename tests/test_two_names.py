@@ -99,6 +99,18 @@ def test_the_moving_notice_shows_only_on_another_name(two):
     assert "This site is moving" not in TestClient(web.app, base_url=f"https://{NEW}").get("/login").text
 
 
+def test_the_moving_notice_asks_for_a_passkey_only_of_members_who_use_one_here(two):
+    t, a = two
+    c = TestClient(web.app, base_url=f"https://{OLD}")
+    c.cookies.set(web.COOKIE, t.cookies.get(web.COOKIE))
+    asks = lambda: "add a passkey" in c.get("/account").text
+    assert not asks()  # signs in by email: just the new address
+    a.db.execute("insert into passkeys (id, member, public_key, sign_count, created, rp_id) values ('p1','n0aaaa',x'00',0,0,?)", (OLD,))
+    assert asks()
+    a.db.execute("insert into passkeys (id, member, public_key, sign_count, created, rp_id) values ('p2','n0aaaa',x'00',0,0,?)", (NEW,))
+    assert not asks()  # has one there already
+
+
 def test_admin_confirm_offers_only_passkeys_that_work_on_this_name(two, tmp_path):
     _, a = two
     a.db.execute("insert into passkeys (id, member, public_key, sign_count, created) values ('AAAA','n0aaaa',x'00',0,0)")  # from before 1.4
