@@ -130,8 +130,12 @@
   const t = want && [...document.querySelectorAll("template[data-key]")].find((x) => x.dataset.key === want);
   if (t) { details(t.id.slice(2)); const err = document.querySelector("main > .msg.err"); if (err) body.prepend(err.cloneNode(true)); }
   dlg.addEventListener("close", () => { if (location.hash) history.replaceState(null, "", location.pathname + location.search); });
-  // Esc and a tap outside ask first when the event form has changes (its Cancel then reads "Discard")
-  const leave = () => !body.querySelector(".evcancel")?.textContent.startsWith("Discard") || confirm("Discard changes?");
+  // Esc, ✕ and a tap outside ask first when the event form has changes (its Cancel then reads "Discard"), or something's
+  // typed or picked in one of the window's own forms (add or attach an item, cancel or move a meeting) and not sent
+  const changed = (x) => x.name && x.type !== "hidden" && (x.type === "checkbox" || x.type === "radio" ? x.checked !== x.defaultChecked
+    : x.tagName === "SELECT" ? x.selectedIndex !== Math.max(0, [...x.options].findIndex((o) => o.defaultSelected)) : x.value !== x.defaultValue);  // none marked: the first
+  const leave = () => !(body.querySelector(".evcancel")?.textContent.startsWith("Discard") ||
+    [...body.querySelectorAll("details.edit form")].some((f) => [...f.elements].some(changed))) || confirm("Discard changes?");
   dlg.addEventListener("cancel", (e) => { if (!leave()) e.preventDefault(); });
   dlg.addEventListener("click", (e) => { if (e.target === dlg && leave()) dlg.close(); });
   // Edit and the add button bring the event form into the window, and it's sent from there: a refused save shows
@@ -146,7 +150,7 @@
     dlg.scrollTop = 0; h2.tabIndex = -1; h2.focus();  // its title (and any error under it) read out first
   };
   document.addEventListener("click", async (e) => {
-    if (e.target.closest("#calmodal .evclose")) return dlg.close();
+    if (e.target.closest("#calmodal .evclose")) return leave() && dlg.close();
     const menu = dlg.querySelector("details.evmenu[open]");
     if (menu && !e.target.closest("summary")) menu.open = false;  // a tap on a choice, or anywhere else, shuts the ••• menu
     const a = e.target.closest("a[data-inwindow], #calmodal a.evcancel, #calmodal a.evnav");
