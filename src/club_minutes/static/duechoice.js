@@ -9,9 +9,11 @@ function dueChoices(root = document) {
     if (rel && f.dataset.event && n.value > 0) {
       const d = new Date(f.dataset.event + "T12:00");
       d.setDate(d.getDate() + n.value * (q("[name=rel_unit]").value === "weeks" ? 7 : 1) * (q("[name=rel_dir]").value === "before" ? -1 : 1));
-      t = "= " + d.toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" });
+      t = d.toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" });
     }
-    q(".duelive").textContent = t;
+    const live = q(".duelive");  // "=" is read out as "equals": the words go to screen readers
+    live.replaceChildren(...(t ? [Object.assign(document.createElement("span"), { textContent: "= " + t, ariaHidden: "true" }),
+      Object.assign(document.createElement("span"), { className: "vh", textContent: "That is " + t })] : []));
   });
 }
 document.addEventListener("input", (e) => {
