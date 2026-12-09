@@ -543,7 +543,10 @@ def _page(request: Request, name: str, **ctx) -> HTMLResponse:
         "show_support": bool(mid) and not archive.club.info.get("supports_app") and prefs.settings(mid)["support_link"] == "show",
         "pk_offer": bool(mid and request.cookies.get(PK_OFFER) and our_name(request) == authn.rp_id and not has_passkey_here(request, mid)),
         "rp_id": our_name(request) or authn.rp_id,  # the passkey page's script and links use the name this page came from
-        "moving_to": authn.rp_id if authn.other_names and our_name(request) not in (None, authn.rp_id) else None, "csp_nonce": getattr(request.state, "nonce", ""), **ctx})
+        "moving_to": (moving := authn.rp_id if authn.other_names and our_name(request) not in (None, authn.rp_id) else None),
+        # the moving notice asks for a passkey only of members who use one here: it won't work on the new name
+        "moving_pk": bool(moving and mid and authn.has_passkey_on(mid, our_name(request)) and not authn.has_passkey_on(mid, moving)),
+        "csp_nonce": getattr(request.state, "nonce", ""), **ctx})
 
 
 def _meeting_at() -> str:
