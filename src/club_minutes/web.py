@@ -4266,17 +4266,28 @@ async def calendar_import(request: Request, mid: str = Depends(me)):
     except (UnicodeDecodeError, ValueError) as x:
         return page(request, "calendar_import.html", cals=events.CALS, report=None, error=str(x) if isinstance(x, ValueError) else
                     "That file isn't text; is it an .ics file?", since=form.get("since", ""))
+    others_ok, untie_ok = bool(form.get("others_ok")), form.get("untie_ok", "")  # answers to the questions below, carried along as asked
+    again = {"cals": events.CALS, "report": None, "cal": cal, "since": form.get("since", ""), "ics": text, "filename": name, "others": others_ok,
+             "untie": untie_ok}
     try:
         with events.locked(), business.locked():  # a re-import can take an item's date away
             evs, s = events.load(), console.business_state(archive)
-            run = lambda e2, i2: events.import_ics(e2, text, cal, mid, archive.club.timezone, since, i2)
-            _refuse_untying(request, evs, s["items"], run, form.get("untie_ok", ""))
+            run = lambda e2, i2: events.import_ics(e2, text, cal, mid, archive.club.timezone, since, i2, others_ok=others_ok)
+            _refuse_untying(request, evs, s["items"], run, untie_ok)
             report = run(evs, s["items"])
+            if report["elsewhere"]:  # asked first: nothing is saved
+                from collections import Counter
+                n = Counter(events.CALS[c] for _t, c in report["elsewhere"])
+                where = " and ".join(c if len(n) == 1 else f"{c} ({k})" for c, k in n.items())
+                k = len(report["elsewhere"])
+                return page(request, "calendar_import.html", **{**again, "others": True}, ask=f"To add them to {events.CALS[cal]} as well, press Import anyway.",
+                            error=f"{k} of the file's events {'is' if k == 1 else 'are'} already on {where}, with the same title on the same day. "
+                                  "Nothing was imported.")
             events.save(evs)
             business.save(s)
     except ValueError as x:
-        return page(request, "calendar_import.html", cals=events.CALS, report=None, error=str(x), untie=getattr(x, "ids", ""), cal=cal,
-                    since=form.get("since", ""), ics=text, filename=name)
+        ids = getattr(x, "ids", "")
+        return page(request, "calendar_import.html", **{**again, "untie": ids or untie_ok}, error=str(x), ask="To go ahead, press Import anyway." if ids else "")
     events.log(mid, f"imported {len(report['added'])} new and {len(report['updated'])} updated events into", {"cal": cal, "title": name})
     return page(request, "calendar_import.html", cals=events.CALS, report=report, cal=cal, since=form.get("since", ""))
 

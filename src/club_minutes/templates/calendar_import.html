@@ -1,6 +1,6 @@
 {% extends "base.html" %}{% block title %}Import events{% endblock %}{% block crumb %}{{ crumb('/calendar', 'Calendar') }}{% endblock %}{% block body %}
 <h1>Import events</h1>
-{% if untie %}<p class="msg warn" role="alert">{{ error }} To go ahead, press Import anyway.</p>
+{% if ask %}<p class="msg warn" role="alert">{{ error }} {{ ask }}</p>
 {% elif error %}<p class="msg err">{{ error }}</p>{% endif %}
 {% if report %}
 <p class="msg ok">Added {{ report.added|length }}, updated {{ report.updated|length }} into {{ cals[cal] }}.
@@ -14,12 +14,12 @@
 <p>Bring in events from Google Calendar, Outlook, Apple Calendar or anything else that exports an <b>.ics</b> file.
 In Google Calendar (on a computer): Settings → Import &amp; export → Export, which downloads a .zip with one .ics per calendar; or a calendar's settings → Export calendar.</p>
 <form method="post" action="/calendar/import" enctype="multipart/form-data" class="profile needsome">
-{% if untie %}<p>The .ics file: <b>{{ filename }}</b></p><textarea name="ics" hidden>{{ ics }}</textarea><input type="hidden" name="filename" value="{{ filename }}">
+{% if ask %}<p>The .ics file: <b>{{ filename }}</b></p><textarea name="ics" hidden>{{ ics }}</textarea><input type="hidden" name="filename" value="{{ filename }}">
 {% else %}<label>The .ics file <input type="file" name="file" accept=".ics,text/calendar" required></label>{% endif %}
 <label>Into <select name="cal">{% for k, label in cals.items() %}<option value="{{ k }}" {{ 'selected' if k == cal }}>{{ label }}</option>{% endfor %}</select></label>
 <label>Skip events that ended before <input type="date" name="since" value="{{ since }}"></label>
 <p class="muted small">Importing the same file again updates what it imported before, so nothing is doubled. An event that's already on the calendar with the same title on the same day is left alone.</p>
-{% if untie %}<input type="hidden" name="untie_ok" value="{{ untie }}">{% endif %}
-<p><button class="btn">{{ 'Import anyway' if untie else 'Import' }}</button> <a class="btn ghost" href="/calendar">Cancel</a></p>
+{% if untie %}<input type="hidden" name="untie_ok" value="{{ untie }}">{% endif %}{% if others %}<input type="hidden" name="others_ok" value="1">{% endif %}
+<p><button class="btn">{{ 'Import anyway' if ask else 'Import' }}</button> <a class="btn ghost" href="/calendar">Cancel</a></p>
 </form>
 {% endblock %}
