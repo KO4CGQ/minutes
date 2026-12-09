@@ -17,6 +17,7 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 - A business item's due date on the calendar reads "Order the banner (due)" instead of "Due: Order the banner".
 
 ### Fixed
+- **Importing a calendar file exported from the app** no longer adds a copy of every date of a repeating event. Dates already on the calendar under the same title are left alone, and so are chow nights, election days, holidays and due dates. When events in the file are already on another calendar, the import asks before adding them there too.
 - Sorting a table by a column puts every row in order: numbers as numbers, dates by date, empty cells last. Column headings can be sorted from the keyboard too.
 - On the calendar, due dates and election days no longer show an Edit button that led to "Page not found".
 - On a phone, the formatting buttons over a text box wrap onto a second line instead of running off the side.

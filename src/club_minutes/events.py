@@ -577,12 +577,27 @@ def _repeat(rule: str, start: dt.datetime, tz: ZoneInfo) -> tuple[dict | None, s
     return out, None
 
 
-def import_ics(evs: list[dict], text: str, cal: str, by: str, tz_name: str, since: dt.date, items: list[dict] | None = None) -> dict:
+def _shown_on(evs: list[dict], title: str, day: str, tz_name: str) -> set[str]:
+    """The calendars that already show `title` on `day`, as their pages and feeds do: any date of a repeating event (as
+    moved or changed), in club time, and a cancelled meeting night as "No meeting"."""
+    t, d0, out = title.lower(), dt.date.fromisoformat(day), set()
+    for e in evs:
+        for d in dates(e, d0 - reach(e), d0 + reach(e)):
+            o = in_zone(occurrence(e, d), e.get("tz"), tz_name)
+            if o["start"][:10] == day and (o["title"].lower() == t or (o.get("cancelled") and t.startswith("no meeting"))):
+                out.add(e["cal"])
+    return out
+
+
+def import_ics(evs: list[dict], text: str, cal: str, by: str, tz_name: str, since: dt.date, items: list[dict] | None = None,
+               others_ok: bool = False) -> dict:
     """Add the events of an .ics file to calendar `cal`. Events seen before (same UID) are updated; ones that
-    look already entered (same title, same first day) are left alone; events that ended before `since` are
-    skipped. Returns {"added": [...], "updated": [...], "already": [...], "skipped": [(title, why)]}."""
+    look already entered (same title, a day `cal` shows it) are left alone; events that ended before `since` are
+    skipped. One that another calendar shows on its day is listed in "elsewhere" (title, calendar) and not added, unless
+    `others_ok`: the caller asks first and saves nothing while there are any.
+    Returns {"added": [...], "updated": [...], "already": [...], "skipped": [(title, why)], "elsewhere": [(title, cal)]}."""
     tz = ZoneInfo(tz_name)
-    report = {"added": [], "updated": [], "already": [], "skipped": []}
+    report = {"added": [], "updated": [], "already": [], "skipped": [], "elsewhere": []}
     blocks, cur = [], None
     for line in _unfold(text):
         name, params, value = _prop(line)
@@ -648,8 +663,12 @@ def import_ics(evs: list[dict], text: str, cal: str, by: str, tz_name: str, sinc
             report["updated"].append(title)
             by_uid[uid] = known
             continue
-        if any(x["cal"] == cal and x["title"].lower() == title.lower() and x["start"][:10] == v["start"][:10] for x in evs):
+        shown = _shown_on(evs, title, v["start"][:10], tz_name)  # an export of a calendar lists each date of a series as its own event
+        if "X-CLUB-MINUTES-MADE" in b or cal in shown:
             report["already"].append(title)
+            continue
+        if shown and not others_ok:
+            report["elsewhere"].append((title, min(shown)))
             continue
         e = add(evs, cal, v, by)
         e["skip"], e["uid"] = skips, uid

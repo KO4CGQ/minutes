@@ -304,6 +304,8 @@ def ics(items: list[Entry], name: str, tz: str, members: bool = False) -> str:
             lines += [f"DTSTART;TZID={tz}:{e.starts:%Y%m%dT%H%M%S}", f"DTEND;TZID={tz}:{e.ends:%Y%m%dT%H%M%S}"]
         else:
             lines += [f"DTSTART;VALUE=DATE:{e.start:%Y%m%d}", f"DTEND;VALUE=DATE:{e.end + dt.timedelta(days=1):%Y%m%d}"]
+        if not e.id or e.id.startswith(("due-", "election-")):  # made by the app (chow, birthdays, holidays, elections, due dates, the minutes' list): an import of this file leaves it out
+            lines.append("X-CLUB-MINUTES-MADE:TRUE")
         if e.where:
             lines.append(f"LOCATION:{_ics_text(e.where)}")
         if e.online:  # URL for the apps that show it; DESCRIPTION for the many (Google among them) that don't

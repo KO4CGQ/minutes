@@ -4226,10 +4226,12 @@ async def calendar_import(request: Request, mid: str = Depends(me)):
     """Add the events of an .ics file (exported from Google, Outlook, Apple...) to one of the club calendars."""
     _calendar_editor(request)
     form = await request.form()
-    cal, f = form.get("cal", ""), form.get("file")
-    if cal not in events.CALS or f is None or not hasattr(f, "read"):
+    cal, f, kept = form.get("cal", ""), form.get("file"), form.get("ics")  # kept: the file's text, sent back by Import anyway
+    picked = f is not None and hasattr(f, "read") and bool(f.filename)
+    if cal not in events.CALS or not (picked or isinstance(kept, str)):
         raise HTTPException(400, "Pick a calendar and an .ics file.")
-    raw = await f.read(limits.max_upload() + 1)
+    name = f.filename if picked else str(form.get("filename", ""))[:200]
+    raw = await f.read(limits.max_upload() + 1) if picked else kept.encode()
     try:
         if len(raw) > limits.max_upload():
             raise ValueError(f"That file is over {limits.upload_mb()} MB.")
@@ -4242,10 +4244,18 @@ async def calendar_import(request: Request, mid: str = Depends(me)):
                     "That file isn't text; is it an .ics file?", since=form.get("since", ""))
     with events.locked(), business.locked():  # a re-import can take an item's date away
         evs, s = events.load(), console.business_state(archive)
-        report = events.import_ics(evs, text, cal, mid, archive.club.timezone, since, s["items"])
+        report = events.import_ics(evs, text, cal, mid, archive.club.timezone, since, s["items"], others_ok=bool(form.get("others_ok")))
+        if report["elsewhere"]:  # asked first: nothing is saved
+            from collections import Counter
+            n = Counter(events.CALS[c] for _t, c in report["elsewhere"])
+            where = " and ".join(c if len(n) == 1 else f"{c} ({k})" for c, k in n.items())
+            k = len(report["elsewhere"])
+            return page(request, "calendar_import.html", cals=events.CALS, report=None, cal=cal, since=form.get("since", ""), others=True,
+                        ics=text, filename=name, error=f"{k} of the file's events {'is' if k == 1 else 'are'} already on {where}, with the same title on the same day. "
+                              "Nothing was imported.")
         events.save(evs)
         business.save(s)
-    events.log(mid, f"imported {len(report['added'])} new and {len(report['updated'])} updated events into", {"cal": cal, "title": f.filename})
+    events.log(mid, f"imported {len(report['added'])} new and {len(report['updated'])} updated events into", {"cal": cal, "title": name})
     return page(request, "calendar_import.html", cals=events.CALS, report=report, cal=cal, since=form.get("since", ""))
 
 
