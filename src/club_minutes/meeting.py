@@ -237,10 +237,14 @@ class Meeting:
                 when, until, cal, pics = WHEN_TAG.search(text), UNTIL_TAG.search(text), CAL_TAG.search(text), PICS_TAG.search(text)
                 ev, frozen = EVENT_TAG.search(text), ITEMS_TAG.search(text)
                 text = ITEMS_TAG.sub("", EVENT_TAG.sub("", PICS_TAG.sub("", CAL_TAG.sub("", UNTIL_TAG.sub("", WHEN_TAG.sub("", MEMBER_TAG.sub("", text))))))).strip()
+                try:
+                    frozen_items = json.loads(frozen.group(1)) if frozen and ev and when else []
+                except ValueError:  # a damaged line must not stop the minutes loading
+                    frozen_items = []
                 m.sections[current].append(Item(text, member, when.group(1) if when else None,
                                                 until.group(1) if until and when else None, cal.group(1) if cal and when else None,
                                                 pics.group(1).split() if pics else [], ev.group(1) if ev and when else None,
-                                                json.loads(frozen.group(1)) if frozen and ev and when else []))
+                                                frozen_items))
             elif current and line.startswith("  ") and m.sections[current]:
                 m.sections[current][-1].text += "\n" + line[2:].rstrip()  # another line of the same item (since 1.1)
             elif current and line.strip() and m.sections[current]:

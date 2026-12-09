@@ -228,7 +228,11 @@ def _v9(data: Path) -> None:
       row is filled in: NULL means made before, on whatever the name was then. 1.3 would insert passkeys without it.
     - business items attached to one date of a calendar event (business.json: item["event"]), and minutes that keep
       that link and the event's items as they stood (`<!-- event: … -->`, `<!-- items: … -->`), which 1.3 would show raw;
-      such an item can be due a number of days from its event (`due_offset`), which 1.3 wouldn't move with the event.
+      such an item can be due a number of days from its event (`due_offset`), which 1.3 wouldn't move with the event;
+      it may keep the links its date had before the event changed (`was`), and the file `event-items-from` holds the day
+      minutes began to name an item's event (written the first time it's asked).
+    - events.json: a repeat can be weekly on several days (`repeat.days`) and end after a number of dates
+      (`repeat.count`); 1.3 would repeat it on one weekday, forever.
     - a business item closed as dropped (status "dropped", a new value beside "done"), which 1.3 would show as open. Nothing
       existing is converted: every item already has "open" or "done".
     Nothing to reshape, so 1.3 must refuse this data."""
@@ -242,7 +246,7 @@ STEPS: list[tuple[int, str, Callable[[Path], None]]] = [
     (6, "each member's id is stored in the roster's id column, so a callsign change keeps it: 1.2 would misread a changed callsign", _v6),
     (7, "a cancelled or rescheduled meeting is a record on its calendar series, not a deleted date or a \"No meeting\" entry: 1.2 can't read it", _v7),
     (8, "video meetings moved to the meet plugin (plugins/meet.json, the plugin ticked on, meet.host): 1.2 can't read it", _v8),
-    (9, "each passkey records the name it was made on (passkeys.rp_id), and business items can be attached to a calendar event (also in the minutes) or closed as dropped: 1.3 can't read it", _v9),
+    (9, "each passkey records the name it was made on (passkeys.rp_id), and business items can be attached to a calendar event (also in the minutes), events repeat on several days or a number of times, or an item is closed as dropped: 1.3 can't read it", _v9),
 ]
 CURRENT = 1 + len(STEPS)  # 1: the shape of 1.0.0's data (and 0.x's, which is the same)
 COPY = "before-upgrade"

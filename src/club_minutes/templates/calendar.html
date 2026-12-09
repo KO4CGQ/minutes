@@ -60,7 +60,7 @@
 {% if e.notes %}<div class="evrow">{{ icon('document') }}<p class="calnotes">{{ e.notes|linkify }}</p></div>{% endif %}
 </div>
 {% if e.items or (can_attach and e.key and e.change != 'cancelled') %}{% set back = '/calendar?start=' ~ e.start ~ ('#e-' ~ e.id ~ '@' ~ e.key if e.key else '') %}{# back with this window open #}<h3>Business items</h3>
-{% if e.items %}<ul class="evcards">{% for i in e.items %}<li{% if i.done %} class="done"{% endif %}><span class="itxt">{% if i.done %}<span class="badge ok">✓ {{ 'Dropped' if i.dropped else 'Done' }}</span> {% endif %}{{ i.body }}</span>{% if can_attach %}<form method="post" action="/business/{{ i.id }}/edit" data-confirm="Take “{{ i.text|truncate(80) }}” off this event? It stays on the Business page with its owner{% if i.rel %}; its due date was set from the event, so it's cleared{% elif i.due %} and due date{% endif %}."><input type="hidden" name="event" value=""><input type="hidden" name="back" value="{{ back }}"><button class="btn small ghost">Detach</button></form>{% endif %}</li>{% endfor %}</ul>{% endif %}
+{% if e.items %}<ul class="evcards">{% for i in e.items %}<li{% if i.done %} class="done"{% endif %}><span class="itxt">{% if i.done %}<span class="badge ok">✓ {{ 'Dropped' if i.dropped else 'Done' }}</span> {% endif %}{{ i.body }}</span>{% if can_attach %}<form method="post" action="/business/{{ i.id }}/edit" data-confirm="Take “{{ i.text|truncate(80) }}” off this event? It stays on the Business page with its owner{% if i.rel %}; its due date was set from the event, so it's cleared{% elif i.due %} and due date{% endif %}."><input type="hidden" name="event" value=""><input type="hidden" name="back" value="{{ back }}"><button class="btn small ghost" aria-label="Detach: {{ i.text|truncate(60) }}">Detach</button></form>{% endif %}</li>{% endfor %}</ul>{% endif %}
 {% if can_attach and e.key and e.change != 'cancelled' %}{# two sections, opening one closes the other (same name) #}<details class="edit evadd" name="evadd{{ items.index(e) }}"><summary>Add a new item</summary>
 <form method="post" action="/business/add" class="needsome"><input type="hidden" name="event" value="{{ e.id }}@{{ e.key }}"><input type="hidden" name="back" value="{{ back }}">
   <label>Item <textarea data-format data-count name="text" rows="3" maxlength="5000" required placeholder="What needs doing for this event"></textarea></label>
@@ -122,14 +122,22 @@
     shown = ev;
     body.replaceChildren(document.getElementById("ev" + ev).content.cloneNode(true));
     body.querySelector("h2").id = "calmodal-title"; if (!dlg.open) dlg.showModal();
-    makeCombos(body); dueChoices(body); };
+    makeCombos(body); dueChoices(body);
+    setTimeout(() => typeof needsome === "function" && body.querySelectorAll("form.needsome").forEach(needsome)); };  // base.html's script may not be parsed yet when the window opens at load; its pageshow handles that
   document.querySelectorAll(".calopen").forEach((b) => b.onclick = () => details(b.dataset.ev));
   // back from adding, attaching or detaching an item (#e-<event>@<date>): that event's window again, with any error in it
   const want = location.hash.startsWith("#e-") && decodeURIComponent(location.hash.slice(3));
   const t = want && [...document.querySelectorAll("template[data-key]")].find((x) => x.dataset.key === want);
   if (t) { details(t.id.slice(2)); const err = document.querySelector("main > .msg.err"); if (err) body.prepend(err.cloneNode(true)); }
   dlg.addEventListener("close", () => { if (location.hash) history.replaceState(null, "", location.pathname + location.search); });
-  dlg.addEventListener("click", (e) => { if (e.target === dlg) dlg.close(); });
+  // Esc, ✕ and a tap outside ask first when the event form has changes (its Cancel then reads "Discard"), or something's
+  // typed or picked in one of the window's own forms (add or attach an item, cancel or move a meeting) and not sent
+  const changed = (x) => x.name && x.type !== "hidden" && (x.type === "checkbox" || x.type === "radio" ? x.checked !== x.defaultChecked
+    : x.tagName === "SELECT" ? x.selectedIndex !== Math.max(0, [...x.options].findIndex((o) => o.defaultSelected)) : x.value !== x.defaultValue);  // none marked: the first
+  const leave = () => !(body.querySelector(".evcancel")?.textContent.startsWith("Discard") ||
+    [...body.querySelectorAll("details.edit form")].some((f) => [...f.elements].some(changed))) || confirm("Discard changes?");
+  dlg.addEventListener("cancel", (e) => { if (!leave()) e.preventDefault(); });
+  dlg.addEventListener("click", (e) => { if (e.target === dlg && leave()) dlg.close(); });
   // Edit and the add button bring the event form into the window, and it's sent from there: a refused save shows
   // its message in the window. Without JavaScript (or opened in a new tab) they're the form's own page.
   const page = (html) => {
@@ -142,7 +150,7 @@
     dlg.scrollTop = 0; h2.tabIndex = -1; h2.focus();  // its title (and any error under it) read out first
   };
   document.addEventListener("click", async (e) => {
-    if (e.target.closest("#calmodal .evclose")) return dlg.close();
+    if (e.target.closest("#calmodal .evclose")) return leave() && dlg.close();
     const menu = dlg.querySelector("details.evmenu[open]");
     if (menu && !e.target.closest("summary")) menu.open = false;  // a tap on a choice, or anywhere else, shuts the ••• menu
     const a = e.target.closest("a[data-inwindow], #calmodal a.evcancel, #calmodal a.evnav");
@@ -152,7 +160,11 @@
       const t = [...document.querySelectorAll("template[data-key]")].find((x) => "#e-" + x.dataset.key === a.hash);
       return t ? details(t.id.slice(2)) : (location = a.href);
     }
-    if (a.matches(".evcancel")) return shown ? details(shown) : dlg.close();
+    if (a.matches(".evcancel")) {
+      if (!shown) return dlg.close();
+      details(shown); const h2 = body.querySelector("h2"); h2.tabIndex = -1; h2.focus();  // the link that had focus is gone
+      return;
+    }
     if (a.closest("main > .headrow")) shown = null;  // a new event: Cancel just closes
     try { const r = await fetch(a.href); if (!r.ok) throw r; page(await r.text()); } catch { location = a.href; }
   });

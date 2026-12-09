@@ -94,7 +94,7 @@ def test_the_moving_notice_shows_only_on_another_name(two):
         c.cookies.set(web.COOKIE, t.cookies.get(web.COOKIE))
         text = c.get("/account").text
         assert ("This site is moving to" in text and f'href="https://{NEW}/"' in text) is notice
-        assert f"<td>{OLD}</td>" in text  # made before names were recorded: the old name, by name
+        assert f'<td class="opt">{OLD}</td>' in text # made before names were recorded: the old name, by name
     a.other_names = []
     assert "This site is moving" not in TestClient(web.app, base_url=f"https://{NEW}").get("/login").text
 

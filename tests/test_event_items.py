@@ -211,6 +211,7 @@ def test_only_an_officer_or_the_owner_of_every_item_unties_or_deletes(tmp_path, 
     page = t.get("/calendar?start=2026-11-17").text
     assert f'value="untie:{iid}"' in page and f'value="drop:{iid}"' in page
     assert 'data-confirm="Take “Hat for 2026-11-17” off this event?' in page  # Detach asks first, naming the item
+    assert 'aria-label="Detach: Hat for 2026-11-17"' in page  # each Detach button says which item
     assert "its due date was set from the event, so it's cleared" in page  # and says the due date goes with it
     assert f'name="back" value="/calendar?start=2026-11-17#e-{e["id"]}@2026-11-17"' in page  # back with the window open
     assert '<details class="edit evadd" name="evadd' in page  # new and attach: a pair, opening one closes the other

@@ -501,8 +501,19 @@ def test_edit_and_add_open_the_event_form_in_the_calendars_window(tmp_path, monk
         eid = next(e["id"] for e in events.load() if e["title"] == "Antenna party")  # back from adding, attaching or detaching an item: the window again
         page.goto(f"http://testserver/calendar?start={day}#e-{eid}@{day}")
         sync_api.expect(m.locator("h2")).to_have_text("Antenna party")
+        asked = []
+        page.on("dialog", lambda d: (asked.append(d.message), d.dismiss()))
+        m.get_by_text("Add a new item").click()
+        item = m.locator("details.evadd[open] textarea[name=text]")
+        item.fill("Bring a tarp")
+        page.keyboard.press("Escape")  # typed and not added: asked first, and No keeps the window and the text
+        assert asked == ["Discard changes?"] and m.is_visible() and item.input_value() == "Bring a tarp"
+        m.get_by_role("button", name="Close").click()  # ✕ asks too
+        assert len(asked) == 2 and m.is_visible()
+        item.fill("")  # nothing left typed (the due choice and the lists as they came): closes without asking
         page.keyboard.press("Escape")
         sync_api.expect(page).not_to_have_url(re.compile("#"))  # closed: a reload won't reopen it
+        assert len(asked) == 2
         assert not errors
         browser.close()
 
@@ -709,7 +720,10 @@ def test_console_business_items_keep_done_drop_and_delete_in_a_menu(tmp_path, mo
         item = page.locator(".bizitem").first
         sync_api.expect(item.get_by_role("button", name=re.compile("Mark done"))).to_be_hidden()  # in the menu
         item.locator("textarea").first.focus()  # its toolbar shows: the ••• is above it, the text box keeps the full width
-        dots, bar, box = (page.locator(s).bounding_box() for s in (".bizitem >> nth=0 >> .itemtop summary", ".fmtbar", ".bizitem >> nth=0 >> textarea >> nth=0"))
+        sync_api.expect(page.locator(".fmtbar")).to_be_visible()
+        # all three in one frame: measured one by one, a scroll still settling after the focus moved them in between (Firefox)
+        dots, bar, box = page.evaluate("""() => ['.bizitem .itemtop summary', '.fmtbar', '.bizitem textarea'].map((s) => {
+            const r = document.querySelector(s).getBoundingClientRect(); return {y: r.y, height: r.height, width: r.width}; })""")
         assert dots["y"] + dots["height"] <= bar["y"] + 1 and bar["y"] + bar["height"] <= box["y"] + 1
         assert box["width"] >= item.bounding_box()["width"] - 40
         item.get_by_label("More for this item").click()

@@ -558,11 +558,12 @@ dialog#calmodal form.evform, form.evform .pairgrid { max-width: none; }  /* the 
 .evbar h1 { margin: 0; font-size: 1.05rem; text-align: center; white-space: nowrap; }
 dialog#calmodal .evbar { margin: -1.1rem -1.25rem .8rem; padding: .55rem 1.25rem; background: var(--surface); }
 dialog#calmodal .evbar h2 { margin: 0; font-size: 1.05rem; text-align: center; white-space: nowrap; }
+.evbar .btn { min-height: 2.75rem; display: inline-flex; align-items: center; justify-content: center; }  /* finger-sized */
 .evbar .btn.ghost { border-color: transparent; font-weight: 600; } .evbar .evcancel { color: var(--text); }
 form.evform .evscope { margin: -.3rem 0 .4rem; }
 form.evform .evdelrow { padding: .8rem 0 0; } dialog#calmodal form.evform .evdelrow { display: none; }  /* in the window, Delete is in the event's ••• menu */
 /* the event's ••• menu */
-details.evmenu { position: relative; } details.evmenu > summary { list-style: none; display: grid; place-items: center; width: 2.6rem; height: 2.6rem; border-radius: 50%; color: var(--accent); cursor: pointer; }  /* ••• in a ring, in the theme's colour */
+details.evmenu { position: relative; } details.evmenu > summary { list-style: none; display: grid; place-items: center; width: 2.75rem; height: 2.75rem; border-radius: 50%; color: var(--accent); cursor: pointer; }  /* ••• in a ring, in the theme's colour */
 details.evmenu > summary svg.ico { width: 1.9rem; height: 1.9rem; } details.evmenu > summary:hover, details.evmenu[open] > summary { background: var(--surface-2); }
 details.evmenu > summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 details.evmenu > summary::-webkit-details-marker { display: none; }
@@ -616,7 +617,7 @@ dialog#calmodal details.edit label:not(.duechoice *) { display: block; } dialog#
 .evadd form { display: grid; gap: .7rem; margin: .6rem 0 0; } .evadd form > p { margin: .1rem 0 0; }
 /* the window's open-and-shut sections (Add a new item, Attach, Cancel this meeting, Reschedule): a card each, open or shut */
 dialog#calmodal details.edit { display: block; margin: .45rem 0; padding: .65rem .85rem; background: var(--surface-2); border: 1px solid var(--border); border-radius: var(--radius-sm); }
-dialog#calmodal details.edit > summary { font-size: 1rem; font-weight: 600; color: var(--text); } dialog#calmodal details.edit[open] > summary { margin-bottom: .5rem; }
+dialog#calmodal details.edit > summary { display: flex; align-items: center; min-height: 2.75rem; margin: -.65rem -.85rem; padding: 0 .85rem; cursor: pointer; font-size: 1rem; font-weight: 600; color: var(--text); }  /* the whole card's top is the tap target */ dialog#calmodal details.edit[open] > summary { margin-bottom: .5rem; }
 /* the page behind an open window stays put (iOS scrolled it) */
 /* any open window holds the page behind it still (the Business page scrolled under an item's) */
 html:has(dialog:modal) { overflow: hidden; } html:has(.modal[popover]:popover-open) { overflow: hidden; }  /* two rules: a browser without :popover-open drops only the second */ :is(dialog, .modal[popover]) { overscroll-behavior: contain; }
@@ -626,7 +627,7 @@ ul.evcards li { display: flex; align-items: center; justify-content: space-betwe
 ul.evcards form { margin: 0; flex: none; }
 .badge.ok { background: var(--ok-soft); color: var(--ok-text); white-space: nowrap; } li.done > .itxt { color: var(--muted); }  /* a done item: ✓ Done, its line muted */
 .evadd select { width: 100%; box-sizing: border-box; }
-button.calclose { font: inherit; background: none; border: 0; cursor: pointer; min-width: 2.5rem; min-height: 2.5rem; border-radius: 50%; color: var(--muted); }
+button.calclose { font: inherit; background: none; border: 0; cursor: pointer; min-width: 2.75rem; min-height: 2.75rem; border-radius: 50%; color: var(--muted); }
 button.calclose:hover { background: var(--accent-soft); }
 .modal[popover] > .calclose { position: absolute; top: .5rem; right: .5rem; }  /* popover dialogs: no script needed */
 td.evacts form { display: inline; } .modal[popover] { white-space: normal; text-align: left; }
@@ -950,7 +951,7 @@ dialog.fmtlink .err { color: var(--danger-text); margin: .3rem 0 0; } dialog.fmt
 .apply .watermark { position: fixed; inset: 0; display: grid; place-items: center; pointer-events: none; z-index: 0; font-size: min(22vw, 11rem); font-weight: 800; letter-spacing: .05em; color: rgba(127, 127, 127, .09); transform: rotate(-30deg); }  /* Site → Membership's Preview the form: faint, over the page, never in the way */
 
 /* ⓘ help (_macros.html help): a button that opens its sentence in place. Beside the button where the browser can anchor it, else a panel mid-screen. */
-button.info { all: unset; cursor: pointer; color: var(--accent-text); font-size: 1rem; line-height: 1; padding: .3rem; margin: -.3rem 0; border-radius: .3rem; }
+button.info { all: unset; cursor: pointer; color: var(--accent-text); font-size: 1rem; line-height: 1; display: inline-grid; place-items: center; min-width: 2.75rem; min-height: 2.75rem; margin: -.9rem -.8rem; vertical-align: middle; border-radius: .3rem; }  /* finger-sized; the negative margins keep the line as tall as the glyph */
 button.info:focus-visible { outline: 2px solid currentColor; }
 .infopop { font-weight: normal; font-size: .9rem; max-width: min(20rem, calc(100vw - 2rem)); padding: .6rem .8rem; border: 1px solid var(--border); border-radius: .5rem; background: var(--surface); color: var(--text); box-shadow: 0 .3rem 1rem #0003; }
 @supports (position-area: bottom) { .infopop { inset: auto; margin: .3rem; position-area: bottom span-right; position-try-fallbacks: flip-inline, flip-block; } }
