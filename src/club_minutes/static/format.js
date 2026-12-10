@@ -154,7 +154,7 @@
     if (!e.target.matches?.("textarea[data-format]")) return;
     stopPreview(); box = e.target; note.textContent = "";
     // Above the box: never inside a <label> (it would pass each click on: B ran twice), nor beside it in a row with
-    // its buttons (the console's items: the bar took half the width, Jim 2026-11-20)
+    // its buttons (the console's items: the bar took half the width)
     (box.closest("label") || (box.parentElement.matches(".row") ? box.parentElement : box)).before(bar);
     bar.querySelector(".fmt-pic").hidden = !picker();
   });
@@ -237,7 +237,7 @@
     else if (m[0].startsWith(">")) put(t, `\n${m[1].replace(/[ \t]*$/, " ")}`, at, at);
     else put(t, `\n${m[1]}${m[3] ? `${+m[3] + 1}.` : m[2]} `, at, at);
   });
-  // A box marked data-count shows how much of its maxlength is used, after its label (Jim, 2026-11-20: business text,
+  // A box marked data-count shows how much of its maxlength is used, after its label (business text,
   // comments and notes; it was cut off silently).
   const counts = new WeakMap();
   const count = (t) => { counts.get(t).textContent = `${t.value.length.toLocaleString()} / ${t.maxLength.toLocaleString()} characters`; };

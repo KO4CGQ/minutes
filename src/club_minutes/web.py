@@ -541,8 +541,12 @@ def _page(request: Request, name: str, **ctx) -> HTMLResponse:
         "update_available": _update_badge(request),
         # the menu's Support link: off when the club supports the app (Site → Features) or the member hid it
         "show_support": bool(mid) and not archive.club.info.get("supports_app") and prefs.settings(mid)["support_link"] == "show",
-        "pk_offer": bool(mid and request.cookies.get(PK_OFFER) and request.url.hostname == authn.rp_id and not has_passkey_here(request, mid)),
-        "rp_id": authn.rp_id, "csp_nonce": getattr(request.state, "nonce", ""), **ctx})
+        "pk_offer": bool(mid and request.cookies.get(PK_OFFER) and our_name(request) == authn.rp_id and not has_passkey_here(request, mid)),
+        "rp_id": our_name(request) or authn.rp_id,  # the passkey page's script and links use the name this page came from
+        "moving_to": (moving := authn.rp_id if authn.other_names and our_name(request) not in (None, authn.rp_id) else None),
+        # the moving notice asks for a passkey only of members who use one here: it won't work on the new name
+        "moving_pk": bool(moving and mid and authn.has_passkey_on(mid, our_name(request)) and not authn.has_passkey_on(mid, moving)),
+        "csp_nonce": getattr(request.state, "nonce", ""), **ctx})
 
 
 def _meeting_at() -> str:
@@ -570,18 +574,28 @@ def _update_badge(request: Request) -> str | None:
     return rel["version"] if rel else None
 
 
+def our_name(request: Request) -> str | None:
+    """The hostname this request came to, if it is one of the app's own (club.yaml auth: rp_id and other_names)."""
+    host = (request.url.hostname or "").lower()
+    return host if host in authn.names else None
+
+
 def is_https(request: Request) -> bool:
-    # Behind `tailscale serve` the app itself sees plain HTTP; the passkey host is always HTTPS.
-    return request.url.scheme == "https" or request.url.hostname == authn.rp_id
+    # Behind `tailscale serve` the app itself sees plain HTTP; the app's own names are always HTTPS.
+    return request.url.scheme == "https" or our_name(request) is not None
 
 
-def base_url(request: Request) -> str:
+def base_url(request: Request, to_self: bool = False) -> str:
     """Where this member reached us (LAN address or the HTTPS tailnet name), for links in emails.
     Only our own names count: a forged Host header would otherwise put a working sign-in link
-    pointing at someone else's server into a member's inbox."""
+    pointing at someone else's server into a member's inbox. On an old name (auth.other_names), links for other
+    people use the public name, which outlasts it; `to_self` (a link back to the person asking, or on their page)
+    keeps the old name, where their passkey works."""
     host = request.headers.get("host", "")
     ip, port = request.scope.get("server") or ("", 0)  # the address this connection actually reached
-    if host in (authn.rp_id, f"{ip}:{port}") or (host == ip and port in (80, 443)):
+    if host.lower() in authn.other_names and not to_self and authn.base_url:
+        return authn.base_url.rstrip("/")
+    if host.lower() in authn.names or host == f"{ip}:{port}" or (host == ip and port in (80, 443)):
         return f"{'https' if is_https(request) else 'http'}://{host}"
     return (authn.base_url or f"http://{ip}:{port}").rstrip("/")
 
@@ -652,7 +666,7 @@ def brand_picture(name: str):
 def login_page(request: Request, next: str = "/", sent: int = 0, error: str = "", note: str = ""):
     if request.state.member:
         return RedirectResponse(_safe_next(next), status_code=303)
-    return page(request, "login.html", next=_safe_next(next), sent=sent, error=error, note=LOGIN_NOTES.get(note, ""))
+    return page(request, "login.html", next=_safe_next(next), sent=sent, error=error, note=LOGIN_NOTES.get(note, ""), project_url=pdfmod.PROJECT_URL)
 
 
 LOGIN_NOTES = {"email": "Your email has changed, and you're signed out everywhere: sign in again."}  # codes, never text from the link
@@ -661,7 +675,7 @@ LOGIN_NOTES = {"email": "Your email has changed, and you're signed out everywher
 @app.post("/login/email")
 def login_email(request: Request, background: BackgroundTasks, email: str = Form(...), next: str = Form("/")):
     # After the reply: a member's address (an email to send) and anyone else's must answer alike, or the time tells
-    background.add_task(authn.send_link, email, next, base_url=base_url(request), ip=client_ip(request),
+    background.add_task(authn.send_link, email, next, base_url=base_url(request, to_self=True), ip=client_ip(request),
                         agent=request.headers.get("user-agent", ""), browser=request.cookies.get(KNOWN_COOKIE))
     return RedirectResponse(f"/login?sent=1&next={quote(_safe_next(next))}", status_code=303)
 
@@ -681,7 +695,7 @@ def login_link(request: Request, t: str = ""):
         return RedirectResponse("/login?error=link", status_code=303)
     member, next_url = used
     response = start_session(request, RedirectResponse(next_url, status_code=303), member, "email link")
-    if request.url.hostname == authn.rp_id and not has_passkey_here(request, member):  # passkeys only work there: offer one (base.html, if this device can make one)
+    if our_name(request) == authn.rp_id and not has_passkey_here(request, member):  # the public name only: one made on an old name breaks when it's dropped (base.html offers it, if this device can make one)
         response.set_cookie(PK_OFFER, "1", samesite="lax", secure=True)  # until the browser closes, Not now, or one is added
     return response
 
@@ -697,7 +711,7 @@ def logout(request: Request):
 @app.get("/account", response_class=HTMLResponse)
 def account(request: Request, mid: str = Depends(me)):
     return page(request, "account.html", passkeys=authn.passkeys(mid), sessions=authn.sessions(mid),
-                passkey_host=request.url.hostname == authn.rp_id)
+                passkey_host=our_name(request) is not None, old_names=" or ".join(authn.other_names))  # where an unrecorded passkey works
 
 
 # ---------------- tracked business items ----------------
@@ -728,8 +742,8 @@ def business_change(request: Request, fn, meeting: str = "", back: str = "/busin
 
 
 def _back(back: str, iid: str, default: str) -> str:
-    """Where a business change returns to: Home, when it came from Home's item dialog ("/"), else the Business page."""
-    return f"/#i{iid}" if back == "/" else default
+    """Where a business change returns to: Home, when it came from Home's item dialog ("/"), the Calendar, or else the Business page."""
+    return f"/#i{iid}" if back == "/" else back if back.startswith("/calendar") else default
 
 
 def owner_id(value: str | None) -> str | None:
@@ -753,6 +767,19 @@ def manages_business(request: Request, meeting: str = "") -> bool:
     return moderates(request) or bool(meeting and can_lead_now(request))
 
 
+def _owns_all(request: Request, items: list[dict]) -> bool:
+    """Officers, or someone who owns every one of these business items (an item with no owner is nobody's)."""
+    return moderates(request) or all(x["owner"] == request.state.member for x in items)
+
+
+def _tied(e: dict, d: str, scope: str, items: list[dict]) -> list[dict]:
+    """The business items tied to the dates that deleting date d of event e (this date, following, all) takes away."""
+    rep = bool(e.get("repeat")) and bool(d)
+    lo = d if rep and scope != "all" and not (scope == "following" and d == e["start"][:10]) else ""
+    return [x for x in items if x.get("event") and x["event"]["id"] == e["id"] and x["event"]["date"] >= lo
+            and not (rep and scope == "this" and x["event"]["date"] != d)]
+
+
 def _may_edit_item(request: Request, s: dict, iid: str, meeting: str = "") -> None:
     """Officers (or the meeting's leader) change any item; a member can update the ones they own."""
     if not (manages_business(request, meeting) or business.get(s, iid)["owner"] == request.state.member):
@@ -766,13 +793,13 @@ def business_page(request: Request, tab: str = "open", error: str = "", note: st
     today = dt.date.today().isoformat()
     items = [business.view(archive.club, x, today) for x in s["items"]]
     open_ = sorted((x for x in items if x["status"] == "open"), key=lambda x: (x["due"] or "9999", x["opened"]))
-    done = sorted((x for x in items if x["status"] == "done"), key=lambda x: x["closed"], reverse=True)[:50]
+    done = sorted((x for x in items if x["status"] != "open"), key=lambda x: x["closed"], reverse=True)[:50]
     members = sorted((m for m in archive.club.members.values() if m.status.lower() not in ("inactive", "silent key")),
                      key=lambda m: (m.last, m.first))
     leader_ = manages_business(request)
     my_notes = [n for n in s["notes"] if n["by"] == mid and n["status"] == "pending"]
     all_notes = [n for n in s["notes"] if n["status"] == "pending"] if leader_ else []
-    tabs = [("open", f"Open ({len(open_)})"), ("notes", "Notes for the next meeting"), ("done", "Done"), ("motions", "Motions")]
+    tabs = [("open", f"Open ({len(open_)})"), ("notes", "Notes for the next meeting"), ("done", "Done or dropped"), ("motions", "Motions")]
     if leader_:
         tabs.insert(1, ("add", "Add an item"))
     if tab not in dict(tabs):
@@ -790,24 +817,39 @@ def suggestion_dismiss(request: Request, sid: str, mid: str = Depends(moderator)
     return business_change(request, lambda s: business.dismiss_suggestion(s, sid, mid), back="/business?tab=suggestions")
 
 
+def _due_choice(f) -> dict:
+    """The Due radio of an item tied to an event (_macros.html) as business.add/edit's fields; business.offset checks the
+    text. Only the chosen option counts: a date typed in another option is dropped. No radio (an untied item): no change."""
+    mode = str(f.get("due_mode") or "")
+    if mode == "day":
+        return {"due_rel": "the event's day"}
+    if mode == "rel":
+        return {"due_rel": f"{str(f.get('rel_n') or '').strip()} {f.get('rel_unit')} {f.get('rel_dir')} the event"}
+    return {"due_rel": "", "due": f.get("due") or ""} if mode == "date" else {k: f[k] for k in ("due",) if k in f}
+
+
 @app.post("/business/add")
 async def business_add(request: Request, text: str = Form(...), owner: str = Form(""), due: str = Form(""),
-                       agenda: str = Form(""), meeting: str = Form(""),
+                       agenda: str = Form(""), meeting: str = Form(""), event: str = Form(""), due_mode: str = Form(""),
+                       rel_n: str = Form(""), rel_unit: str = Form("days"), rel_dir: str = Form("before"), back: str = Form(""),
                        files: Annotated[list[UploadFile] | None, File()] = None, mid: str = Depends(me)):
     if not manages_business(request, meeting):
         raise HTTPException(403, "Only officers, or the meeting's leader in the console, can add business items.")
-    back = "/business?note=Added." if not meeting else "/business"
+    refused = back if back.startswith("/calendar") else "/business?tab=add"  # a mistake goes back to the form it came from
+    back = back if back.startswith("/calendar") else "/business?note=Added." if not meeting else "/business"  # back: the calendar's own form
+    due_fields = _due_choice({"due_mode": due_mode, "rel_n": rel_n, "rel_unit": rel_unit, "rel_dir": rel_dir, "due": due})
     try:
         owner_id(owner)  # a mistake here is refused before any picture is stored
         if not business.tidy(text):
             raise ValueError("The item needs some text.")
         _unrecorded(text)  # before any picture is stored
-        pics = await _uploads(mid, files)  # pictures with a new item (Jim, 2026-11-20): checked above, before storing
+        pics = await _uploads(mid, files)  # pictures with a new item: checked above, before storing
     except ValueError as e:
-        return business_change(request, _refuse(e), meeting, back="/business?tab=add")
+        return business_change(request, _refuse(e), meeting, back=refused)
 
     def run(s):
-        x = business.add(s, text, mid, owner_id(owner), due, agenda, opened=meeting or None)
+        x = business.add(s, text, mid, owner_id(owner), due_fields.get("due", due), agenda, opened=meeting or None, event=event,
+                         due_rel=due_fields.get("due_rel"))
         if pics:
             business.add_pictures(s, x["id"], pics)
     return business_change(request, run, meeting, back=back)
@@ -844,8 +886,8 @@ def business_motion_edit(request: Request, iid: str, mover: str = Form(""), seco
 async def business_edit(request: Request, iid: str, mid: str = Depends(me)):
     form = await request.form()
     meeting = form.get("meeting", "")
-    allowed = ("text", "owner", "due", "agenda") if manages_business(request, meeting) else ("text", "due")  # owners
-    fields = {k: form.get(k) for k in allowed if k in form}
+    allowed = ("text", "owner", "agenda", "event") if manages_business(request, meeting) else ("text",)  # owners may change the rest
+    fields = {k: form.get(k) for k in allowed if k in form} | _due_choice(form)
     def run(s):
         _may_edit_item(request, s, iid, meeting)
         _unrecorded(str(fields.get("text") or ""))
@@ -1065,7 +1107,7 @@ async def business_note_add(request: Request, text: str = Form(...), meeting: st
         if not text.strip():
             raise ValueError("The note is empty.")  # before any picture is stored
         _unrecorded(text)
-        pics = await _uploads(mid, files)  # a note's pictures (Jim, 2026-11-20): they go in the minutes with it
+        pics = await _uploads(mid, files)  # a note's pictures: they go in the minutes with it
     except ValueError as e:
         return business_change(request, _refuse(e), back="/business?tab=notes")
     def run(s):
@@ -1089,11 +1131,11 @@ def business_note_status(request: Request, nid: str, status: str, meeting: str =
 
 
 @app.post("/business/{iid}/done")
-def business_done(request: Request, iid: str, done: int = Form(1), meeting: str = Form(""), back: str = Form(""),
-                  mid: str = Depends(me)):
+def business_done(request: Request, iid: str, done: int = Form(1), how: str = Form("done"), meeting: str = Form(""),
+                  back: str = Form(""), mid: str = Depends(me)):
     def run(s):
         _may_edit_item(request, s, iid, meeting)
-        business.close(s, iid, mid, meeting or None) if done else business.reopen(s, iid, mid)
+        business.close(s, iid, mid, meeting or None, how) if done else business.reopen(s, iid, mid)
     home = "/" if back == "/" else None  # from Home: back there (the item has left the list)
     return business_change(request, run, meeting, back=home or ("/business?tab=done" if done else f"/business#i{iid}"))
 
@@ -1485,15 +1527,15 @@ def admin_mode_switch(request: Request, on: int = Form(0), next: str = Form("/")
 def admin_confirm(request: Request, next: str = "/", sent: int = 0, error: str = "", mid: str = Depends(real_me)):
     """Step-up check before admin mode: a passkey where we can, else a one-time link emailed to the admin."""
     _admin(mid)
-    passkey = request.url.hostname == authn.rp_id and bool(authn.passkeys(mid))
+    passkey = (name := our_name(request)) is not None and authn.has_passkey_on(mid, name)
     return page(request, "admin_confirm.html", next=_safe_next(next), passkey=passkey, sent=sent, error=error,
                 email=archive.club.members[mid].email)
 
 
 @app.post("/admin/confirm/options")
-def admin_confirm_options(mid: str = Depends(real_me)):
+def admin_confirm_options(request: Request, mid: str = Depends(real_me)):
     _admin(mid)
-    cid, options = authn.step_up_options(mid)
+    cid, options = authn.step_up_options(mid, our_name(request))
     response = Response(options, media_type="application/json")
     response.set_cookie(CHALLENGE_COOKIE, cid, max_age=300, httponly=True, samesite="strict", secure=True)
     return response
@@ -1504,7 +1546,7 @@ async def admin_confirm_verify(request: Request, mid: str = Depends(real_me)):
     _admin(mid)
     body = await _json(request)
     try:
-        authn.authenticate(request.cookies.get(CHALLENGE_COOKIE), body["credential"], kind="step-up", member=mid)
+        authn.authenticate(request.cookies.get(CHALLENGE_COOKIE), body["credential"], kind="step-up", member=mid, rp_id=our_name(request))
     except Exception as e:  # noqa: BLE001
         raise HTTPException(400, str(e))
     _admin_on(request, mid, "passkey")
@@ -1517,7 +1559,7 @@ def admin_confirm_email(request: Request, next: str = Form("/"), mid: str = Depe
     m = archive.club.members[mid]
     if not m.email:
         raise HTTPException(400, "There's no email address for you on the roster.")
-    url = f"{base_url(request)}/admin/confirm/link?t={authn.step_up_link(mid)}&next={quote(_safe_next(next))}"
+    url = f"{base_url(request, to_self=True)}/admin/confirm/link?t={authn.step_up_link(mid)}&next={quote(_safe_next(next))}"
     if PREVIEW:  # no email leaves a preview, and its email log is behind admin mode: go straight through
         return RedirectResponse(url, status_code=303)
     # Only ever to the admin themself, so test mode (email.only_to) doesn't apply.
@@ -1597,15 +1639,15 @@ async def recover_act(request: Request, mid: str = Depends(real_me)):
 
 @app.get("/recover/confirm", response_class=HTMLResponse)
 def recover_confirm(request: Request, sent: int = 0, error: str = "", mid: str = Depends(real_me)):
-    passkey = request.url.hostname == authn.rp_id and bool(authn.passkeys(mid))
+    passkey = (name := our_name(request)) is not None and authn.has_passkey_on(mid, name)
     return page(request, "admin_confirm.html", next="/recover", passkey=passkey, sent=sent, error=error, base="/recover/confirm",
                 heading="Confirm it's you", why="Starting, approving or accepting a recovery of admin access needs you "
                 "to confirm it's really you, as admins do for admin mode. It lasts 5 minutes.", email=archive.club.members[mid].email)
 
 
 @app.post("/recover/confirm/options")
-def recover_confirm_options(mid: str = Depends(real_me)):
-    cid, options = authn.step_up_options(mid)
+def recover_confirm_options(request: Request, mid: str = Depends(real_me)):
+    cid, options = authn.step_up_options(mid, our_name(request))
     response = Response(options, media_type="application/json")
     response.set_cookie(CHALLENGE_COOKIE, cid, max_age=300, httponly=True, samesite="strict", secure=True)
     return response
@@ -1615,7 +1657,7 @@ def recover_confirm_options(mid: str = Depends(real_me)):
 async def recover_confirm_verify(request: Request, mid: str = Depends(real_me)):
     body = await _json(request)
     try:
-        authn.authenticate(request.cookies.get(CHALLENGE_COOKIE), body["credential"], kind="step-up", member=mid)
+        authn.authenticate(request.cookies.get(CHALLENGE_COOKIE), body["credential"], kind="step-up", member=mid, rp_id=our_name(request))
     except Exception as e:  # noqa: BLE001
         raise HTTPException(400, str(e))
     _recover_mark(request)
@@ -1627,7 +1669,7 @@ def recover_confirm_email(request: Request, mid: str = Depends(real_me)):
     m = archive.club.members[mid]
     if not m.email:
         raise HTTPException(400, "There's no email address for you on the roster.")
-    url = f"{base_url(request)}/recover/confirm/link?t={authn.step_up_link(mid, 'recover-email')}"
+    url = f"{base_url(request, to_self=True)}/recover/confirm/link?t={authn.step_up_link(mid, 'recover-email')}"
     if PREVIEW:
         return RedirectResponse(url, status_code=303)
     authmod.send_email(m.email, "Confirm it's you", f"Hi {m.first},\n\nSomeone signed in as you asked to confirm it's you, to "
@@ -1874,7 +1916,7 @@ async def profile_save(request: Request, background: BackgroundTasks, mid: str =
         return RedirectResponse("/profile?error=" + quote(str(e)), status_code=303)
     email = form.get("email", "").strip()
     if email and email.lower() != (m.email or "").lower():
-        err = await run_in_threadpool(authn.start_email_change, mid, email, base_url(request), later=background.add_task)
+        err = await run_in_threadpool(authn.start_email_change, mid, email, base_url(request, to_self=True), later=background.add_task)
         if err:
             return RedirectResponse("/profile?saved=1&error=" + quote(err), status_code=303)
         return RedirectResponse("/profile?saved=1&email_sent=" + quote(email), status_code=303)
@@ -2031,7 +2073,7 @@ def end_all_sessions(mid: str = Depends(me)):
 
 @app.post("/auth/passkey/register/options")
 def passkey_register_options(request: Request, mid: str = Depends(me)):
-    cid, options = authn.registration_options(mid)
+    cid, options = authn.registration_options(mid, our_name(request))
     response = Response(options, media_type="application/json")
     response.set_cookie(CHALLENGE_COOKIE, cid, max_age=300, httponly=True, samesite="strict", secure=True)
     return response
@@ -2041,15 +2083,15 @@ def passkey_register_options(request: Request, mid: str = Depends(me)):
 async def passkey_register_verify(request: Request, mid: str = Depends(me)):
     body = await _json(request)
     try:
-        authn.register(mid, request.cookies.get(CHALLENGE_COOKIE), body["credential"], body.get("label", ""))
+        authn.register(mid, request.cookies.get(CHALLENGE_COOKIE), body["credential"], body.get("label", ""), our_name(request))
     except Exception as e:  # verification errors come from several exception types  # noqa: BLE001
         raise HTTPException(400, f"Couldn't add the passkey: {e}")
     return passkey_here(request, JSONResponse({"ok": True}), mid)
 
 
 @app.post("/auth/passkey/login/options")
-def passkey_login_options():
-    cid, options = authn.authentication_options()
+def passkey_login_options(request: Request):
+    cid, options = authn.authentication_options(our_name(request))
     response = Response(options, media_type="application/json")
     response.set_cookie(CHALLENGE_COOKIE, cid, max_age=300, httponly=True, samesite="strict", secure=True)
     return response
@@ -2059,7 +2101,7 @@ def passkey_login_options():
 async def passkey_login_verify(request: Request):
     body = await _json(request)
     try:
-        member = authn.authenticate(request.cookies.get(CHALLENGE_COOKIE), body["credential"])
+        member = authn.authenticate(request.cookies.get(CHALLENGE_COOKIE), body["credential"], rp_id=our_name(request))
     except Exception as e:  # noqa: BLE001
         authn.event("passkey_failed", client_ip(request), detail=str(e)[:120], agent=request.headers.get("user-agent", ""))
         raise HTTPException(400, str(e))
@@ -2119,7 +2161,7 @@ def home(request: Request, error: str = "", mid: str = Depends(me)):
     coming = [e for e in coming if e.kind != "chow"][:8]
     # Upcoming Events the minutes give without a date (all of them before events had dates) still show, as written
     undated = [richtext.title(i.text) for i in (latest.items("Upcoming Events") if latest else []) if not i.when]
-    return page(request, "home.html", dues=treasurer.standing(club, ts, mid) if treasurer.members_see(ts := treasurer.load()) else None, certificate_note=treasurer.certificate_note(club), money=treasurer.money, next_meeting=nights[0] if nights else None, chow_next=next((x for d, x in upcoming if nights and d == nights[0].isoformat()), None),  # that night's chow only (Jim, 2026-11-22)
+    return page(request, "home.html", dues=treasurer.standing(club, ts, mid) if treasurer.members_see(ts := treasurer.load()) else None, certificate_note=treasurer.certificate_note(club), money=treasurer.money, next_meeting=nights[0] if nights else None, chow_next=next((x for d, x in upcoming if nights and d == nights[0].isoformat()), None),  # that night's chow only
                 my_chow=next(((d, x) for d, x in upcoming if x.get("member") == mid and x.get("status") != "none"), None),
                 swaps=[r for r in s["swaps"] if r["status"] == "pending" and r["with"] == mid],
                 sponsoring=applications.to_answer(applications.load()["items"], mid),
@@ -2293,7 +2335,7 @@ def pdf(request: Request, slug: str, v: str = ""):
     if m.status == "draft":
         raise HTTPException(409, "This meeting is still in progress; the PDF is available once the minutes are submitted.")
     fname, data = render_pdf(m)
-    # octet-stream, not application/pdf: iPhone Safari opened a PDF in the tab even as an attachment (#157)
+    # octet-stream, not application/pdf: iPhone Safari opened a PDF in the tab even as an attachment
     return Response(data, media_type="application/octet-stream",
                     headers={"Content-Disposition": f'attachment; filename="{fname}"'})
 
@@ -2471,7 +2513,7 @@ def why_not_change(club, mid: str, who: str, perm: str, what: str) -> str | None
         return f"Your roles don't allow changing a member's {what}."
     if club.is_admin(who) and who != mid:
         return f"Only an admin, in admin mode, can change an admin's {what}."
-    if club.holds_office(who) and who != mid:  # even if an admin trimmed what offices allow (Jim, 2026-11-15)
+    if club.holds_office(who) and who != mid:  # even if an admin trimmed what offices allow
         return f"Locked: {club.members[who].first} holds an office, so an admin changes their {what}."
     if more := club.perms(who) - club.perms(mid):
         return f"Locked: {club.members[who].first} can {PERMISSIONS[min(more)].split(' (')[0]}, which you can't."
@@ -2588,7 +2630,7 @@ templates.env.filters["link_icon"] = link_icon
 
 def link_host(url: str) -> str:
     host = re.sub(r"^(https?://(www\.)?|mailto:|tel:)", "", url).split("/")[0]
-    return "on this site" if url.startswith("/") or host == authn.rp_id else host
+    return "on this site" if url.startswith("/") or host.lower() in authn.names else host
 
 
 def abs_url(url: str) -> str:
@@ -2702,7 +2744,7 @@ def help_picture(name: str):
 
 def members_changelog(text: str) -> list[tuple[str, Markup]]:
     """CHANGELOG.md for About's What's new: one (version, notes) per release, newest first, without the file's own title
-    and intro. Each release's "### Security" and "### For server admins" are left out (Jim, 2026-11-21): they're for
+    and intro. Each release's "### Security" and "### For server admins" are left out: they're for
     admins, who see the whole section on Admin → Updates; a release with nothing else (a security patch) isn't listed."""
     import markdown
     out = []
@@ -2891,6 +2933,7 @@ def security_page(request: Request, tab: str = "signins", member: str = "", erro
                 suggestion=backup.suggest() if tab == "backups" else "",
                 failed_today=sum(e["at"] > time.time() - 86400 for e in events), signins=authn.signins(100), events=events, bans=authn.bans(),
                 by_member=authn.by_member() if tab == "members" else {},
+                moved=authn.moved() if tab == "members" and authn.other_names else None, public_name=authn.rp_id,
                 sessions=authn.all_sessions(), who=member, admin_log=admin_log,
                 add=request.query_params.get("add", ""), event_names=authmod.EVENT_NAMES,
                 my_ip=client_ip(request), session_days=authn.session_days, ban_after=authmod.BAN_AFTER, ban_hours=authmod.BAN_HOURS,
@@ -3897,13 +3940,37 @@ def _calendar(request: Request, view: str, start: str, month: str, mid: str | No
         for d in e.days(lo, hi):
             by_day.setdefault(d, []).append(e)
     kinds = {k: v for k, v in calview.kinds(archive.club).items() if not public or k in calview.public_kinds(archive.club)}
-    repeats = {e["id"]: events.repeat_label(e["start"], e["repeat"]) for e in events.load() if e.get("repeat")}
+    series = {e["id"]: e for e in events.load() if e.get("repeat")}
+    repeats = {k: events.repeat_label(e["start"], e["repeat"]) for k, e in series.items()}
+    for x in items:  # the window's Previous and Next occurrence
+        if x.key and x.id in series:
+            e = series[x.id]
+            x.near = tuple((y.isoformat(), events.occurrence(e, y)["start"][:10]) if y else None for y in events.nearby(e, dt.date.fromisoformat(x.key)))
     return page(request, "calendar.html", view=view, lo=lo, hi=hi, first=first, today=today, by_day=by_day, note=CALENDAR_NOTES.get(request.query_params.get("note", ""), ""), public=public,
                 items=items, chat_cancel=webhooks.active("meeting_cancelled"), chat_move=webhooks.active("meeting_moved"), repeats=repeats, weekdays=[dt.date(2024, 1, 1 + (ws + i) % 7).strftime("%a") for i in range(7)],
-                kinds=kinds, base="/calendar/public" if public else "/calendar",
+                kinds=kinds, base="/calendar/public" if public else "/calendar", scopes=events.SCOPES,
                 can_edit=not public and can_edit_calendar_now(request), can_moderate=not public and moderates(request),
+                can_attach=(attach := not public and manages_business(request)),
+                open_items=_open_unattached() if attach else [], member_names=_member_names() if attach else [],
                 prev_month=(first - dt.timedelta(days=1)).strftime("%Y-%m"), next_month=(first + dt.timedelta(days=32)).strftime("%Y-%m"),
                 timedelta=dt.timedelta, weeks=weeks, agenda_weeks=AGENDA_WEEKS, error=error)
+
+
+def _open_unattached() -> list[tuple[str, str]]:
+    """Open business items not yet on an event, for the calendar's Attach box: (id, first line)."""
+    return [(x["id"], richtext.title(x["text"])[:80]) for x in business.load()["items"] if x["status"] == "open" and not x.get("event")]
+
+
+def _member_names() -> list[str]:
+    return sorted(m.name for m in archive.club.members.values() if m.status.lower() not in ("inactive", "silent key"))
+
+
+@app.post("/business/attach")
+def business_attach(request: Request, item: str = Form(...), event: str = Form(...), back: str = Form(""), mid: str = Depends(me)):
+    """The calendar's Attach box: an open business item onto one date of an event."""
+    if not manages_business(request):
+        raise HTTPException(403, "Only officers can attach business items to an event.")
+    return business_change(request, lambda s: business.edit(s, item, mid, event=event), back=back if back.startswith("/calendar") else "/business")
 
 
 def _feed_url(request: Request, path: str) -> str:
@@ -3931,8 +3998,8 @@ def calendar_subscribe_reset(mid: str = Depends(me)):
     return RedirectResponse("/calendar/subscribe", status_code=303)
 
 
-def _ics(items: list, name: str) -> Response:
-    return Response(calview.ics(items, name, archive.club.timezone),
+def _ics(items: list, name: str, members: bool = False) -> Response:
+    return Response(calview.ics(items, name, archive.club.timezone, members),
                     media_type="text/calendar; charset=utf-8", headers={"Cache-Control": "private, max-age=900"})
 
 
@@ -3948,7 +4015,7 @@ def calendar_feed(token: str, show: str = ""):
     if kinds := [k for k in show.split(",") if k in calview.KINDS]:
         items = [e for e in items if e.kind in kinds]
     name = " & ".join(calview.KINDS[k] for k in kinds) if 0 < len(kinds) < 3 else "calendar"
-    return _ics(items, f"{archive.club.label} {name}")
+    return _ics(items, f"{archive.club.label} {name}", members=True)
 
 
 @app.get("/calendar/public.ics")
@@ -3973,27 +4040,59 @@ def _calendar_editor(request: Request) -> None:
         raise HTTPException(403, "Only members whose role allows it can change the club calendars.")
 
 
-def _event_form(request: Request, f: dict, id: str = "", d: str = "", error: str = "", repeats: bool = False, status: int = 200):
-    r = page(request, "calendar_edit.html", f=f, id=id, d=d, cals=events.CALS, error=error, repeats=repeats, scopes=events.SCOPES,
-             repeat_choices=_repeat_choices(f.get("date") or dt.date.today().isoformat()), zones=events.ZONES, club_tz=_club_tz(),
-             plugin_links=[(label, base_url(request) + url if url.startswith("/") else url) for label, url in plugins.calendar_links(archive.club)])
+def _delete_notes(request: Request, id: str, d: str) -> tuple | None:
+    """What Delete does to the business items tied to this event, for the form, once: (each item with its date; None, or
+    the scopes refused to this member ("": all of them); whether one meeting night's items stay tied: deleting it is a cancel)."""
+    try:
+        e = events.get(events.load(), id)
+    except KeyError:
+        return None
+    rep, items = bool(e.get("repeat")) and bool(d), business.load()["items"]
+    scopes = list(events.SCOPES.items()) if rep else [("all", "")]
+    seen, bad, stays = {}, [], False
+    for scope, label in scopes:
+        tied = _tied(e, d, scope, items)
+        seen.update({x["id"]: x for x in tied})
+        if scope == "this" and rep and e.get("meeting"):
+            stays = bool(tied)
+        elif tied and not _owns_all(request, tied):
+            bad.append(label)
+    if not seen:
+        return None
+    rows = [f"{richtext.title(x['text'])[:80]} — {show_date(x['event']['date'], 'day')}" for x in sorted(seen.values(), key=lambda x: x["event"]["date"])]
+    return rows, None if not bad else "" if len(bad) == len(scopes) else " for " + " or ".join(bad), stays
+
+
+def _event_form(request: Request, f: dict, id: str = "", d: str = "", error: str = "", repeats: bool = False, status: int = 200, untie: str = ""):
+    try:
+        day = dt.date.fromisoformat((f.get("date") or "")[:10])
+    except ValueError:  # none, or a refused one that isn't a date
+        day = dt.date.today()
+    r = page(request, "calendar_edit.html", f=f, id=id, d=d, del_items=_delete_notes(request, id, d) if id else [], cals=events.CALS, error=error, untie=untie, repeats=repeats, scopes=events.SCOPES,
+             repeat_choices=_repeat_choices(day.isoformat()), wd=str(day.weekday()), zones=events.ZONES, club_tz=_club_tz(),
+             plugin_links=[(label, base_url(request, to_self=True) + url if url.startswith("/") else url) for label, url in plugins.calendar_links(archive.club)])
     r.status_code = status
     return r
 
 
-def _repeat_choices(day: str) -> list[tuple[str, str]]:
-    """The Repeats menu, worded for the start day ("Monthly on the 2nd Tuesday")."""
-    start = day[:10]
-    lab = lambda freq, **k: events.repeat_label(start, {"freq": freq, "interval": 1, "last": False, "until": None, **k})
-    return [("", "Doesn't repeat"), ("daily", lab("daily")), ("weekly", lab("weekly")), ("biweekly", lab("weekly", interval=2)),
-            ("monthly_weekday", lab("monthly_weekday")), ("monthly_last", lab("monthly_weekday", last=True)),
-            ("monthly_weeks", f"Monthly on some {dt.date.fromisoformat(start):%A}s (pick the weeks)"),
-            ("monthly", lab("monthly")), ("yearly", lab("yearly")), ("yearly_weekday", lab("yearly_weekday"))]
+def _repeat_choices(day: str) -> list[tuple[str, str, str, str]]:
+    """The Repeat row's last menu (value, unit, words, the weekdays it's for: "" for any), worded for the start day:
+    "every [month] [on the 2nd Tuesday]", "every [week] [on Tuesday & Thursday]" (offered only for a Tuesday or Thursday)."""
+    d = dt.date.fromisoformat(day[:10])
+    th = lambda x: f"{x}{'th' if 10 <= x % 100 <= 20 else {1: 'st', 2: 'nd', 3: 'rd'}.get(x % 10, 'th')}"
+    nth = events.ORDINAL.get((d.day - 1) // 7 + 1, "last")
+    sets = [(k, "week", "on weekdays" if k == "weekdays" else "on " + events._and([events.DAYNAMES[x] for x in v]), ",".join(map(str, v)))
+            for k, v in events.WEEKSETS.items()]
+    return [("daily", "day", "every day", ""), ("weekly", "week", f"on {d:%A}", ""), *sets, ("weekly_days", "week", "on (select days)", ""),
+            ("monthly", "month", f"on the {th(d.day)}", ""), ("monthly_weekday", "month", f"on the {nth} {d:%A}", ""), ("monthly_last", "month", f"on the last {d:%A}", ""),
+            ("monthly_weeks", "month", f"on some {d:%A}s (pick the weeks)", ""), ("yearly", "year", f"on {d:%B} {d.day}", ""),
+            ("yearly_weekday", "year", f"on the {nth} {d:%A} of {d:%B}", "")]
 
 
 @app.get("/calendar/edit", response_class=HTMLResponse)
-def calendar_edit(request: Request, id: str = "", d: str = "", date: str = "", cal: str = "events", mid: str = Depends(me)):
-    """Add an event (no id), or change one (on date d, for a repeating event)."""
+def calendar_edit(request: Request, id: str = "", d: str = "", date: str = "", cal: str = "events", scope: str = "", mid: str = Depends(me)):
+    """Add an event (no id), or change one (on date d, for a repeating event: scope is which dates, picked on the
+    Calendar's Edit; not given, the form asks on Save)."""
     _calendar_editor(request)
     if not id:
         try:
@@ -4006,9 +4105,36 @@ def calendar_edit(request: Request, id: str = "", d: str = "", date: str = "", c
     except KeyError:
         raise HTTPException(404, "That event isn't on the calendar any more.")
     try:
-        return _event_form(request, events.form_values(e, d or None), id, d, repeats=bool(e.get("repeat")))
+        f = events.form_values(e, d or None) | {"scope": scope if scope in events.SCOPES and d and e.get("repeat") else ""}
+        return _event_form(request, f, id, d, repeats=bool(e.get("repeat")))
     except ValueError:  # d isn't a date
         raise HTTPException(404)
+
+
+ASK_OFFICER = "Ask an officer to delete this date: it has business items tied to it."
+class Untying(ValueError):
+    """A calendar change the member may make, but that takes business items off their event dates: asked first. `ids`: those items."""
+    def __init__(self, msg: str, ids: str):
+        super().__init__(msg)
+        self.ids = ids
+
+
+def _refuse_untying(request: Request, evs: list[dict], items: list[dict], run, ok: str = "") -> None:
+    """Run a calendar change (`run(evs, items)`) on copies, and refuse it (ValueError, listing them) when it would take the
+    event date away from business items that aren't all the member's own: only an officer may, as with Delete. Anyone who
+    may is asked first (Untying), unless `ok` (the form's untie_ok) already names every one of those items."""
+    import copy
+    evs2, items2 = copy.deepcopy(evs), copy.deepcopy(items)
+    run(evs2, items2)
+    gone = [x for x, y in zip(items, items2) if x.get("event") and "event" not in y]
+    if not gone:
+        return
+    rows = "; ".join(f"{richtext.title(x['text'])[:80]} ({show_date(x['event']['date'], 'day')})" for x in gone)
+    if not _owns_all(request, gone):
+        raise ValueError(f"Ask an officer to make this change: it would take business items off their event dates: {rows}.")
+    ids = ",".join(x["id"] for x in gone)
+    if not set(ids.split(",")) <= set(ok.split(",")):  # an item tied since they agreed asks again
+        raise Untying(f"This takes business items off their event dates: {rows}. They stay on the Business page, no longer tied to an event.", ids)
 
 
 MEETING_LEADERS = "Meeting nights are cancelled or moved with Cancel or Move, by a meeting leader; only a leader can change a meeting series."
@@ -4018,30 +4144,36 @@ MEETING_LEADERS = "Meeting nights are cancelled or moved with Cancel or Move, by
 async def calendar_save(request: Request, mid: str = Depends(me)):
     _calendar_editor(request)
     f = dict((await request.form()).items())
+    if f.get("allday"):  # the form's All day: its time boxes are only hidden, so their values are dropped here
+        f["time"] = f["end_time"] = ""
     eid, d, cal, scope = f.get("id", ""), f.get("d", ""), f.get("cal", ""), f.get("scope") or "all"
     if cal not in events.CALS or scope not in events.SCOPES:
         raise HTTPException(404)
     try:
         v = events.from_form(f, _club_tz())
+        if eid and d and scope == "this":  # one date: the form leaves out the Repeat row; the series' stays
+            v["repeat"] = events.get(events.load(), eid).get("repeat")
         meeting = bool(f.get("meeting")) and cal == "events" and bool(v["repeat"])  # a repeating Club events entry
         if meeting or eid:
             v["meeting"] = meeting
         if meeting and archive.club.has("chow"):
             v["chow"] = bool(f.get("chow"))
-        with events.locked():
-            evs = events.load()
+        with events.locked(), business.locked():  # items attached to the event's dates follow it
+            evs, s = events.load(), console.business_state(archive)
             if not can_lead_now(request) and (f.get("meeting") or (eid and events.get(evs, eid).get("meeting"))):
                 raise ValueError(MEETING_LEADERS)
             if eid:
-                events.change(evs, eid, d or None, cal, v, scope)
+                _refuse_untying(request, evs, s["items"], lambda e2, i2: events.change(e2, eid, d or None, cal, v, scope, i2), f.get("untie_ok", ""))
+                events.change(evs, eid, d or None, cal, v, scope, s["items"])
                 action = "changed" if not d else {"this": "changed one date of", "following": "changed this and following dates of",
                                                   "all": "changed every date of"}[scope]
             else:
                 events.add(evs, cal, v, mid)
                 action = "added"
             events.save(evs)
+            business.save(s)
     except ValueError as x:
-        return _event_form(request, f, eid, d, str(x), repeats=bool(f.get("was_repeating")), status=400)
+        return _event_form(request, f, eid, d, str(x), repeats=bool(f.get("was_repeating")), status=400, untie=getattr(x, "ids", ""))
     except KeyError:
         raise HTTPException(404, "That event isn't on the calendar any more.")
     events.log(mid, action, {"cal": cal, **v})
@@ -4066,13 +4198,16 @@ def calendar_delete(request: Request, id: str = Form(...), d: str = Form(""), sc
             except ValueError as x:
                 return RedirectResponse(f"/calendar?error={quote(str(x))}", status_code=303)
             return RedirectResponse(f"/calendar?start={dt.date.fromisoformat(d)}", status_code=303)  # d is a real date: cancel checked it
-    with events.locked():
-        evs = events.load()
+    with events.locked(), business.locked():  # items attached to a deleted date become ordinary business items
+        evs, s = events.load(), console.business_state(archive)
+        if not _owns_all(request, _tied(series, d, scope, s["items"])):
+            return RedirectResponse(f"/calendar?error={quote(ASK_OFFICER)}", status_code=303)
         try:
-            e = events.delete(evs, id, d or None, scope)
+            e = events.delete(evs, id, d or None, scope, s["items"])
         except KeyError:
             raise HTTPException(404, "That event isn't on the calendar any more.")
         events.save(evs)
+        business.save(s)
     events.log(mid, "deleted" if not d else {"this": "deleted one date of", "following": "deleted this and following dates of",
                                              "all": "deleted every date of"}[scope], e)
     return RedirectResponse("/calendar", status_code=303)
@@ -4080,7 +4215,7 @@ def calendar_delete(request: Request, id: str = Form(...), d: str = Form(""), sc
 
 @app.post("/calendar/meeting/{what}")
 def calendar_meeting(request: Request, what: str, id: str = Form(...), d: str = Form(...), reason: str = Form(""),
-                     date: str = Form(""), time: str = Form(""), mid: str = Depends(me)):
+                     date: str = Form(""), time: str = Form(""), tie: Annotated[list[str] | None, Form()] = None, mid: str = Depends(me)):
     """Cancel a meeting date, move it to another day and time, or put it back (what: cancel, move, restore)."""
     _calendar_editor(request)
     if not can_lead_now(request):  # calendar editors edit events; calling off a meeting night is the leaders' call
@@ -4090,7 +4225,10 @@ def calendar_meeting(request: Request, what: str, id: str = Form(...), d: str = 
     club, url, notes = archive.club, base_url(request), []
     try:
         if what == "cancel":
-            meetings.cancel(club, id, d, reason, mid, url)
+            # only an officer, or whoever owns every tied item, may untie or drop them (the form hides the choice from anyone else;
+            # checked inside the lock, on the items as they are then); each item's choice is "untie:ID" or "drop:ID" (kept tied if there is none)
+            pick = lambda how: [t[len(how) + 1:] for t in tie or [] if t.startswith(how + ":")]
+            meetings.cancel(club, id, d, reason, mid, url, pick("untie"), pick("drop"), may=lambda tied: _owns_all(request, tied))
         elif what == "move":
             meetings.move(club, id, d, date, time, reason, mid, url, notes)
         else:
@@ -4115,10 +4253,12 @@ async def calendar_import(request: Request, mid: str = Depends(me)):
     """Add the events of an .ics file (exported from Google, Outlook, Apple...) to one of the club calendars."""
     _calendar_editor(request)
     form = await request.form()
-    cal, f = form.get("cal", ""), form.get("file")
-    if cal not in events.CALS or f is None or not hasattr(f, "read"):
+    cal, f, kept = form.get("cal", ""), form.get("file"), form.get("ics")  # kept: the file's text, sent back by Import anyway
+    picked = f is not None and hasattr(f, "read") and bool(f.filename)
+    if cal not in events.CALS or not (picked or isinstance(kept, str)):
         raise HTTPException(400, "Pick a calendar and an .ics file.")
-    raw = await f.read(limits.max_upload() + 1)
+    name = f.filename if picked else str(form.get("filename", ""))[:200]
+    raw = await f.read(limits.max_upload() + 1) if picked else kept.encode()
     try:
         if len(raw) > limits.max_upload():
             raise ValueError(f"That file is over {limits.upload_mb()} MB.")
@@ -4129,11 +4269,29 @@ async def calendar_import(request: Request, mid: str = Depends(me)):
     except (UnicodeDecodeError, ValueError) as x:
         return page(request, "calendar_import.html", cals=events.CALS, report=None, error=str(x) if isinstance(x, ValueError) else
                     "That file isn't text; is it an .ics file?", since=form.get("since", ""))
-    with events.locked():
-        evs = events.load()
-        report = events.import_ics(evs, text, cal, mid, archive.club.timezone, since)
-        events.save(evs)
-    events.log(mid, f"imported {len(report['added'])} new and {len(report['updated'])} updated events into", {"cal": cal, "title": f.filename})
+    others_ok, untie_ok = bool(form.get("others_ok")), form.get("untie_ok", "")  # answers to the questions below, carried along as asked
+    again = {"cals": events.CALS, "report": None, "cal": cal, "since": form.get("since", ""), "ics": text, "filename": name, "others": others_ok,
+             "untie": untie_ok}
+    try:
+        with events.locked(), business.locked():  # a re-import can take an item's date away
+            evs, s = events.load(), console.business_state(archive)
+            run = lambda e2, i2: events.import_ics(e2, text, cal, mid, archive.club.timezone, since, i2, others_ok=others_ok)
+            _refuse_untying(request, evs, s["items"], run, untie_ok)
+            report = run(evs, s["items"])
+            if report["elsewhere"]:  # asked first: nothing is saved
+                from collections import Counter
+                n = Counter(events.CALS[c] for _t, c in report["elsewhere"])
+                where = " and ".join(c if len(n) == 1 else f"{c} ({k})" for c, k in n.items())
+                k = len(report["elsewhere"])
+                return page(request, "calendar_import.html", **{**again, "others": True}, ask=f"To add them to {events.CALS[cal]} as well, press Import anyway.",
+                            error=f"{k} of the file's events {'is' if k == 1 else 'are'} already on {where}, with the same title on the same day. "
+                                  "Nothing was imported.")
+            events.save(evs)
+            business.save(s)
+    except ValueError as x:
+        ids = getattr(x, "ids", "")
+        return page(request, "calendar_import.html", **{**again, "untie": ids or untie_ok}, error=str(x), ask="To go ahead, press Import anyway." if ids else "")
+    events.log(mid, f"imported {len(report['added'])} new and {len(report['updated'])} updated events into", {"cal": cal, "title": name})
     return page(request, "calendar_import.html", cals=events.CALS, report=report, cal=cal, since=form.get("since", ""))
 
 
@@ -4152,13 +4310,13 @@ async def links_save(request: Request, mid: str = Depends(me)):
         raise HTTPException(400, "No links were sent, so nothing was changed.")
     rows = zip(form.getlist("label"), form.getlist("url"), form.getlist("icon"), form.getlist("show"))
     out = []
-    own = f"https://{authn.rp_id}/".lower() if authn.rp_id else None
+    own = tuple(f"https://{n}/" for n in authn.names)
     for label, url, icon, show in rows:
         label, url = label.strip(), url.strip()
         if not label and not url:
             continue
-        if own and url.lower().startswith(own):  # a page of this app: kept as /page, so it follows the app if it moves
-            url = url[len(own) - 1:]
+        if url.lower().startswith(own):  # a page of this app (on any of its names): kept as /page, so it follows the app if it moves
+            url = url[url.index("/", 8):]
         page_link = url.startswith("/") and _safe_next(url) == url and not re.search(r"\s", url)  # never //host or /\host
         if not label or not (page_link or re.match(r"^(https?://\S+|mailto:\S+@\S+|tel:[+\d][\d ()-]*)$", url)):
             return RedirectResponse("/links?edit=1&error=" + quote(f"Each link needs a name and an address starting with https://, mailto:, tel: or / for a page of this app ({label or url})."), status_code=303)

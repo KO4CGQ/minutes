@@ -151,6 +151,18 @@ def test_support_link_member_hides_it_club_turns_it_off(tmp_path, monkeypatch):
     assert "isn't shown to anyone" in t.get("/profile/settings").text  # the setting says why
 
 
+def test_sign_in_page_credit_until_the_club_supports_the_app(monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from club_minutes import web
+    c = club()
+    monkeypatch.setattr(web.archive, "club", c)
+    page = TestClient(web.app).get("/login").text
+    assert '<p class="madewith small">' in page and 'href="https://github.com/KO4CGQ/minutes">Made with Club Minutes<br>by KO4CGQ</a>' in page
+    c.info["supports_app"] = True
+    assert "Made with Club Minutes" not in TestClient(web.app).get("/login").text
+
+
 def test_settings_saved_at_once_all_survive():
     import threading
     ts = [threading.Thread(target=prefs.save_settings, args=(f"member-{i}", {"week_start": "monday"})) for i in range(20)]
@@ -166,7 +178,7 @@ def test_a_removed_members_choices_are_dropped_and_no_one_elses(tmp_path, monkey
     prefs.save("n0gone", {"minutes": "link"})
     prefs.save("n0bbbb", {"minutes": "link"})
     prefs.save_settings("n0gone", {"support_link": "hide"})
-    prefs.save_settings("n0cccc", {"support_link": "hide"})  # a Silent Key: theirs go too (Jim, 2026-11-16)
+    prefs.save_settings("n0cccc", {"support_link": "hide"})  # a Silent Key: theirs go too
     from club_minutes import auth
     monkeypatch.setattr(auth, "DATA", tmp_path)  # its own sign-in database, not the session's shared one
     a = auth.Auth(club())

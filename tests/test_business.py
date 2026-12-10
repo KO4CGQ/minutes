@@ -95,6 +95,10 @@ def test_business_page_permissions(env, monkeypatch, tmp_path):
     assert x["due"] == "2026-12-01" and x["owner"] == "amy"
     c.post(f"/business/{iid}/done", data={"done": 1})
     assert business.get(business.load(), iid)["status"] == "done"
+    c.post(f"/business/{iid}/done", data={"done": 1, "how": "dropped"})  # dropped from the page: shown on the Done tab as dropped
+    assert business.get(business.load(), iid)["status"] == "dropped" and "dropped" in c.get("/business?tab=done").text
+    c.post(f"/business/{iid}/done", data={"done": 0})
+    assert business.get(business.load(), iid)["status"] == "open"
     who["id"] = "sec"
     r = c.post("/business/add", data={"text": "Order a new feedline", "meeting": "2026-11-05"},
                headers={"Accept": "application/json"})
@@ -291,7 +295,7 @@ def test_an_item_added_between_meetings_links_no_missing_meeting(monkeypatch):
 
 
 def test_long_text_is_refused_never_cut():
-    """Jim, 2026-11-20: a drafted email in a comment was cut at 1,000 characters without a word. Up to 5,000 now (a
+    """A drafted email in a comment was cut at 1,000 characters without a word. Up to 5,000 now (a
     form's \r\n counts as one), and more is refused with a message, for an item, a comment and a note."""
     s = {"items": [], "notes": []}
     x = business.add(s, "Field Day", "amy")
@@ -305,7 +309,7 @@ def test_long_text_is_refused_never_cut():
 
 
 def test_comments_in_the_minutes(env, monkeypatch):
-    """Jim, 2026-11-20: at a meeting the leader picks members' written comments for the minutes, and records what's said
+    """At a meeting the leader picks members' written comments for the minutes, and records what's said
     (a member's comment, or a guest's by name); both show indented under the item, kept in the minutes file."""
     from fastapi.testclient import TestClient
 
@@ -378,7 +382,7 @@ def test_never_record_names_are_refused_in_items_notes_and_motions(env, monkeypa
 
 
 def test_a_comments_quote_and_code_keep_their_formatting_in_the_minutes(env):
-    """Jim, 2026-11-21: a comment's lines sit indented under its bullet; its quote and code block still show as such."""
+    """A comment's lines sit indented under its bullet; its quote and code block still show as such."""
     from club_minutes import richtext
     club, _a = env
     x = {"text": "Field Day at the park", "owner": None, "due": None, "status": "open", "closed": None, "comments": [
@@ -387,3 +391,23 @@ def test_a_comments_quote_and_code_keep_their_formatting_in_the_minutes(env):
     out = richtext.render(business.line(club, x, "2026-11-12"))
     assert out.count('<blockquote class="rquote">') == 2 and "&gt;" not in out.replace("a &lt; b", "")
     assert "<strong>good</strong>" in out and '<pre class="rcode"><code>a &lt; b</code></pre>' in out
+
+
+def test_an_item_can_be_dropped_not_only_done(env):
+    _club, a = env
+    console.start(a, dt.date(2026, 11, 5), "sec")
+    s = business.load()
+    _patches, park = s["items"]
+    business.close(s, park["id"], "amy", "2026-11-05", how="dropped")
+    assert (park["status"], park["closed"], park["history"][-1]["what"], park["history"][-1]["by"]) == ("dropped", "2026-11-05", "dropped", "amy")
+    business.save(s)
+    console.submit(a, "2026-11-05")
+    assert [i.text for i in a.by_slug["2026-11-05"].items("Old Business")] == ["Club patches for hats", "Field Day at Osborn Park? Dropped."]
+    m = console.start(a, dt.date(2026, 11, 12), "sec")  # off Old Business, as a done item is; the past minutes read as they did
+    assert [i.text for i in m.items("Old Business")] == ["Club patches for hats"]
+    assert a.by_slug["2026-11-05"].items("Old Business")[1].text.endswith("Dropped.")
+    s = business.load()
+    business.reopen(s, park["id"], "sec")
+    assert (business.get(s, park["id"])["status"], business.get(s, park["id"])["closed"]) == ("open", None)
+    with pytest.raises(ValueError):
+        business.close(s, park["id"], "sec", how="gone")

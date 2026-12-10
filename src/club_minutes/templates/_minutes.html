@@ -26,7 +26,7 @@
     <h2>{{ sec }}</h2>
     {% if sec == 'Upcoming Chow' and not items %}<p class="muted">See the attached chow list.</p>{% endif %}
     <ul class="items {{ 'lined' if v.lines else 'reports' if sec == 'Community Reports' and not v.old }}">
-      {% for it in items %}<li{% if pdf and not it.pictures and v.shown(it)|length < 1500 %} class="keep"{% endif %}>{% if v.old %}{{ v.shown(it)|linkify }}{% if it.member and not pdf %} <a class="who" href="{{ v.member_url(it.member) }}">{{ v.short(it.member) }}</a>{% endif %}{% elif it.member %}{% if pdf %}<span class="who">{{ v.shown_name(it.member) }}</span>{% else %}<a class="who" href="{{ v.member_url(it.member) }}">{{ v.shown_name(it.member) }}</a>{% endif %} {{ v.unnamed(v.shown(it), it.member)|rich(pdf) }}{% else %}{{ v.shown(it)|rich(pdf) }}{% endif %}{{ pics(it.pictures, pdf, "Picture with " ~ (v.shown_name(it.member) if it.member else "this item")) }}</li>{% endfor %}
+      {% for it in items %}<li{% if pdf and not it.pictures and v.shown(it)|length < 1500 %} class="keep"{% endif %}>{% if v.old %}{{ v.shown(it)|linkify }}{% if it.member and not pdf %} <a class="who" href="{{ v.member_url(it.member) }}">{{ v.short(it.member) }}</a>{% endif %}{% elif it.member %}{% if pdf %}<span class="who">{{ v.shown_name(it.member) }}</span>{% else %}<a class="who" href="{{ v.member_url(it.member) }}">{{ v.shown_name(it.member) }}</a>{% endif %} {{ v.unnamed(v.shown(it), it.member)|rich(pdf) }}{% else %}{{ v.shown(it)|rich(pdf) }}{% endif %}{{ pics(it.pictures, pdf, "Picture with " ~ (v.shown_name(it.member) if it.member else "this item")) }}{% if it.frozen %}<ul class="evitems">{% for t in it.checklist %}<li>{{ t }}</li>{% endfor %}</ul>{% endif %}</li>{% endfor %}
     </ul>
     {% endif %}
   {% endfor %}

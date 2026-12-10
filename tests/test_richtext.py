@@ -124,7 +124,7 @@ def test_a_mention_is_a_name_pill_and_nothing_else_becomes_a_link():
 
 
 def test_quotes_and_code():
-    """Jim, 2026-11-20 (a drafted email in a business item): "> " lines are a quote, lists and line breaks kept inside;
+    """For a drafted email in a business item: "> " lines are a quote, lists and line breaks kept inside;
     `code` and ``` blocks show exactly as typed (no links, mentions or marks; HTML still text); an unclosed block is text."""
     q = str(richtext.render("Draft:\n> Dear park,\n> - one\n> - two\n>\n> Thanks,\n> Jim"))
     assert q.startswith("<p>Draft:</p>") and '<blockquote class="rquote">' in q and "<li>two</li>" in q and "Thanks,<br>" in q

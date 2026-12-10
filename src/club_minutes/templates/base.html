@@ -75,6 +75,7 @@ document.addEventListener("submit", (e) => {
 {% if update_available and not admin_until %}<div class="updbar">Version {{ update_available }} of the app is available. <a href="/admin/updates">Install it when you're ready</a> (you'll turn on admin mode first).</div>{% endif %}
 {% if STAGE %}<div class="preview stage"><b>STAGING</b> server: a test copy of the app{% if me %}, with prod's data from the last sync. Changes here never reach the live app, and email goes only to you{% endif %}{% if is_admin and admin_until %} (<a href="/admin/stage">sync</a> · <a href="/admin/email">email log</a>){% endif %}.</div>{% endif %}
 {% if PREVIEW %}<div class="preview">PREVIEW of <b>{{ PREVIEW }}</b>: a copy of the data. Emails aren't sent{% if is_admin and admin_until %} (see the <a href="/admin/email">email log</a>){% endif %} and roster edits don't reach the real sheet.</div>{% endif %}
+{% if moving_to %}<div class="updbar">This site is moving to <a href="https://{{ moving_to }}/">{{ moving_to }}</a>. Sign in there{% if moving_pk %} and add a passkey, since the one you use here won't work there{% endif %}. This address keeps working for now.</div>{% endif %}
 {% if pk_offer %}<div class="msg ok pkoffer" id="pkoffer" hidden><span id="pkoffer-text">Sign in faster next time: add a passkey on this device (fingerprint, face or device PIN), with no email needed.</span>
   <button id="pkoffer-add" class="btn small" type="button">Add passkey</button> <button id="pkoffer-no" class="btn small ghost" type="button">Not now</button></div>
 <script src="/static/auth.js?v={{ ASSETS }}"></script>
@@ -90,7 +91,7 @@ document.addEventListener("submit", (e) => {
   box.hidden = false;
   document.getElementById("pkoffer-no").onclick = () => done();
   document.getElementById("pkoffer-add").onclick = async () => {
-    try { await passkeyRegister(""); done("Passkey added. Next time, sign in with it (rename it under Profile → Sign-in &amp; passkeys)."); }
+    try { await passkeyRegister(""); done("Passkey added. Next time, sign in with it (rename it under Profile → Sign-in & passkeys)."); }
     catch (e) {
       if (e.name === "NotAllowedError") return;  // cancelled: the offer stays
       if (e.name === "InvalidStateError") {  // it has one already: remember that here, so it isn't offered again
@@ -153,7 +154,15 @@ markTheme();
   tick(); setInterval(tick, 10000); })();
 // close the name menu when clicking elsewhere
 document.addEventListener("click", (e) => document.querySelectorAll("details.menu[open]").forEach((d) => { if (!d.contains(e.target)) d.open = false; }));
+// and a ••• menu (a business item's) when a choice in it is tapped, or anywhere else
+document.addEventListener("click", (e) => document.querySelectorAll("details.evmenu[open]").forEach((d) => { if (!d.querySelector("summary").contains(e.target)) d.open = false; }));
+// a form's Add button stays disabled (truly: screen readers say so) until the form has what it needs (form.needsome)
+const needsome = (f) => { const off = !!f.querySelector(":invalid"); f.querySelectorAll("button:not([type=button])").forEach((b) => b.disabled = off); };
+addEventListener("pageshow", () => document.querySelectorAll("form.needsome").forEach(needsome));  // also after Back brings typed text back
+for (const t of ["input", "change", "reset"]) document.addEventListener(t, (e) => { const f = e.target.form || e.target;
+  if (f.matches?.("form.needsome")) setTimeout(() => needsome(f)); });  // reset: after the values go back
 document.addEventListener("keydown", (e) => { if (e.key !== "Escape") return;
+  document.querySelectorAll("details.evmenu[open]").forEach((d) => { d.open = false; d.querySelector("summary").focus(); e.preventDefault(); });  // just the menu: not the window around it
   document.querySelectorAll("details.menu[open], details.iconpick[open]").forEach((d) => { d.open = false; d.querySelector("summary").focus(); }); });
 </script>
 </body></html>

@@ -189,7 +189,7 @@ def test_the_cap_is_set_on_site_features(env, monkeypatch):
 
 
 def test_pictures_on_a_new_item_a_note_and_a_motion_reach_the_minutes(env):
-    """Jim, 2026-11-20: Add an item, a note for the next meeting and a motion take pictures; a business item's pictures
+    """Add an item, a note for the next meeting and a motion take pictures; a business item's pictures
     and formatting go in the minutes (the owner and due date end its first line, not a list it holds)."""
     import datetime as dt
 

@@ -3,7 +3,7 @@
 For every member: what the app does for you, and where to find it. It's in the app too: **Help**, in the menu under your name.
 
 ## 🔑 Signing in
-Sign in with a passkey (your phone or computer's fingerprint, face or PIN), or ask for a one-time link by email to the address the club has for you. After an emailed link, the app offers to add a passkey on your device, unless you already have one there (or add one any time under Profile → Sign-in & passkeys), so next time is one tap. Sign-in links are limited to a few an hour (a passkey always works); on a browser you've signed in with before, a stranger asking for links in your name can't use them up.
+Sign in with a passkey (your phone or computer's fingerprint, face or PIN), or ask for a one-time link by email to the address the club has for you. After an emailed link, the app offers to add a passkey on your device, unless you already have one there (or add one any time under Profile → Sign-in & passkeys), so next time is one tap. (A passkey works only at the address it was made at: if the club moves the site to a new address, sign in by emailed link there and add a new one.) Sign-in links are limited to a few an hour (a passkey always works); on a browser you've signed in with before, a stranger asking for links in your name can't use them up.
 
 > [!TIP]
 > Stuck signing in? Ask an admin.
@@ -39,7 +39,7 @@ Published minutes don't change when the club's settings or roster change (member
 **Chow** shows the schedule and your nights, 16 to a page. Can't make yours? Ask another member to swap; they approve or decline from their Home page. Not bringing chow and not arranging a swap can cost a fee, if the club sets one.
 
 ## 📌 Business
-**Business** lists the club's open items; tap one to see its comments and history. Anyone can comment (the meeting's leader may pick a comment to go in the minutes, which every member gets); if an item is yours, update it or mark it done. An item, a comment or a note takes up to 5,000 characters; the count is under the box. Add up to four pictures to an item of yours, or to a comment (the **Picture** button above the box): a quote, a photo of the tower. Tap a picture to see it full size. Can't make a meeting, or have news? Leave a note (Business → Notes for the next meeting), with pictures if you like, and the leader reads it out; it goes in the minutes with its pictures.
+**Business** lists the club's open items; tap one to see its comments and history. Anyone can comment (the meeting's leader may pick a comment to go in the minutes, which every member gets); if an item is yours, update it, mark it done, or drop it if the club no longer needs it. An item, a comment or a note takes up to 5,000 characters; the count is under the box. Add up to four pictures to an item of yours, or to a comment (the **Picture** button above the box): a quote, a photo of the tower. Tap a picture to see it full size. Can't make a meeting, or have news? Leave a note (Business → Notes for the next meeting), with pictures if you like, and the leader reads it out; it goes in the minutes with its pictures.
 
 ![Business: the club's open items](screenshots/business.png)
 
@@ -54,10 +54,10 @@ If the club has video meetings (its own Jitsi Meet server and the video meetings
 If the club allows it, you can open **a room of your own**: give it a name on the Video meeting page, share its address, and you host it until a day passes with no one joining it here. Its card stays on the Video meeting page for you until then. A calendar event can link to one of the club's rooms.
 
 ## 📅 Calendar
-**Calendar** shows the club's events, chow nights, shared birthdays and holidays; a meeting that's called off shows as "No meeting" with the reason, and a rescheduled one on its new date (you're emailed either way). "Subscribe in your calendar app" gives you a private link for your phone, Apple Calendar, Outlook or Google. An event held online too (like the weekly meeting) has a **Join online** button with its meeting link, and the link is in your calendar app as well.
+**Calendar** shows the club's events, chow nights, shared birthdays and holidays; a meeting that's called off shows as "No meeting" with the reason, and a rescheduled one on its new date (you're emailed either way). "Subscribe in your calendar app" gives you a private link for your phone, Apple Calendar, Outlook or Google. An event held online too (like the weekly meeting) has a **Join online** button with its meeting link, and the link is in your calendar app as well. When an officer has tied club business to an event, it's listed under that event, ticked once it's done, with who has it and its due date when that isn't the event's day; the same list is in the event's notes in your calendar app and in the week's email. A due date can be set as days or weeks before or after the event, and then moves with it; if a meeting is called off, the items tied to it keep their due dates on the Planning calendar until it's put back.
 
 > [!TIP]
-> Keep your subscription link to yourself: anyone with it can see the club's calendar. Lost track of who has it? **Make a new link**, and the old one stops working.
+> Keep your subscription link to yourself: anyone with it can see the club's calendar, including the business items tied to events (who has which) and the events' notes. Lost track of who has it? **Make a new link**, and the old one stops working.
 
 ## 💵 Your dues
 The app's money pages (your dues here, and Spending below) start when the Treasurer turns on **tracking**: one switch for both. With it on, the Treasurer records in the app the dues members pay and the bills the club pays, and the app works out the rest. Until then there's no dues card on Home and no Spending page. The Treasurer may check the figures with the officers first, before members see anything.

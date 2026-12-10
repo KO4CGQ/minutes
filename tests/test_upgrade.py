@@ -49,6 +49,24 @@ def test_newer_data_stops_the_start(tmp_path):
         upgrade.run(tmp_path)
 
 
+def test_undo_works_when_a_step_ran_but_its_data_version_was_never_written(tmp_path, steps, monkeypatch):
+    (tmp_path / "business.json").write_text('{"items": [1]}')
+    upgrade._set(tmp_path, 1)
+    real = upgrade._set
+
+    def full_disk(data, v):
+        if data == tmp_path:
+            raise OSError(28, "No space left on device")
+        real(data, v)
+    monkeypatch.setattr(upgrade, "_set", full_disk)
+    with pytest.raises(OSError):
+        upgrade.run(tmp_path)  # the first step ran; data-version still says 1
+    monkeypatch.setattr(upgrade, "_set", real)
+    assert upgrade.version(tmp_path) == 1 and (tmp_path / upgrade.STARTED).exists()
+    assert upgrade.undo(1, tmp_path) and not (tmp_path / upgrade.STARTED).exists()
+    assert json.loads((tmp_path / "business.json").read_text()) == {"items": [1]}
+
+
 def test_undo_puts_back_the_copy_from_this_update_only(tmp_path, steps):
     (tmp_path / "business.json").write_text('{"items": [1]}')
     upgrade.run(tmp_path)
@@ -192,7 +210,8 @@ def test_step_8_moves_video_meetings_into_the_meet_plugin(tmp_path, monkeypatch)
     (data / "meet-rooms.json").write_text('{"room:x": {"by": "m1", "at": 1}}')
     (data / "jitsi-secret").write_text("s" * 64 + "\n")
     (data / "roles.json").write_text(json.dumps({"table": {"treasurer": {"perms": ["treasurer", "meet_host"]}, "mine": {"name": "Mine", "perms": ["meet_host"]}}}))
-    assert upgrade.run(data)[-1].startswith("video meetings moved")
+    done = upgrade.run(data)
+    assert done[-2].startswith("video meetings moved") and done[-1].startswith("each passkey records")
     plugin = json.loads((data / "plugins" / "meet.json").read_text())
     assert plugin["domain"] == "meet.example.org" and plugin["room"] == "net" and plugin["rooms"] == [{"slug": "board", "name": "Board"}]
     assert plugin["adhoc"] == {"on": True} and plugin["openers"] == {"room:x": {"by": "m1", "at": 1}} and plugin["secret"] == "s" * 64

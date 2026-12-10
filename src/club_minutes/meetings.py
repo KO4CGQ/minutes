@@ -18,7 +18,7 @@ from __future__ import annotations
 import datetime as dt
 import logging
 
-from . import events
+from . import business, events
 from .club import Club, show_date
 
 log = logging.getLogger(__name__)
@@ -82,11 +82,12 @@ def time_on(club: Club, day: dt.date) -> str:
 
 # ---------------- cancel, reschedule, put back ----------------
 
-def _record(club: Club, eid: str, d: str, by: str, url: str, make, notes: list | None = None) -> bool:
+def _record(club: Club, eid: str, d: str, by: str, url: str, make, notes: list | None = None, untie: tuple | list = (), drop: tuple | list = (), may=None) -> bool:
     """Change the record of date d of series eid: make(e, old) returns the new record (None: remove it), or raises
-    ValueError. Saves, logs, then fires and notifies; listeners' notes for the leader go in `notes`. False if nothing changed. KeyError: no such event."""
+    ValueError. Saves, logs, then fires and notifies; listeners' notes for the leader go in `notes`. False if nothing changed. KeyError: no such event.
+    Business items tied to the date (`may(tied)`, if given, is asked inside the lock: False ignores untie and drop): those whose ids are in `untie` are let go (a due date set by hand kept, one from the event dropped); those in `drop` are closed as dropped (no longer needed); the others follow the day it's held (`due_offset`)."""
     day = dt.date.fromisoformat(d)  # ValueError for the route
-    with events.locked():
+    with events.locked(), business.locked():  # in this order, as the calendar's own saves
         evs = events.load()
         e = events.get(evs, eid)
         if not e.get("meeting") or day not in events.dates(e, day, day):
@@ -101,6 +102,20 @@ def _record(club: Club, eid: str, d: str, by: str, url: str, make, notes: list |
         else:
             changes[d] = new
         events.save(evs)
+        s = business.load()
+        if may and not may([x for x in s["items"] if x.get("event") == {"id": eid, "date": d}]):
+            untie = drop = ()
+        for x in s["items"]:
+            if x.get("event") == {"id": eid, "date": d} and x["id"] in drop:
+                business.close(s, x["id"], by, how="dropped")
+            elif x.get("event") == {"id": eid, "date": d} and x["id"] in untie:
+                ch = {"event": [business._event_text(x["event"]), None]}
+                if x.pop("due_offset", None) is not None and x["due"]:  # due from the event: it goes with it
+                    ch["due"], x["due"] = [x["due"], None], None
+                business._note(x, by, "changed " + ", ".join(ch), changes=ch)  # untied as the night was cancelled
+                del x["event"]
+        if events.redue(evs, s["items"]) or untie or drop:
+            business.save(s)
     what = "restored one date of" if new is None else "cancelled one date of" if new.get("cancelled") else "moved one date of"
     events.log(by, what, {**e, "start": f"{d}{e['start'][10:]}"})
     notes = [] if notes is None else notes
@@ -129,8 +144,8 @@ def _reason(text: str) -> str:
     return " ".join((text or "").split())[:200]
 
 
-def cancel(club: Club, eid: str, d: str, reason: str, by: str, url: str = "") -> bool:
-    return _record(club, eid, d, by, url, lambda e, old: {"cancelled": True, "reason": _reason(reason)})
+def cancel(club: Club, eid: str, d: str, reason: str, by: str, url: str = "", untie: tuple | list = (), drop: tuple | list = (), may=None) -> bool:
+    return _record(club, eid, d, by, url, lambda e, old: {"cancelled": True, "reason": _reason(reason)}, untie=untie, drop=drop, may=may)
 
 
 def move(club: Club, eid: str, d: str, day: str, at: str, reason: str, by: str, url: str = "", notes: list | None = None) -> bool:

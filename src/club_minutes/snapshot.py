@@ -99,7 +99,7 @@ class View:
 
     @property
     def lines(self):
-        """A faint line between the items of every section (Jim, 2026-11-22): minutes made before it keep their look."""
+        """A faint line between the items of every section: minutes made before it keep their look."""
         return not self.m.shown or self.s.get("layout") == 2
 
     def short(self, mid):

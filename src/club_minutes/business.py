@@ -1,7 +1,7 @@
 """Tracked business items: the fix for follow-ups that get dropped.
 
 Every Old/New Business line is an item with an optional owner and due date. An item stays in Old
-Business every week until it's marked Done; it then appears once more, as done, in that night's
+Business every week until it's marked Done (or Dropped: no longer needed); it then appears once more, as done or dropped, in that night's
 minutes. The minutes' Old and New Business sections are written from here:
 
   New Business  items opened at this meeting
@@ -21,11 +21,11 @@ import re
 import secrets
 import time
 
-from . import atomic, branding
+from . import atomic, branding, events
 from .club import DATA, Club, show_date
 from .richtext import plain, render
 
-MAX_TEXT = 5000  # an item's text, a comment or a note (Jim, 2026-11-20: a drafted email fits); longer is refused, never cut
+MAX_TEXT = 5000  # an item's text, a comment or a note (a drafted email fits); longer is refused, never cut
 
 
 def _fit(text: str, what: str) -> str:
@@ -117,14 +117,80 @@ def tidy(text: str | None) -> str:
     return re.sub(r"\n{3,}", "\n\n", "\n".join(lines)).strip()
 
 
+EVENT = re.compile(r"([0-9a-f]{10})@(\d{4}-\d\d-\d\d)")  # a form's link to an event date: "<event id>@<original date>"
+
+
+def _event(v: str | None) -> dict | None:
+    """An item's event link {"id", "date"} from the form's "id@date" (empty: none), checked against the calendar."""
+    if not v:
+        return None
+    try:
+        m = EVENT.fullmatch(v)
+        day = dt.date.fromisoformat(m.group(2))
+        e = events.get(events.load(), m.group(1))
+    except (AttributeError, KeyError, ValueError):
+        raise ValueError("That event date isn't on the calendar.") from None
+    if day not in events.dates(e, day, day):
+        raise ValueError("That event date isn't on the calendar.")
+    if e.get("changes", {}).get(day.isoformat(), {}).get("cancelled"):  # a page left open from before it was called off
+        raise ValueError("That event date is cancelled.")
+    return {"id": e["id"], "date": day.isoformat()}
+
+
+REL = re.compile(r"(\d+)\s*(day|week)s?\s+(before|after)(?:\s+the\s+event)?", re.IGNORECASE)
+
+
+def offset(text: str | None) -> int | None:
+    """Days from an event's day (negative: before) from \"1 week before the event\" or \"3 days after\"; empty: None."""
+    if not (text or "").strip():
+        return None
+    if re.fullmatch(r"(on\s+)?the\s+event'?s\s+day", text.strip(), re.IGNORECASE):
+        return 0
+    m = REL.fullmatch(text.strip())
+    if not m or int(m[1]) > (52 if m[2].lower() == "week" else 365):
+        raise ValueError('Write the due date relative to the event like "1 week before the event" or "3 days after the event" (up to 52 weeks or 365 days).')
+    return int(m[1]) * (7 if m[2].lower() == "week" else 1) * (-1 if m[3].lower() == "before" else 1)
+
+
+def offset_text(o: int | None) -> str | None:
+    if o is None:
+        return None
+    if o == 0:
+        return "on the event's day"
+    n, unit = (abs(o) // 7, "week") if o and o % 7 == 0 else (abs(o), "day")
+    return f"{n} {unit}{'' if n == 1 else 's'} {'before' if o < 0 else 'after'} the event"
+
+
+def _rel_due(ev: dict, off: int) -> str | None:
+    """The due date of an item tied to `ev`, `off` days from the day that event date is held (moved or not); None if the event has gone."""
+    at = event_at(events.load(), ev)
+    return (dt.date.fromisoformat(at[1]) + dt.timedelta(days=off)).isoformat() if at else None
+
+
+def _event_text(ev: dict | None) -> str | None:
+    at = event_at(events.load(), ev)
+    return f"{at[0]}, {at[1]}" if at else None
+
+
 def add(s: dict, text: str, by: str | None, owner: str | None = None, due: str | None = None,
-        agenda: str | None = None, opened: str | None = None, note: str = "added") -> dict:
+        agenda: str | None = None, opened: str | None = None, note: str = "added", event: str | None = None,
+        due_rel: str | None = None) -> dict:
     text = _fit(tidy(text), "item")
     if not text:
         raise ValueError("The item needs some text.")
-    x = {"id": secrets.token_hex(5), "text": text, "owner": owner or None, "due": _date(due),
+    ev, off = _event(event), offset(due_rel)
+    if off is not None and not ev:
+        raise ValueError("A due date relative to an event needs the item tied to an event.")
+    if ev and off is None and due_rel is None and _date(due) in (None, ev["date"]):
+        off = 0  # due on the event's day, and moving with it; due_rel "": a fixed date, chosen
+    x = {"id": secrets.token_hex(5), "text": text, "owner": owner or None,
+         "due": _rel_due(ev, off) if off is not None else _date(due) or (ev["date"] if ev else None),  # due: the event's day, to start
          "agenda": _date(agenda), "opened": _date(opened) or dt.date.today().isoformat(),
          "status": "open", "closed": None, "history": []}
+    if ev:
+        x["event"] = ev
+    if off is not None:
+        x["due_offset"] = off
     _note(x, by, note)
     s["items"].append(x)
     return x
@@ -193,6 +259,10 @@ def edit(s: dict, iid: str, by: str, meeting: str | None = None, **fields) -> di
     and new value in the item's history, with the meeting it was made at (if any)."""
     x = get(s, iid)
     changes = {}
+    old_off, given = x.get("due_offset"), "due_rel" in fields  # due_rel: "1 week before the event"; empty makes it a fixed date
+    off = offset(fields.pop("due_rel", None))
+    if off is not None:
+        fields.pop("due", None)
     for k, v in fields.items():
         if k == "text":
             v = _fit(tidy(v), "item")
@@ -202,11 +272,29 @@ def edit(s: dict, iid: str, by: str, meeting: str | None = None, **fields) -> di
             v = _date(v)
         elif k == "owner":
             v = v or None
+        elif k == "event":  # "id@date" attaches (the due date left as it is), "" detaches
+            v = _event(v)
+            if not v and x.get("event") and old_off is not None and "due" not in fields and not given and x["due"]:
+                changes["due"] = [x["due"], None]  # a due date set from the event goes with it; one set by hand stays
+                x["due"] = None
         else:
             continue
-        if x[k] != v:
-            changes[k] = [x[k], v]
+        if x.get(k) != v:
+            changes[k] = [x.get(k), v] if k != "event" else [_event_text(x.get(k)), _event_text(v)]  # history shows "Fox Hunt, 2026-12-13"
             x[k] = v
+            if v is None and k == "event":
+                del x[k]
+    if given and off is not None:
+        if not x.get("event"):
+            raise ValueError("A due date relative to an event needs the item tied to an event.")
+        x["due_offset"] = off
+    elif given or "due" in changes or not x.get("event"):
+        x.pop("due_offset", None)  # a fixed date again (or no event): the due date stays as it is
+    if x.get("event") and x.get("due_offset") is not None and (due := _rel_due(x["event"], x["due_offset"])) not in (None, x["due"]):  # event gone: the due date stays
+        changes["due"] = [changes["due"][0] if "due" in changes else x["due"], due]
+        x["due"] = due
+    if x.get("due_offset") != old_off:
+        changes["due_offset"] = [offset_text(old_off), offset_text(x.get("due_offset"))]
     if changes:
         _note(x, by, "changed " + ", ".join(changes), changes=changes, **({"meeting": meeting} if meeting else {}))
     return x
@@ -239,7 +327,7 @@ def comment(s: dict, iid: str, by: str, text: str, pics: list[str] | None = None
 
 
 def said(s: dict, iid: str, recorder: str, meeting: str, text: str, speaker: str | None = None, guest: str | None = None) -> dict:
-    """Something said about the item at a meeting, typed by whoever takes the minutes (Jim, 2026-11-20): a comment by the
+    """Something said about the item at a meeting, typed by whoever takes the minutes: a comment by the
     speaker (a member, or a guest by name: then it's the recorder's, with the guest's name), and in that meeting's minutes."""
     text = _fit(text.replace("\r\n", "\n").strip(), "comment")
     if not text:
@@ -303,17 +391,20 @@ def notes_for(s: dict, meeting: str) -> list[dict]:
     return [n for n in s["notes"] if n["status"] == "pending" and n["meeting"] <= meeting]
 
 
-def close(s: dict, iid: str, by: str, date: str | None = None) -> dict:
+def close(s: dict, iid: str, by: str, date: str | None = None, how: str = "done") -> dict:
+    """Close an item: how is "done", or "dropped" (no longer needed: the minutes say Dropped, not Done)."""
+    if how not in ("done", "dropped"):
+        raise ValueError("An item is closed as done or dropped.")
     x = get(s, iid)
-    if x["status"] != "done":
-        x["status"], x["closed"] = "done", _date(date) or dt.date.today().isoformat()
-        _note(x, by, "marked done", **({"meeting": date} if date else {}))
+    if x["status"] != how:
+        x["status"], x["closed"] = how, _date(date) or dt.date.today().isoformat()
+        _note(x, by, "marked done" if how == "done" else "dropped", **({"meeting": date} if date else {}))
     return x
 
 
 def reopen(s: dict, iid: str, by: str) -> dict:
     x = get(s, iid)
-    if x["status"] == "done":
+    if x["status"] != "open":
         x["status"], x["closed"] = "open", None
         _note(x, by, "reopened")
     return x
@@ -369,16 +460,19 @@ def for_meeting(s: dict, date: str, since: str | None = None) -> tuple[list[dict
     return sorted(old, key=key), sorted(new, key=key)
 
 
-def line(club: Club, x: dict, date: str) -> str:
-    """One bullet for the minutes: the text with its formatting (Jim, 2026-11-20), who has it and by when, and Done if
-    closed tonight; those end its first line, not a list the text may hold."""
+def line(club: Club, x: dict, date: str, evs: list[dict] | None = None) -> str:
+    """One bullet for the minutes: the text with its formatting, who has it and by when, and Done if
+    closed tonight; those end its first line, not a list the text may hold. evs: the calendar's events, to name the
+    event an attached item is for (only given for minutes from `event_notes_from` on)."""
     meta = [club.shown_name(x["owner"]) if x["owner"] else None,
             f"due {show_date(x['due'], 'short')}" if x["due"] else None]
     meta = [m for m in meta if m]
     first, nl, rest = x["text"].partition("\n")
     out = first + (f" ({', '.join(meta)})" if meta and x["status"] == "open" else "")
+    if evs is not None and (at := event_at(evs, x.get("event"))):
+        out += f" (for {at[0]}, {show_date(at[1], 'day')})"
     if x["closed"] and x["closed"] <= date:
-        out += " Done."
+        out += " Dropped." if x["status"] == "dropped" else " Done."
     out += nl + rest
     for c in x.get("comments", []):  # picked for these minutes, or said at this meeting: indented under the item
         if date in (c.get("minutes"), c.get("meeting")):
@@ -395,13 +489,61 @@ def line(club: Club, x: dict, date: str) -> str:
 def sections(s: dict, club: Club, date: str, since: str | None = None) -> dict[str, list[tuple[str, list[str]]]]:
     """Old and New Business for the minutes: each item's line and its pictures."""
     old, new = for_meeting(s, date, since)
-    return {k: [(line(club, x, date), x.get("pictures") or []) for x in v] for k, v in (("Old Business", old), ("New Business", new))}
+    evs = events.load() if date >= event_notes_from() else None  # minutes before this came never name an event
+    return {k: [(line(club, x, date, evs), x.get("pictures") or []) for x in v] for k, v in (("Old Business", old), ("New Business", new))}
+
+
+# ---------------- items attached to a date of a calendar event (item["event"] = {"id", "date"}) ----------------
+
+def event_notes_from() -> str:
+    """The first day the minutes named an item's event (event-items-from, written the first time it's asked, as
+    pdf.credit_from is): minutes of meetings before it keep their Old and New Business lines as they were."""
+    p = DATA / "event-items-from"
+    try:
+        return dt.date.fromisoformat(p.read_text().strip()).isoformat()
+    except (FileNotFoundError, ValueError):  # missing, empty or damaged: written again from today
+        p.parent.mkdir(parents=True, exist_ok=True)
+        atomic.write(p, today := dt.date.today().isoformat())
+        return today
+
+
+def event_at(evs: list[dict], ev: dict | None) -> tuple[str, str] | None:
+    """(title, day) of the event date an item is attached to, as it is now (moved or retitled dates included); None if
+    it has no link or the event has gone."""
+    e = next((y for y in evs if ev and y["id"] == ev["id"]), None)
+    if not e:
+        return None
+    o = events.occurrence(e, dt.date.fromisoformat(ev["date"]))
+    return o["title"], o["start"][:10]
+
+
+def event_items(s: dict, club: Club, eid: str, date: str) -> list[dict]:
+    """The items attached to one date of an event, as plain data for pages, feeds and the minutes' snapshot."""
+    return [{"id": x["id"], "text": " ".join(plain(x["text"]).split()), "who": (club.known_name(x["owner"]) or None) if x["owner"] else None,  # never_record: no name
+             "due": x["due"], "done": x["status"] != "open", "dropped": x["status"] == "dropped", "owner": x["owner"]}
+            for x in s["items"] if x.get("event") == {"id": eid, "date": date}]
+
+
+def current_link(s: dict, tag: str) -> str:
+    """A draft's "id@date" link as it is now: an item re-pointed from that date (events.follow) says where it went."""
+    eid, _, day = tag.partition("@")
+    x = next((x for x in s["items"] if {"id": eid, "date": day} in x.get("was", [])), None)
+    return f"{x['event']['id']}@{x['event']['date']}" if x and x.get("event") else tag
+
+
+def item_line(i: dict, day: str, mark: bool = True) -> str:
+    """One line: "Make a special hat — Jane D, due Dec 12" (the due date only when it isn't the event's day), "Done: " first
+    once it's done; mark=False leaves that off for the pages, which show a ✓ Done tag instead."""
+    meta = [i["who"], f"due {show_date(i['due'], 'short')}" if i["due"] and i["due"] != day else None]
+    return (("Dropped: " if i.get("dropped") else "Done: ") if mark and i["done"] else "") + i["text"] + (f" — {', '.join(m for m in meta if m)}" if any(meta) else "")
 
 
 def view(club: Club, x: dict, today: str, since: str | None = None) -> dict:
     """An item for the console and the Business page. `since`: the previous meeting, for "new comments"."""
     cutoff = dt.datetime.fromisoformat(since).timestamp() if since else 0  # from that meeting's day on
-    return {**x, "new_comments": [{**c, "name": c.get("guest") or club.shown_name(c["by"]), "html": str(render(c["text"], names=club))} for c in x.get("comments", []) if c["at"] >= cutoff],
+    at = event_at(events.load(), x["event"]) if x.get("event") else None  # "Fox Hunt, 2026-12-13": what the item is attached to
+    return {**x, "event_key": f"{x['event']['id']}@{x['event']['date']}" if at else "", "event_at": at,
+            "new_comments": [{**c, "name": c.get("guest") or club.shown_name(c["by"]), "html": str(render(c["text"], names=club))} for c in x.get("comments", []) if c["at"] >= cutoff],
             "owner_name": club.name(x["owner"]) if x["owner"] else None,
             "overdue": bool(x["status"] == "open" and x["due"] and x["due"] < today), "quiet": quiet(x, today)}
 

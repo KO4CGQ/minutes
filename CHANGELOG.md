@@ -4,6 +4,27 @@ What changed in each version of Club Minutes. Ideas and requests: the repository
 
 The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/). Versions follow [semantic versioning](https://semver.org): the first number goes up for a change to settings, folders or command names that a club has to act on (a 2.0), the middle for new features, the last for fixes. Each version is a git tag (`v1.0.0`), and the app's footer shows the version that's running.
 
+## 1.4.0 (2026-12-09)
+
+### Added
+- **Business items for an event:** a business item can belong to one date of a calendar event. It's listed with that event on the Calendar, Home, the weekly email and members' calendar apps, and its due date moves with the event. The minutes list each upcoming event's items as they stood that night.
+- **Dropped business items:** an item that's no longer needed can be closed as Dropped instead of Done, and the minutes say so.
+- **Moving to a new address:** while a club moves, the app answers on its new address and its old one. Links, PDFs and calendar feeds use the new one, the old one points members to it, and passkeys made on the old address keep working there until members add one on the new.
+
+### Changed
+- **The calendar's event window** works like a calendar app's: events are added and edited right in it, and they can repeat in more ways (every 3 months, on Tuesdays and Thursdays, until a date or a number of times).
+- **Business items on a phone** are tidier, in an item's window and the leader console: their actions are in a ••• menu, as on the calendar, leaving the text the full width.
+- A business item's due date on the calendar reads "Order the banner (due)" instead of "Due: Order the banner".
+
+### Fixed
+- **Importing a calendar file exported from the app** no longer adds a copy of every date of a repeating event. Dates already on the calendar under the same title are left alone, and so are chow nights, election days, holidays and due dates. When events in the file are already on another calendar, the import asks before adding them there too.
+- Sorting a table by a column puts every row in order: numbers as numbers, dates by date, empty cells last. Column headings can be sorted from the keyboard too.
+- On the calendar, due dates and election days no longer show an Edit button that led to "Page not found".
+- On a phone, the formatting buttons over a text box wrap onto a second line instead of running off the side.
+
+### For server admins
+- This release upgrades the data, so going back to 1.3 means restoring a backup made before updating. Moving to a new address is in the server admin guide.
+
 ## 1.3.2 (2026-12-05)
 
 ### Fixed

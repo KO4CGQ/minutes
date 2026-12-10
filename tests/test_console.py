@@ -400,7 +400,7 @@ def test_quorum_counts_active_members_and_officers_and_the_minutes_keep_it():
 
 
 def test_replies_to_the_minutes_go_to_the_recorder_and_the_leader(tmp_path, monkeypatch):
-    """Each only if they share their email with members (Jim, 2026-11-16); neither: the club's address."""
+    """Each only if they share their email with members; neither: the club's address."""
     a = mail_archive(tmp_path, monkeypatch, None)
     Meeting(date=dt.date(2026, 11, 19), status="published", leader="kim", recorder="doe").save(tmp_path)
     a = Archive(tmp_path, a.club)

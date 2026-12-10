@@ -17,6 +17,8 @@ def write(path: Path, data: str | bytes, mode: int = 0o600) -> None:
     try:
         with os.fdopen(fd, "wb" if isinstance(data, bytes) else "w") as f:
             f.write(data)
+            f.flush()
+            os.fsync(f.fileno())  # on disk before the rename: after a power cut, the old file or the new, never an empty one
         tmp.replace(path)
     except BaseException:
         with contextlib.suppress(OSError):

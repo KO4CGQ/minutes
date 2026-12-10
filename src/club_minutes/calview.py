@@ -7,7 +7,7 @@ import contextlib
 import datetime as dt
 import json
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from zoneinfo import ZoneInfo
 
 from . import business, chow, meetings, regions
@@ -39,6 +39,9 @@ class Entry:
     meeting: bool = False  # a date of a club meeting series: it can be cancelled or rescheduled
     change: str = ""  # that date's record: "cancelled" or "moved"
     dup: str = ""  # another entry the same day that looks like the same event (a hint; nothing is hidden)
+    key: str | None = None  # an app event's original date for this entry (what a business item attaches to)
+    items: list[dict] = field(default_factory=list)  # business items attached to this date: {id, line} (members only)
+    near: tuple = ()  # a repeating event's dates before and after this one: (original date, the day it's held) or None each
 
     def days(self, lo: dt.date, hi: dt.date) -> list[dt.date]:
         """The days it covers within lo..hi (a long event is listed on each day, up to two weeks)."""
@@ -114,11 +117,13 @@ def public_kinds(club: Club) -> list[str]:
 def due_dates(club: Club, lo: dt.date, hi: dt.date) -> list[Entry]:
     """Open business items' due dates, on the Planning calendar."""
     out = []
+    off = {(e["id"], d) for e in store.load() for d, c in e.get("changes", {}).items() if c.get("cancelled")}  # cancelled dates show nothing
     for x in business.load()["items"]:
-        if x["status"] == "open" and x.get("due") and lo.isoformat() <= x["due"] <= hi.isoformat():
+        ev = x.get("event")  # an attached item is listed under its event, unless that date is cancelled
+        if x["status"] == "open" and x.get("due") and (not ev or (ev["id"], ev["date"]) in off) and lo.isoformat() <= x["due"] <= hi.isoformat():
             d = dt.date.fromisoformat(x["due"])
-            who = f", looked after by {club.name(x['owner'])}" if x.get("owner") else ""
-            out.append(Entry(d, d, f"Due: {plain(x['text'])[:80]}{'…' if len(plain(x['text'])) > 80 else ''}", "planning", id=f"due-{x['id']}",
+            who = f", looked after by {club.shown_name(x['owner'])}" if x.get("owner") else ""
+            out.append(Entry(d, d, f"{plain(x['text'])[:80]}{'…' if len(plain(x['text'])) > 80 else ''} (due)", "planning", id=f"due-{x['id']}",
                              notes=f"An open business item{who}. It's on the Business page."))
     return out
 
@@ -142,6 +147,8 @@ def entries(club: Club, archive, viewer: str | None, lo: dt.date, hi: dt.date, p
     kinds = public_kinds(club) if public else list(store.CALS)
     tz = club.timezone
     evs = store.load()
+    attached = {} if public else business.load()  # members see the items attached to an event's dates
+    rel = {x["id"] for x in attached.get("items", []) if x.get("due_offset") is not None and x["due"]}  # due from their event: Detach clears it
     for e in evs:
         if e["cal"] not in kinds:
             continue
@@ -155,6 +162,10 @@ def entries(club: Club, archive, viewer: str | None, lo: dt.date, hi: dt.date, p
                        occ=d.isoformat() if e.get("repeat") else None, zone=_zone(o, e.get("tz"), tz),
                        meeting=bool(e.get("meeting")), change="cancelled" if rec.get("cancelled") else "moved" if rec.get("moved") else "")
             if x.end >= lo and x.start <= hi:
+                x.key = d.isoformat()
+                if attached and not rec.get("cancelled"):
+                    x.items = [{"id": i["id"], "line": business.item_line(i, x.start.isoformat()), "body": business.item_line(i, x.start.isoformat(), mark=False), "done": i["done"], "dropped": i["dropped"], "text": " ".join(business.plain(i["text"]).split()), "mine": i["owner"] == viewer, "rel": i["id"] in rel, "due": i["due"]}
+                               for i in business.event_items(attached, club, e["id"], x.key)]
                 out.append(x)
     minutes = []  # the minutes' dated Upcoming Events, on the calendar the leader picked (Club events by default)
     for i in (archive.meetings[0].items("Upcoming Events") if archive.meetings else []):  # the newest list (a draft counts)
@@ -278,8 +289,9 @@ def _fold(line: str) -> str:
     return "\r\n ".join(out)
 
 
-def ics(items: list[Entry], name: str, tz: str) -> str:
-    """An iCalendar file of these entries, for Apple Calendar, Outlook, Google and phones to subscribe to."""
+def ics(items: list[Entry], name: str, tz: str, members: bool = False) -> str:
+    """An iCalendar file of these entries, for Apple Calendar, Outlook, Google and phones to subscribe to. members: a
+    member's own feed (notes and attached items in the description), not the public one."""
     import hashlib
     stamp = dt.datetime.now(dt.UTC).strftime("%Y%m%dT%H%M%SZ")
     lines = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Club Minutes//Club calendar//EN", "CALSCALE:GREGORIAN",
@@ -292,10 +304,17 @@ def ics(items: list[Entry], name: str, tz: str) -> str:
             lines += [f"DTSTART;TZID={tz}:{e.starts:%Y%m%dT%H%M%S}", f"DTEND;TZID={tz}:{e.ends:%Y%m%dT%H%M%S}"]
         else:
             lines += [f"DTSTART;VALUE=DATE:{e.start:%Y%m%d}", f"DTEND;VALUE=DATE:{e.end + dt.timedelta(days=1):%Y%m%d}"]
+        if not e.id or e.id.startswith(("due-", "election-")):  # made by the app (chow, birthdays, holidays, elections, due dates, the minutes' list): an import of this file leaves it out
+            lines.append("X-CLUB-MINUTES-MADE:TRUE")
         if e.where:
             lines.append(f"LOCATION:{_ics_text(e.where)}")
         if e.online:  # URL for the apps that show it; DESCRIPTION for the many (Google among them) that don't
-            lines += [f"URL:{e.online}", f"DESCRIPTION:{_ics_text('Join online: ' + e.online)}"]
+            lines.append(f"URL:{e.online}")
+        # a member's feed also carries the notes and the items attached to the event; the public feed never does (they name members)
+        text = [*([e.notes] if members and e.notes else []), *(i["line"] for i in e.items if members),
+                *(["Join online: " + e.online] if e.online else [])]
+        if text:
+            lines.append(f"DESCRIPTION:{_ics_text(chr(10).join(text))}")
         lines.append("END:VEVENT")
     lines.append("END:VCALENDAR")
     return "\r\n".join(_fold(x) for x in lines) + "\r\n"

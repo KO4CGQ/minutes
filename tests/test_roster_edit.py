@@ -286,7 +286,7 @@ def test_an_email_change_is_checked_again_when_confirmed(env, monkeypatch, tmp_p
 
 
 def test_office_holders_identity_is_for_admins(env, monkeypatch, tmp_path):
-    """Jim, 2026-11-15 (the middle way): a roster keeper can't change an office holder's email, status or callsign, even
+    """The middle way: a roster keeper can't change an office holder's email, status or callsign, even
     if an admin trimmed what offices allow; their phone and titles stay everyday edits; admin mode may."""
     from club_minutes import club as clubmod
     club, _tmp, _sent, _who, c = env

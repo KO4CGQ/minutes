@@ -1,58 +1,68 @@
-{% extends "base.html" %}{% block title %}{{ 'Change' if id else 'Add' }} an event{% endblock %}{% block crumb %}{{ back('/calendar', 'Calendar') }}{% endblock %}{% block body %}
-<h1>{{ 'Change' if id else 'Add' }} an event</h1>
-{% if error %}<p class="msg err">{{ error }}</p>{% endif %}
-<form method="post" action="/calendar/save" class="profile">
+{% extends "base.html" %}{% from "_macros.html" import help %}{% from "_icons.html" import icon %}{% block title %}{{ 'Change' if id else 'Add' }} an event{% endblock %}{% block crumb %}{{ back('/calendar', 'Calendar') }}{% endblock %}{% block body %}
+{% set picks = repeats and d and not f.scope %}{# a date of a repeating event opened without a choice of dates (its own page): asked on Save or Delete #}
+<form method="post" action="/calendar/save" class="profile evform"{% if picks %} data-scope-pick{% endif %}>
+{# as calendar apps have it: Cancel (Discard once something's changed), the title, Save; it stays at the top #}
+<div class="evbar"><a class="btn ghost evcancel" href="/calendar{% if f.date %}?start={{ f.date }}{% endif %}">Cancel</a><h1>{{ 'Change' if id else 'Add' }} an event</h1><button class="btn">{{ 'Save anyway' if untie else 'Save' }}</button></div>
+{% if untie %}<p class="msg warn" role="alert">{{ error }} Save anyway, or Cancel to leave them tied.</p><input type="hidden" name="untie_ok" value="{{ untie }}">
+{% elif error %}<p class="msg err">{{ error }}</p>{% endif %}
 <input type="hidden" name="id" value="{{ id }}"><input type="hidden" name="d" value="{{ d }}">{% if repeats %}<input type="hidden" name="was_repeating" value="1">{% endif %}
-{% if repeats and d %}<fieldset><legend>This event repeats</legend><p class="muted small">What should a change (or Delete) apply to?</p>
-  {% for k, label in scopes.items() %}<label class="check"><input type="radio" name="scope" value="{{ k }}" {{ 'checked' if k == (f.scope or 'this') }}> {{ label }}</label>{% endfor %}
-  <p class="muted small">For more than this date, the dates below are this date's; the other dates move by the same amount.</p></fieldset>{% endif %}
-<label>Calendar <select name="cal">{% for k, label in cals.items() %}<option value="{{ k }}" {{ 'selected' if k == (f.cal or 'events') }}>{{ label }}</option>{% endfor %}</select></label>
-<p class="muted small">Club events are what the club runs or joins. Community is what's on in the area. Planning is for officers' dates, like the annual meeting.</p>
-<label>Title <input name="title" value="{{ f.title }}" maxlength="200" required></label>
-<fieldset><legend>Starts</legend><div class="pairgrid"><label>Date <input type="date" name="date" value="{{ f.date }}" required></label>
-  <label>Time <input type="time" name="time" value="{{ f.time }}"></label></div>
-  <p class="muted small">Leave the time empty for an all-day event.</p></fieldset>
-<fieldset><legend>Ends</legend><div class="pairgrid"><label>Last day <input type="date" name="end_date" value="{{ f.end_date }}"></label>
-  <label>Time <input type="time" name="end_time" value="{{ f.end_time }}"></label></div>
-  <p class="muted small">Optional. An end time alone means the same day; a later date for an event over several days. With a start time and no end, it's taken as 2 hours.</p></fieldset>
-<label>Time zone <input name="tz" list="zones" value="{{ f.tz or club_tz }}" autocomplete="off" spellcheck="false"></label>
-<datalist id="zones">{% for z in zones %}<option value="{{ z }}">{% endfor %}</datalist>
-<p class="muted small">For timed events. The club's is {{ club_tz }}; pick another (like UTC for a contest) and the calendar shows it in club time.</p>
-<fieldset><legend>Repeats</legend>
-  <select name="repeat" aria-label="Repeats">{% for v, label in repeat_choices %}<option value="{{ v }}" {{ 'selected' if v == (f.repeat or '') }}>{{ label }}</option>{% endfor %}</select>
+{% if repeats and d %}<input type="hidden" name="scope" value="{{ f.scope or '' }}">{% if f.scope %}<p class="muted small evscope">{{ scopes[f.scope] }}</p>{% endif %}{% endif %}
+{% if picks %}<noscript><fieldset><legend>This event repeats. Change which dates?</legend>{% for k, label in scopes.items() %}<label class="check"><input type="radio" name="scope" value="{{ k }}" {{ 'checked' if k == 'this' }}> {{ label }}</label>{% endfor %}</fieldset></noscript>{% endif %}
+<input class="evtitle" name="title" value="{{ f.title }}" maxlength="200" required placeholder="Add a title" aria-label="Title">
+{# All day hides the times (and the server ignores them), so the time boxes need no Clear button: room for date and time side by side on a phone #}
+<div class="evrow">{{ icon('clock') }}<div>
+  <label class="evswitch">All day <input type="checkbox" role="switch" name="allday" value="1" {{ 'checked' if f.allday or (id and not f.time) }}></label>
+  <p class="evcap">Starts</p>
+  <div class="pairgrid"><input type="date" name="date" value="{{ f.date }}" required aria-label="Start date"><input class="evtime" type="time" name="time" value="{{ f.time }}" aria-label="Start time" data-noclear></div>
+  <p class="evcap">Ends <span class="muted">(optional)</span> {{ help('ends', 'Ends', "An end time alone means the same day; a later date for an event over several days. With a start time and no end, it's taken as 2 hours.") }}</p>
+  <div class="pairgrid"><input type="date" name="end_date" value="{{ f.end_date }}" aria-label="End date" data-noclear><input class="evtime" type="time" name="end_time" value="{{ f.end_time }}" aria-label="End time" data-noclear></div>
+</div></div>
+{# laid out as Fastmail's: a Repeat switch, then "every [other] [week] [on Thursday]" and when it ends; eventform.js keeps the
+   last menu to the unit's choices that fit the start day (without JavaScript, the server picks the unit's first one when
+   the unit changes). One date of a series can't change how it repeats: no Repeat row then. #}
+{% if f.scope != 'this' %}{% set unit = f.unit or 'week' %}
+<div class="evrow repeats">{{ icon('repeat') }}<div>
+  <label class="evswitch">Repeat <input type="checkbox" role="switch" name="repeat_on" value="1" {{ 'checked' if f.repeat }}></label>
+  <div class="repgrid">
+    <span class="every"><select name="every" aria-label="How often">{% for v, label in (('1', 'every'), ('2', 'every other'), ('n', 'every …')) %}<option value="{{ v }}" {{ 'selected' if v == (f.every or '1') }}>{{ label }}</option>{% endfor %}</select>
+      <input class="evnum" type="number" name="interval" min="1" max="99" value="{{ f.interval if f.every == 'n' else 3 }}" aria-label="Every how many"></span>
+    <select name="unit" aria-label="Repeat by">{% for v in ('day', 'week', 'month', 'year') %}<option value="{{ v }}" {{ 'selected' if v == unit }}>{{ v }}</option>{% endfor %}</select>
+    <select name="repeat" aria-label="Repeats on">{% for v, u, label, ds in repeat_choices if u == unit and (not ds or wd in ds.split(',')) %}<option value="{{ v }}" {{ 'selected' if v == f.repeat }}>{{ label }}</option>{% endfor %}</select>
+    <template class="repopts">{% for v, u, label, ds in repeat_choices %}<option value="{{ v }}" data-unit="{{ u }}" data-days="{{ ds }}">{{ label }}</option>{% endfor %}</template>
+  </div>
+  <p class="row evdays" id="days"{% if f.repeat != 'weekly_days' %} hidden{% endif %}>{% for k in range(7) %}<label class="check"><input type="checkbox" name="day{{ k }}" value="1" {{ 'checked' if (f['day' ~ k] if f.repeat == 'weekly_days' else k|string == wd) }}> {{ ('Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun')[k] }}</label>{% endfor %}</p>
   <p class="row" id="weeks"{% if f.repeat != 'monthly_weeks' %} hidden{% endif %}>{% for k, label in (('week1', '1st'), ('week2', '2nd'), ('week3', '3rd'), ('week4', '4th'), ('week_last', 'Last')) %}<label class="check"><input type="checkbox" name="{{ k }}" value="1" {{ 'checked' if f[k] }}> {{ label }}</label>{% endfor %}</p>
-  <label class="until">Until <input type="date" name="repeat_until" value="{{ f.repeat_until }}" aria-label="Repeats until (optional)"></label>
-  <p class="muted small">"Until" is optional; leave it empty to keep repeating.</p></fieldset>
-<label>Where <input name="where" value="{{ f.where }}" maxlength="200"></label>
-<label>Online link <input type="url" name="online" id="online" value="{{ f.online }}" maxlength="500" placeholder="https://meet.example.com/abc"></label>
-{% if plugin_links %}<p class="muted small" id="plugin-picks">{% for label, url in plugin_links %}<button type="button" class="chip" data-url="{{ url }}">{{ label }}</button> {% endfor %}</p>
-<script nonce="{{ csp_nonce }}">
-document.getElementById("plugin-picks").addEventListener("click", (e) => { const b = e.target.closest("button[data-url]"); if (b) { const o = document.getElementById("online"); o.value = b.dataset.url; o.focus(); } });
-</script>{% endif %}
-<label>Notes <textarea name="notes" rows="3" maxlength="2000">{{ f.notes }}</textarea></label>
-<label class="check"><input type="checkbox" name="quiet" value="1" {{ 'checked' if f.quiet }}> Leave out of the leader console's Upcoming Events</label>
-<p class="muted small">The console lists what's on the calendar until the next meeting, for the leader to read out. Tick this for something that needn't be announced (the weekly meeting is left out unless you untick it there).</p>
-<label class="check"><input type="checkbox" name="meeting" value="1" {{ 'checked' if f.meeting }}> Club meeting</label>
-<p class="muted small">For a repeating Club events entry: its dates are the club's meeting nights (Home, the meeting-day email, the leader console), and each can be cancelled or rescheduled from the calendar.</p>
-{% if club.has('chow') %}<label class="check"><input type="checkbox" name="chow" value="1" {{ 'checked' if f.chow }}> Chow at this meeting</label>
-<p class="muted small">Only for a club meeting: the chow schedule has a night for each of its dates.</p>{% endif %}
-<p class="row"><button class="btn">Save</button> <a class="btn ghost" href="/calendar{% if f.date %}?start={{ f.date }}{% endif %}">Cancel</a>
-{% if id %}<button class="btn ghost" formaction="/calendar/delete" formnovalidate data-confirm="Delete this event from the calendar?">Delete</button>{% endif %}</p>
+  {% set ends = f.ends or ('until' if f.repeat_until else 'forever') %}
+  <div class="repend"><select name="ends" aria-label="Ends">{% for v, label in (('forever', 'Repeats forever'), ('until', 'Ends on a date'), ('count', 'Ends after … times')) %}<option value="{{ v }}" {{ 'selected' if v == ends }}>{{ label }}</option>{% endfor %}</select>
+    <input type="date" name="repeat_until" value="{{ f.repeat_until }}" aria-label="Last date it occurs" data-noclear><input class="evnum" type="number" name="count" min="1" max="999" value="{{ f.count or 10 }}" aria-label="How many times"></div>
+</div></div>{% endif %}
+<div class="evrow">{{ icon('calendar') }}<div class="evline">
+  <select name="cal" aria-label="Calendar">{% for k, label in cals.items() %}<option value="{{ k }}" {{ 'selected' if k == (f.cal or 'events') }}>{{ label }}</option>{% endfor %}</select>
+  {{ help('cal', 'the calendars', "Club events are what the club runs or joins. Community is what's on in the area. Planning is for officers' dates, like the annual meeting.") }}
+</div></div>
+<div class="evrow">{{ icon('map') }}<div><input name="where" value="{{ f.where }}" maxlength="200" placeholder="Add a place" aria-label="Where"></div></div>
+<div class="evrow">{{ icon('link') }}<div><input type="url" name="online" id="online" value="{{ f.online }}" maxlength="500" placeholder="Add an online link" aria-label="Online link">
+  {% if plugin_links %}<p class="muted small" id="plugin-picks">{% for label, url in plugin_links %}<button type="button" class="chip" data-url="{{ url }}">{{ label }}</button> {% endfor %}</p>{% endif %}</div></div>
+<div class="evrow">{{ icon('document') }}<div><textarea name="notes" rows="3" maxlength="2000" placeholder="Add notes" aria-label="Notes">{{ f.notes }}</textarea></div></div>
+{# the settings few events need: shut, unless one is set #}
+<details class="moreopts"{% if (f.tz and f.tz != club_tz) or f.quiet or f.meeting or f.chow %} open{% endif %}><summary>More options</summary>
+<div class="evline"><label>Time zone <input name="tz" list="zones" value="{{ f.tz or club_tz }}" autocomplete="off" spellcheck="false"></label>
+  {{ help('tz', 'Time zone', "For timed events. The club's is " ~ club_tz ~ "; pick another (like UTC for a contest) and the calendar shows it in club time.") }}</div>
+<datalist id="zones">{% for z in zones %}<option value="{{ z }}">{% endfor %}</datalist>
+<p class="evline"><label class="check"><input type="checkbox" name="quiet" value="1" {{ 'checked' if f.quiet }}> Leave out of the leader console's Upcoming Events</label>
+  {{ help('quiet', 'Leave out', "The console lists what's on the calendar until the next meeting, for the leader to read out. Tick this for something that needn't be announced (the weekly meeting is left out unless you untick it there).") }}</p>
+<p class="evline"><label class="check"><input type="checkbox" name="meeting" value="1" {{ 'checked' if f.meeting }}> Club meeting</label>
+  {{ help('meeting', 'Club meeting', "For a repeating Club events entry: its dates are the club's meeting nights (Home, the meeting-day email, the leader console), and each can be cancelled or rescheduled from the calendar.") }}</p>
+{% if club.has('chow') %}<p class="evline"><label class="check"><input type="checkbox" name="chow" value="1" {{ 'checked' if f.chow }}> Chow at this meeting</label>
+  {{ help('chow', 'Chow', 'Only for a club meeting: the chow schedule has a night for each of its dates.') }}</p>{% endif %}
+</details>
+{# Delete: on the form's own page; in the Calendar's window it's in the event's ••• menu instead #}
+{% if id %}<div class="evdelrow">{% if del_items %}{% set rows, refused, stays = del_items %}<div class="evitems"><p class="evcap">Business items tied to this event</p>
+<p class="small">Delete turns the items on the dates it removes into ordinary business items. {{ help('delete', 'Delete', 'They stay on the Business page with their owner, no longer tied to an event; a due date set from the event is cleared, one set by hand is kept.') }}{% if stays %} Deleting one meeting night is a cancel: its items stay tied to it.{% endif %}</p>
+<ul class="small">{% for t in rows %}<li>{{ t }}</li>{% endfor %}</ul>{% if refused is not none %}<p class="msg err small">Ask an officer to delete this date{{ refused }}: it has business items tied to it.</p>{% endif %}</div>{% endif %}
+<p><button class="btn ghost evdelete" formaction="/calendar/delete" formnovalidate data-confirm="Delete this event from the calendar?">Delete</button></p></div>{% endif %}
+{% if picks %}<dialog class="modal scopepick" aria-labelledby="scopepick-title"><div class="body"><h2 id="scopepick-title" data-save="Change a repeating event" data-delete="Delete a repeating event">Change a repeating event</h2>
+  <p class="choices">{% for k, label in scopes.items() %}<button type="button" class="btn ghost" value="{{ k }}">{{ label }}</button>{% endfor %}<button type="button" class="btn ghost" value="">Cancel</button></p></div></dialog>{% endif %}
 </form>
-<script nonce="{{ csp_nonce }}">
-// The Repeats menu names the start day ("Monthly on the 2nd Tuesday"): reword it when the date changes.
-document.querySelector("input[name=date]").addEventListener("change", (e) => {
-  const d = new Date(e.target.value + "T12:00"); if (isNaN(d)) return;
-  const day = d.toLocaleDateString("en-US", { weekday: "long" }), n = Math.floor((d.getDate() - 1) / 7) + 1;
-  const th = (x) => x + (x % 100 >= 11 && x % 100 <= 13 ? "th" : { 1: "st", 2: "nd", 3: "rd" }[x % 10] || "th");
-  const words = { daily: "Every day", monthly_weeks: `Monthly on some ${day}s (pick the weeks)`, weekly: `Every ${day}`, biweekly: `Every 2 weeks on ${day}`, monthly_weekday: n <= 4 ? `Monthly on the ${th(n)} ${day}` : `Monthly on the last ${day}`,
-    monthly_last: `Monthly on the last ${day}`, monthly: `Monthly on the ${th(d.getDate())}`,
-    yearly: `Every year on ${d.toLocaleDateString("en-US", { month: "long", day: "numeric" })}`,
-    yearly_weekday: `Every year on the ${n <= 4 ? th(n) : "last"} ${day} of ${d.toLocaleDateString("en-US", { month: "long" })}` };
-  document.querySelectorAll("select[name=repeat] option").forEach((o) => { if (words[o.value]) o.textContent = words[o.value]; });
-});
-// the week boxes only for "Monthly on some Tuesdays"
-const rep = document.querySelector("select[name=repeat]");
-rep.addEventListener("change", () => { document.getElementById("weeks").hidden = rep.value !== "monthly_weeks"; });
-</script>
+<script src="/static/eventform.js?v={{ ASSETS }}"></script>
 {% endblock %}

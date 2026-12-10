@@ -19,6 +19,7 @@ import sqlite3
 import time
 from email.message import EmailMessage
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from webauthn import (
     generate_authentication_options,
@@ -134,9 +135,11 @@ class Auth:
     def __init__(self, club: Club, path: Path | None = None):
         self.club = club
         cfg = club.auth
-        self.rp_id: str | None = cfg.get("rp_id")
+        self.rp_id: str | None = str(cfg.get("rp_id") or "").strip().lower() or None  # hostnames: any case
         self._rp_name: str | None = cfg.get("rp_name")  # club.yaml's, else the app's name (Site)
-        self.origins: list[str] = cfg.get("origins") or ([f"https://{self.rp_id}"] if self.rp_id else [])
+        self.other_names: list[str] = [str(n).strip().lower() for n in cfg.get("other_names") or [] if str(n).strip()]  # a club moving to a new address keeps its old one(s) working
+        self.origins: list[str] = [*(cfg.get("origins") or ([f"https://{self.rp_id}"] if self.rp_id else [])),
+                                   *(f"https://{n}" for n in self.other_names)]
         self.session_days: int = int(cfg.get("session_days", 180))
         self.base_url: str | None = cfg.get("base_url") or (self.origins[0] if self.origins else None)
         path = path or DATA / "auth.sqlite"
@@ -145,6 +148,8 @@ class Auth:
         self.db.row_factory = sqlite3.Row
         self.db.executescript(SCHEMA)
         cols = {r["name"] for r in self.db.execute("pragma table_info(passkeys)")}
+        if "rp_id" not in cols:  # 1.4: the name a passkey was made on (NULL: before, on whatever the name was then)
+            _add_column(self.db, "passkeys", "rp_id text")
         if "aaguid" not in cols:  # added after the first release
             _add_column(self.db, "passkeys", "aaguid text")
         session_cols = {r["name"] for r in self.db.execute("pragma table_info(sessions)")}
@@ -166,6 +171,33 @@ class Auth:
         if "by" not in {r["name"] for r in self.db.execute("pragma table_info(email_changes)")}:  # added in 1.1.0
             _add_column(self.db, "email_changes", "by text")
         os.chmod(path, 0o600)
+
+    @property
+    def names(self) -> list[str]:
+        """Every hostname the app answers to: rp_id (the public name), then other_names."""
+        return list(dict.fromkeys([self.rp_id.lower(), *self.other_names])) if self.rp_id else []
+
+    def _rp(self, name: str | None) -> str | None:
+        """The name a passkey is made or used on: the request's own listed name, else the public one."""
+        return name if name in self.names else self.rp_id
+
+    def _origins(self, rp: str | None) -> list[str]:
+        """The origins a passkey on name rp is accepted from. One name: the configured list, as before 1.4. Several: the
+        list minus the other names' origins (a port, a subdomain or an app origin kept), else https://rp."""
+        if not self.other_names:
+            return self.origins
+        return [o for o in self.origins if (h := urlsplit(o).hostname) == rp or h not in self.names] or [f"https://{rp}"]
+
+    def _works_on(self, rp: str | None) -> tuple[str, tuple]:
+        """SQL for a member's passkeys that work on name rp: made there, or unrecorded (from before names were recorded),
+        which were made on the old name(s), or on rp_id when there are none."""
+        unrecorded_here = rp in self.other_names if self.other_names else rp == self.rp_id
+        return "(rp_id=? or (rp_id is null and ?))", (rp, int(unrecorded_here))
+
+    def has_passkey_on(self, member: str, name: str | None) -> bool:
+        """A passkey of this member's that works on this name (admin mode's confirm offers one only then)."""
+        cond, args = self._works_on(self._rp(name))
+        return bool(self.db.execute(f"select 1 from passkeys where member=? and {cond}", (member, *args)).fetchone())
 
     # ---------------- sessions ----------------
     def new_session(self, member: str, agent: str = "", ip: str | None = None, method: str | None = None) -> str:
@@ -340,7 +372,8 @@ class Auth:
         # stranger on the same network could use up), so a stranger can't use up a member's
         if (count(3600, source="known") >= KNOWN_PER_HOUR if known
                 else count(3600, True, "web") >= EMAILS_PER_HOUR or count(3600, source="web") >= LINKS_PER_HOUR_ALL
-                or ip and self.db.execute("select count(*) from links where ip is ? and created>? and source='web'",
+                # no address (a trusted proxy sent one it couldn't read): one shared bucket, never no cap
+                or self.db.execute("select count(*) from links where ip is ? and created>? and source='web'",
                                           (ip, now - 3600)).fetchone()[0] >= IP_LINKS_PER_HOUR):
             log.warning("login link rate limit hit for %s", member)
             self.event("link_limit", ip, member, agent=agent)
@@ -404,7 +437,7 @@ class Auth:
         if not (other and other != member):  # in use: everything as usual but this mail, so nobody can test an address
             link = f"{base}/email/confirm?t={token}"
             body = (f"Someone asked to use this address for a {app} account. If that's you, open this link within "  # no names: may be a stranger's (a typo)
-                    f"{LINK_MINUTES} minutes:" if own else  # an officer's: named, so the member knows it's real (Jim, 2026-12-04)
+                    f"{LINK_MINUTES} minutes:" if own else  # an officer's: named, so the member knows it's real
                     f"{who} added this address to your {app} account. To start using it, open this link within "
                     f"{SET_BY_OFFICER_DAYS} days:")
             later(send_email, email, f"Confirm your new {app} email", only_to=self.club.email_only_to(), to_self=own,
@@ -458,12 +491,13 @@ class Auth:
         self.db.execute("delete from challenges where id=?", (cid,))
         return row
 
-    def registration_options(self, member: str) -> tuple[str, str]:
-        m = self.club.members[member]
+    def registration_options(self, member: str, rp_id: str | None = None) -> tuple[str, str]:
+        m, rp = self.club.members[member], self._rp(rp_id)
+        cond, args = self._works_on(rp)  # only this name's: a password manager refuses a new one if any is listed
         existing = [PublicKeyCredentialDescriptor(id=base64url_to_bytes(r["id"]))
-                    for r in self.db.execute("select id from passkeys where member=?", (member,))]
+                    for r in self.db.execute(f"select id from passkeys where member=? and {cond}", (member, *args))]
         opts = generate_registration_options(
-            rp_id=self.rp_id, rp_name=self._rp_name or branding.name(self.club),
+            rp_id=rp, rp_name=self._rp_name or branding.name(self.club),
             user_id=member.encode(), user_name=(m.callsign if self.club.ham else None) or m.email or m.name, user_display_name=m.name,
             exclude_credentials=existing,
             authenticator_selection=AuthenticatorSelectionCriteria(
@@ -471,29 +505,32 @@ class Auth:
                 user_verification=UserVerificationRequirement.PREFERRED))
         return self._challenge("register", opts.challenge, member), options_to_json(opts)
 
-    def register(self, member: str, cid: str | None, credential: dict, label: str = "") -> None:
+    def register(self, member: str, cid: str | None, credential: dict, label: str = "", rp_id: str | None = None) -> None:
         ch = self._take_challenge(cid, "register")
         if not ch or ch["member"] != member:
             raise ValueError("Passkey setup expired; please try again.")
+        rp = self._rp(rp_id)
         v = verify_registration_response(credential=credential, expected_challenge=ch["challenge"],
-                                         expected_rp_id=self.rp_id, expected_origin=self.origins)
+                                         expected_rp_id=rp, expected_origin=self._origins(rp))
         transports = json.dumps((credential.get("response") or {}).get("transports") or [])
         name = (label.strip() or PROVIDERS.get(v.aaguid) or "Passkey")[:60]
-        self.db.execute("insert into passkeys (id, member, public_key, sign_count, transports, label, created, aaguid) "
-                        "values (?,?,?,?,?,?,?,?)",
+        self.db.execute("insert into passkeys (id, member, public_key, sign_count, transports, label, created, aaguid, rp_id) "
+                        "values (?,?,?,?,?,?,?,?,?)",
                         (bytes_to_base64url(v.credential_id), member, v.credential_public_key, v.sign_count,
-                         transports, name, int(time.time()), v.aaguid))
+                         transports, name, int(time.time()), v.aaguid, rp))
 
-    def authentication_options(self) -> tuple[str, str]:
-        opts = generate_authentication_options(rp_id=self.rp_id,
+    def authentication_options(self, rp_id: str | None = None) -> tuple[str, str]:
+        opts = generate_authentication_options(rp_id=self._rp(rp_id),
                                                user_verification=UserVerificationRequirement.PREFERRED)
         return self._challenge("login", opts.challenge), options_to_json(opts)
 
-    def step_up_options(self, member: str) -> tuple[str, str]:
+    def step_up_options(self, member: str, rp_id: str | None = None) -> tuple[str, str]:
         """Ask the signed-in member to confirm with one of their own passkeys (before admin mode)."""
+        rp = self._rp(rp_id)
+        cond, args = self._works_on(rp)  # only those that work on this name: the browser can't use the others here
         allow = [PublicKeyCredentialDescriptor(id=base64url_to_bytes(r["id"]))
-                 for r in self.db.execute("select id from passkeys where member=?", (member,))]
-        opts = generate_authentication_options(rp_id=self.rp_id, allow_credentials=allow,
+                 for r in self.db.execute(f"select id from passkeys where member=? and {cond}", (member, *args))]
+        opts = generate_authentication_options(rp_id=rp, allow_credentials=allow,
                                                user_verification=UserVerificationRequirement.REQUIRED)
         return self._challenge("step-up", opts.challenge, member), options_to_json(opts)
 
@@ -536,7 +573,9 @@ class Auth:
             gone |= ids
         return gone
 
-    def authenticate(self, cid: str | None, credential: dict, kind: str = "login", member: str | None = None) -> str:
+    def authenticate(self, cid: str | None, credential: dict, kind: str = "login", member: str | None = None,
+                     rp_id: str | None = None) -> str:
+        rp = self._rp(rp_id)
         ch = self._take_challenge(cid, kind)
         if not ch or (member and ch["member"] != member):
             raise ValueError("Sign-in expired; please try again.")
@@ -545,8 +584,10 @@ class Auth:
             raise ValueError("That passkey belongs to someone else.")
         if not row:
             raise ValueError("That passkey isn't registered here. Sign in by email, then add it on your account page.")
+        if row["rp_id"] and row["rp_id"] != rp:  # the browser's own check refuses it too; this says why
+            raise ValueError(f"That passkey works at {row['rp_id']}, not here. Sign in by email, then add one here.")
         v = verify_authentication_response(credential=credential, expected_challenge=ch["challenge"],
-                                           expected_rp_id=self.rp_id, expected_origin=self.origins,
+                                           expected_rp_id=rp, expected_origin=self._origins(rp),
                                            credential_public_key=row["public_key"],
                                            credential_current_sign_count=row["sign_count"],
                                            require_user_verification=kind == "step-up")  # admin mode: a PIN or biometric, not just a tap
@@ -555,8 +596,16 @@ class Auth:
         return row["member"]
 
     def passkeys(self, member: str) -> list[sqlite3.Row]:
-        return self.db.execute("select id, label, created, last_used from passkeys where member=? "
+        return self.db.execute("select id, label, created, last_used, rp_id from passkeys where member=? "
                                "order by created", (member,)).fetchall()
+
+    def moved(self) -> tuple[int, int, list[str]]:
+        """Active members with a passkey on the public name, how many members are active, and the ids of those whose
+        passkeys are all on another name or unrecorded (made before other names existed): who isn't moved yet."""
+        here = {r[0] for r in self.db.execute("select member from passkeys where rp_id=?", (self.rp_id,))}
+        some = {r[0] for r in self.db.execute("select member from passkeys")}
+        active = [m for m in self.club.members if self.is_active(m)]
+        return sum(m in here for m in active), len(active), [m for m in active if m in some and m not in here]
 
     def rename_passkey(self, member: str, pid: str, label: str) -> None:
         self.db.execute("update passkeys set label=? where id=? and member=?", (label.strip()[:60] or "Passkey", pid, member))

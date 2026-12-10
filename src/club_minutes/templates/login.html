@@ -23,6 +23,7 @@
 
   <p class="muted small">Members only. If your email address has changed, ask a club officer to update the roster.</p>
 </div>
+{% if not club.info.get('supports_app') %}<p class="madewith small"><a href="{{ project_url }}">Made with Club Minutes<br>by KO4CGQ</a></p>{% endif %}{# the PDFs' credit, without the code; gone once the club supports the app (Site → Features) #}
 <script src="/static/auth.js?v={{ ASSETS }}"></script>
 <script nonce="{{ csp_nonce }}">
 if (passkeysSupported() && location.hostname === {{ rp_id|tojson }}) {

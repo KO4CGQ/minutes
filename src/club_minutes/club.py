@@ -1025,7 +1025,7 @@ class Club:
 
     def unnamed(self, text: str, mid: str | None) -> str:
         """A report without the member's name at its start ("Jim F - Built…", "Jim built…"): the minutes show the name
-        once, as a pill before the report (Jim, 2026-11-20). The saved text keeps it, so the file and emails still say who."""
+        once, as a pill before the report. The saved text keeps it, so the file and emails still say who."""
         m = self.members.get(self.canonical(mid)) if mid else None
         return unname(text, {m.name, self.short(mid), m.first}) if m else text
 
