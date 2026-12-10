@@ -4,7 +4,7 @@ What changed in each version of Club Minutes. Ideas and requests: the repository
 
 The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/). Versions follow [semantic versioning](https://semver.org): the first number goes up for a change to settings, folders or command names that a club has to act on (a 2.0), the middle for new features, the last for fixes. Each version is a git tag (`v1.0.0`), and the app's footer shows the version that's running.
 
-## Unreleased
+## 1.4.0 (2026-12-09)
 
 ### Added
 - **Business items for an event:** a business item can belong to one date of a calendar event. It's listed with that event on the Calendar, Home, the weekly email and members' calendar apps, and its due date moves with the event. The minutes list each upcoming event's items as they stood that night.

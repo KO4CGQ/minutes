@@ -365,7 +365,7 @@ wheels = [
 
 [[package]]
 name = "club-minutes"
-version = "1.4.0rc2"
+version = "1.4.0"
 source = { editable = "." }
 dependencies = [
     { name = "cryptography" },
