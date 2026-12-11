@@ -199,7 +199,8 @@ def entries(club: Club, archive, viewer: str | None, lo: dt.date, hi: dt.date, p
     return out, None
 
 
-SMALL = {"the", "and", "for", "with", "at", "on", "in", "of", "an", "to"}
+# Words that don't tell two events apart: "Club meeting" and "ARES meeting" aren't the same event
+SMALL = {"the", "and", "for", "with", "at", "on", "in", "of", "an", "to", "meeting", "net", "session", "weekly", "monthly"}
 
 
 def _words(title: str) -> set[str]:
@@ -208,14 +209,18 @@ def _words(title: str) -> set[str]:
 
 def similar(a: str, b: str) -> bool:
     """Two titles that look like the same event: at least half the words of the shorter one are in the other
-    ("VE testing" and "VE Testing session at the library"). The console has the same check (console.js)."""
+    ("VE testing" and "VE Testing session at the library"), or the same title ("Weekly net" twice, all of it
+    general words). The console has the same check (console.js)."""
+    if a.strip() and a.strip().lower() == b.strip().lower():
+        return True
     x, y = _words(a), _words(b)
     return bool(x and y) and len(x & y) * 2 >= min(len(x), len(y))
 
 
 def mark_duplicates(items: list[Entry]) -> None:
     """Flag entries that start the same day and look alike, for the Calendar page to highlight. Chow and birthdays
-    are left alone (their titles are made by the app)."""
+    are left alone (their titles are made by the app), and so is a club meeting next to a Planning entry: that's
+    a note about the meeting ("Annual meeting"), not a copy of it."""
     day: dict[dt.date, list[Entry]] = {}
     for e in items:
         if e.kind not in ("chow", "birthday"):
@@ -223,6 +228,8 @@ def mark_duplicates(items: list[Entry]) -> None:
     for es in day.values():
         for i, a in enumerate(es):
             for b in es[i + 1:]:
+                if {a.kind, b.kind} == {"planning", "events"} and (a.meeting or b.meeting):
+                    continue
                 if similar(a.title, b.title):
                     a.dup, b.dup = a.dup or b.title, b.dup or a.title
 
