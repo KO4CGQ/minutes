@@ -4,6 +4,14 @@ What changed in each version of Club Minutes. Ideas and requests: the repository
 
 The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/). Versions follow [semantic versioning](https://semver.org): the first number goes up for a change to settings, folders or command names that a club has to act on (a 2.0), the middle for new features, the last for fixes. Each version is a git tag (`v1.0.0`), and the app's footer shows the version that's running.
 
+## 1.4.3 (2026-12-11)
+
+### Added
+- **Passkeys in the sign-in box:** where your phone or browser supports it, tapping the email box on the sign-in page offers your passkey for the club. Choose it and you're signed in, with no button or email. The "Sign in with a passkey" button still works as before.
+
+### Fixed
+- On the sign-in page, phones and password managers now offer your saved sign-in for the club in the email box.
+
 ## 1.4.2 (2026-12-11)
 
 ### Fixed
