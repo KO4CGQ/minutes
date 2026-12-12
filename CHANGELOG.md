@@ -4,6 +4,11 @@ What changed in each version of Club Minutes. Ideas and requests: the repository
 
 The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/). Versions follow [semantic versioning](https://semver.org): the first number goes up for a change to settings, folders or command names that a club has to act on (a 2.0), the middle for new features, the last for fixes. Each version is a git tag (`v1.0.0`), and the app's footer shows the version that's running.
 
+## 1.4.2 (2026-12-11)
+
+### Fixed
+- Password managers and other apps that look up a site's icon now find the club's, instead of showing a blank or a letter.
+
 ## 1.4.1 (2026-12-10)
 
 ### Fixed
