@@ -69,7 +69,7 @@ def test_signed_out_redirect_keeps_the_home_page_plain(app):
     assert anon.head("/", follow_redirects=False).status_code == 303  # as GET, not "Please sign in"
     assert anon.get("/calendar?d=1", follow_redirects=False).headers["location"] == "/login?next=/calendar%3Fd%3D1"
     # phones offer saved sign-ins only on a username field; "email" gets the contact card instead
-    assert 'type="email" name="email" required autocomplete="username"' in anon.get("/login").text
+    assert 'type="email" name="email" required autocomplete="username webauthn"' in anon.get("/login").text
 
 
 @pytest.mark.parametrize("path", ["/console", "/roster/add", "/roster/changes", "/calendar/edit", "/calendar/import", "/calendar/changes",
@@ -786,6 +786,19 @@ def test_a_sign_in_link_request_answers_and_counts_the_same_for_a_stranger_and_a
         assert not web.authn.banned(ip), address
         seen |= replies
     assert len(seen) == 1
+
+
+def test_an_expired_passkey_challenge_never_counts_toward_a_ban(app):
+    """The sign-in page's quiet passkey request can be outrun by a second tab or its own renewal: nothing was checked."""
+    ip = "9.9.9.9"  # bans are for internet addresses only, as in test_auth
+    c = TestClient(web.app, base_url="https://testserver", client=(ip, 5000))  # the challenge cookie is https-only
+    for _ in range(BAN_AFTER + 3):
+        assert c.post("/auth/passkey/login/verify", json={"credential": {"id": "x"}}).status_code == 400
+    assert not web.authn.banned(ip)
+    for _ in range(BAN_AFTER):  # with a live challenge, a passkey the app doesn't know still counts
+        c.cookies.set(web.CHALLENGE_COOKIE, web.authn._challenge("login", b"0" * 32))
+        assert "isn't registered" in c.post("/auth/passkey/login/verify", json={"credential": {"id": "x"}}).text
+    assert web.authn.banned(ip)
 
 
 def _log_calls():

@@ -2104,7 +2104,8 @@ async def passkey_login_verify(request: Request):
     try:
         member = authn.authenticate(request.cookies.get(CHALLENGE_COOKIE), body["credential"], rp_id=our_name(request))
     except Exception as e:  # noqa: BLE001
-        authn.event("passkey_failed", client_ip(request), detail=str(e)[:120], agent=request.headers.get("user-agent", ""))
+        authn.event("passkey_expired" if isinstance(e, authmod.ChallengeExpired) else "passkey_failed", client_ip(request),
+                    detail=str(e)[:120], agent=request.headers.get("user-agent", ""))
         raise HTTPException(400, str(e))
     if not authn.is_active(member):
         raise HTTPException(403, "Your roster entry isn't active.")
