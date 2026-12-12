@@ -535,9 +535,9 @@
   }
 
   // Two titles that look like the same event: half the shorter one's words in the other (calview.similar)
-  const SMALL = new Set(["the", "and", "for", "with", "at", "on", "in", "of", "an", "to"]);
+  const SMALL = new Set(["the", "and", "for", "with", "at", "on", "in", "of", "an", "to", "meeting", "net", "session", "weekly", "monthly"]);
   const words = (t) => new Set((t.toLowerCase().match(/[a-z0-9]+/g) || []).filter((w) => w.length > 1 && !SMALL.has(w)));
-  const similar = (a, b) => { const x = words(a), y = words(b); return x.size > 0 && y.size > 0 && [...x].filter((w) => y.has(w)).length * 2 >= Math.min(x.size, y.size); };
+  const similar = (a, b) => { if (a.trim() && a.trim().toLowerCase() === b.trim().toLowerCase()) return true; const x = words(a), y = words(b); return x.size > 0 && y.size > 0 && [...x].filter((w) => y.has(w)).length * 2 >= Math.min(x.size, y.size); };
   const same = (e, c) => e.text.trim().toLowerCase().startsWith(c.title.toLowerCase());  // added from the list: one event
 
   // What's on the calendar (console.calendar_ahead), to read out; added to the minutes only on a tap.

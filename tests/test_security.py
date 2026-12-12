@@ -62,6 +62,14 @@ def test_a_signed_out_visitor_reaches_only_the_public_pages(app):
     assert seen > 100
 
 
+def test_signed_out_redirect_keeps_the_home_page_plain(app):
+    anon = TestClient(web.app, client=("203.0.113.5", 5000))
+    # no query for the home page: a fetcher that mangles one in a relative redirect still reaches the sign-in page
+    assert anon.get("/", follow_redirects=False).headers["location"] == "/login"
+    assert anon.head("/", follow_redirects=False).status_code == 303  # as GET, not "Please sign in"
+    assert anon.get("/calendar?d=1", follow_redirects=False).headers["location"] == "/login?next=/calendar%3Fd%3D1"
+
+
 @pytest.mark.parametrize("path", ["/console", "/roster/add", "/roster/changes", "/calendar/edit", "/calendar/import", "/calendar/changes",
                                   "/links/icons", "/treasurer", "/admin/updates", "/admin/security", "/admin/email", "/spending"])
 def test_officer_and_admin_pages_turn_members_away(app, path):

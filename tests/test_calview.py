@@ -612,6 +612,21 @@ def test_look_alike_events_the_same_day_are_flagged_not_hidden(tmp_path):
     assert len([e for e in got if "fox hunt" in e.title.lower()]) == 3  # nothing hidden
 
 
+def test_a_planning_note_on_a_meeting_night_is_not_a_look_alike_of_the_meeting():
+    day = dt.date(2027, 1, 7)
+    got = [calview.Entry(day, day, "Club meeting", "events", meeting=True), calview.Entry(day, day, "Annual meeting", "planning")]
+    calview.mark_duplicates(got)
+    assert [e.dup for e in got] == ["", ""]
+
+
+def test_two_meetings_sharing_only_the_word_meeting_are_not_look_alikes():
+    assert not calview.similar("Club Meeting", "County ARES Meeting")
+    assert not calview.similar("Weekly net", "Weekly ARES net")
+    assert calview.similar("VE session", "VE testing session")
+    assert calview.similar("Weekly net", "weekly Net")  # the same title, though every word is general
+    assert not calview.similar("", " ")
+
+
 def test_holidays_and_elections_are_none_unless_club_yaml_picks_a_region(tmp_path):
     import pytest
 

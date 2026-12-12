@@ -365,9 +365,10 @@ async def require_login(request: Request, call_next):
             _admin_log(request, plugin_admin=f"{request.method} {path}"[:200])
     if request.state.member or path.startswith(PUBLIC_PATHS) or plugins.is_public(path):  # every other plugin path needs sign-in
         return await call_next(request)
-    if request.method == "GET" and not path.startswith("/api/"):
+    if request.method in ("GET", "HEAD") and not path.startswith("/api/"):
         target = path + (f"?{request.url.query}" if request.url.query else "")
-        return RedirectResponse(f"/login?next={quote(target)}", status_code=303)
+        # the home page needs no ?next= (the default): some site-icon fetchers mangle a query in a relative redirect
+        return RedirectResponse("/login" if target == "/" else f"/login?next={quote(target)}", status_code=303)
     return JSONResponse({"detail": "Please sign in"}, status_code=401)
 
 
