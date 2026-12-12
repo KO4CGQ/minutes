@@ -68,6 +68,8 @@ def test_signed_out_redirect_keeps_the_home_page_plain(app):
     assert anon.get("/", follow_redirects=False).headers["location"] == "/login"
     assert anon.head("/", follow_redirects=False).status_code == 303  # as GET, not "Please sign in"
     assert anon.get("/calendar?d=1", follow_redirects=False).headers["location"] == "/login?next=/calendar%3Fd%3D1"
+    # phones offer saved sign-ins only on a username field; "email" gets the contact card instead
+    assert 'type="email" name="email" required autocomplete="username"' in anon.get("/login").text
 
 
 @pytest.mark.parametrize("path", ["/console", "/roster/add", "/roster/changes", "/calendar/edit", "/calendar/import", "/calendar/changes",
