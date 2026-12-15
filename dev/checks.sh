@@ -17,7 +17,7 @@ mkdir -p "$CACHE"
 fail=0
 step() { printf '\n== %s\n' "$1"; }
 kind=code
-base=${CHECKS_BASE:-origin/main}  # for a stacked branch: the branch below
+base=${CHECKS_BASE:-origin/next}  # items branch from next; a hotfix sets origin/main, a stacked branch the one below
 [ "${1:-}" = "--full" ] || kind=$(dev/changes.sh "$base")
 due() {  # run this slow check? Always for code; for docs only when its last pass is too old
   local f="$CACHE/last-pass-$1"
