@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # A changelog line per change: fails if this branch changes the app (src/) or its install (deploy/) since BASE
 # without touching CHANGELOG.md (a line under Unreleased). On GitHub (changelog.yml) BASE is the pull request's base
-# branch and a `no-changelog` label skips it (a typo fix, a test); here (dev/checks.sh) it's origin/main.
+# branch and a `no-changelog` label skips it (a typo fix, a test); here (dev/checks.sh) it's origin/next, or CHECKS_BASE.
 # Usage: dev/changelog-check.sh [BASE]
 set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
