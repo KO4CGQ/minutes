@@ -5,8 +5,9 @@
 # decides; developers.md). The App's secrets are needed as Dependabot secrets and as Actions secrets (a label added
 # by a person starts the run as them, and such a run sees only the Actions ones). Any other PR waits for review as a
 # draft, so it can't be merged by accident: Ready for review, then Merge.
-# Needs the repository's GitHub App (AUTOMERGE_APP_ID and AUTOMERGE_APP_KEY, as Dependabot secrets): a PR changed or
-# merged with the built-in token wouldn't start the required checks. Without them this does nothing.
+# Needs the repository's GitHub App (AUTOMERGE_APP_CLIENT_ID, its Client ID, and AUTOMERGE_APP_KEY, as Dependabot
+# secrets): a PR changed or merged with the built-in token wouldn't start the required checks. Without them this does
+# nothing.
 name: Dependabot
 on:
   pull_request:
@@ -23,14 +24,14 @@ jobs:
     permissions:
       contents: read
     env:
-      HAS_APP: ${{ secrets.AUTOMERGE_APP_ID != '' }}
+      HAS_APP: ${{ secrets.AUTOMERGE_APP_CLIENT_ID != '' }}
     steps:
       - name: The App's token
         id: app
         if: env.HAS_APP == 'true'
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc  # v3.4.0
         with:
-          app-id: ${{ secrets.AUTOMERGE_APP_ID }}
+          client-id: ${{ secrets.AUTOMERGE_APP_CLIENT_ID }}
           private-key: ${{ secrets.AUTOMERGE_APP_KEY }}
           permission-contents: write  # push the release commit, and merge
           permission-pull-requests: write
