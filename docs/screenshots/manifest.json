@@ -270,7 +270,7 @@
   ]
  },
  "files": {
-  "static/auth.js": "05924870c23a3f339334b7d78034b20eeb79359e11c5dc482f551eb43361426b",
+  "static/auth.js": "5ee94337d8076672abbe1ae9e1eb699dc1eb8f4479af5cf0f460e2a51ef95376",
   "static/combo.js": "0ab327b19e6982fde7fdd2a4b5ede590278d775352bfcb35b448d158e7058152",
   "static/duechoice.js": "da41dafdd0b8064284944dbc371d954bc198b09a6ea6640e621a4942ba431bd9",
   "static/eventform.js": "efff8ed2c46a3ecbd061c2014fdfde98090a40720b0a82c3e8734b05c6a8157b",

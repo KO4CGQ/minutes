@@ -22,11 +22,12 @@ async function post(url, body) {
   return data;
 }
 
-async function passkeySignIn(next) {
+// extra: {mediation: "conditional", signal} offers the passkeys in the username field's suggestions instead of a dialog
+async function passkeySignIn(next, extra = {}) {
   const o = await post("/auth/passkey/login/options");
   o.challenge = b64u.toBuf(o.challenge);
   (o.allowCredentials || []).forEach((c) => (c.id = b64u.toBuf(c.id)));
-  const cred = await navigator.credentials.get({ publicKey: o });
+  const cred = await navigator.credentials.get({ publicKey: o, ...extra });
   return post("/auth/passkey/login/verify", { credential: credToJSON(cred), next });
 }
 
