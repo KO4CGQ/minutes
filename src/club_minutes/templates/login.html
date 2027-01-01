@@ -11,7 +11,7 @@
 
   <form method="post" action="/login/email">
     <label for="email">Email me a sign-in link</label>
-    <input id="email" type="email" name="email" required autocomplete="email" placeholder="you@example.com">
+    <input id="email" type="email" name="email" required autocomplete="username webauthn" placeholder="you@example.com">
     <small class="help">Use the address the club has on its roster. Links are limited to a few an hour; a passkey always works.</small>
     <input type="hidden" name="next" value="{{ next }}">
     <button class="btn big" type="submit">Send link</button>
@@ -28,11 +28,25 @@
 <script nonce="{{ csp_nonce }}">
 if (passkeysSupported() && location.hostname === {{ rp_id|tojson }}) {
   document.getElementById("pkbox").hidden = false;
-  document.getElementById("pkbtn").onclick = async () => {
-    const err = document.getElementById("pkerr"); err.hidden = true;
-    try { const r = await passkeySignIn({{ next|tojson }}); location.href = r.next || "/"; }
-    catch (e) { if (e.name !== "NotAllowedError") { err.textContent = e.message; err.hidden = false; } }
+  const err = document.getElementById("pkerr"), next = {{ next|tojson }};
+  const fail = (e) => { if (e.name !== "NotAllowedError") { err.textContent = e.message; err.hidden = false; } };
+  let ac = null;
+  // The member's passkeys among the email box's suggestions (where the browser can), alongside the button
+  const offer = async () => {
+    if (!(await window.PublicKeyCredential.isConditionalMediationAvailable?.())) return;
+    const mine = ac = new AbortController();
+    const renew = setTimeout(() => { mine.abort(); offer(); }, 240000);  // the server's challenge lasts 5 minutes
+    try { const r = await passkeySignIn(next, { mediation: "conditional", signal: mine.signal }); location.href = r.next || "/"; }
+    catch (e) { if (!mine.signal.aborted) fail(e); }
+    finally { clearTimeout(renew); }
   };
+  document.getElementById("pkbtn").onclick = async () => {
+    err.hidden = true;
+    ac?.abort();  // one passkey request at a time: browsers refuse a second
+    try { const r = await passkeySignIn(next); location.href = r.next || "/"; }
+    catch (e) { fail(e); offer(); }
+  };
+  offer();
 }
 </script>
 {% endblock %}

@@ -94,9 +94,16 @@ EVENT_NAMES = {"unknown_email": "Sign-in link asked for an address not on the ro
                "link_limit": "Sign-in link limit reached", "bad_link": "A sign-in link the app never sent",
                "passkey_failed": "Passkey sign-in failed", "probe": "Scanner probe (an address only attack tools ask for)",
                "cross_site": "Refused: sent from another site's page", "refused": "Refused: not allowed for this member",
-               "too_big": "Refused: upload over the size limit"}
+               "too_big": "Refused: upload over the size limit",
+               "passkey_expired": "Passkey sign-in expired before it was checked"}
+
+
+class ChallengeExpired(ValueError):
+    """No live challenge for this passkey answer: nothing was checked."""
+
+
 UNKNOWN_LOGGED = 20  # requests of each NOT_COUNTED kind recorded per address an hour (the reply is the same either way)
-NOT_COUNTED = ("cross_site", "refused", "too_big", "unknown_email", "link_limit")  # logged, never toward a ban: a cross-site request carries the victim's address; an unknown address and a member's at its link cap must count the same (nothing), or a ban tells them apart
+NOT_COUNTED = ("cross_site", "refused", "too_big", "unknown_email", "link_limit", "passkey_expired")  # logged, never toward a ban: an expired challenge checks no passkey (a second tab or the sign-in page's quiet passkey request renewing); a cross-site request carries the victim's address; an unknown address and a member's at its link cap must count the same (nothing), or a ban tells them apart
 
 
 def _add_column(db: sqlite3.Connection, table: str, column: str) -> None:
@@ -578,7 +585,7 @@ class Auth:
         rp = self._rp(rp_id)
         ch = self._take_challenge(cid, kind)
         if not ch or (member and ch["member"] != member):
-            raise ValueError("Sign-in expired; please try again.")
+            raise ChallengeExpired("Sign-in expired; please try again.")
         row = self.db.execute("select * from passkeys where id=?", (credential.get("id"),)).fetchone()
         if member and row and row["member"] != member:
             raise ValueError("That passkey belongs to someone else.")
